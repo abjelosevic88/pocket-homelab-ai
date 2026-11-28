@@ -257,28 +257,30 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   const { toast } = useToast()
   const navigate = useNavigate()
   const { providers, hosts, threads } = useApp()
+  const again = draft.again
   const [opts, setOpts] = useState<PanelOptions | null>(null)
   const [err, setErr] = useState('')
   const [kind, setKind] = useState(draft.kind || localStorage.getItem('pai-panel-kind') || 'council')
-  const [own, setOwn] = useState(0)
+  const [own, setOwn] = useState(again?.spec.recipe_id || 0)
   const [question, setQuestion] = useState(draft.question || '')
   const [material, setMaterial] = useState(draft.material || '')
-  const [depth, setDepth] = useState<Depth>(lastDepth(draft.kind || 'council'))
+  const [depth, setDepth] = useState<Depth>(again?.depth || lastDepth(draft.kind || 'council'))
   const [seats, setSeats] = useState<SeatSpec[]>([])
   const [chair, setChair] = useState<SeatSpec | null>(null)
   const [lineup, setLineup] = useState(0)
   const [cwd, setCwd] = useState(draft.cwd || '')
   const [hostId, setHostId] = useState(draft.hostId || 0)
-  const [report, setReport] = useState(!!draft.fromThreadId)
-  const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>('edit')
+  const [report, setReport] = useState(again ? !!draft.fromThreadId && again.report : !!draft.fromThreadId)
+  const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>(again?.kind === 'build' ? (again.spec.mode || '') as '' | 'edit' | 'auto' | 'full' : 'edit')
   const [access, setAccess] = useState<Access>('')
   // Draw it: the models also sketch their ideas. Remembered; it comes on by itself when the question
   // sounds visual, until the person sets it
-  const [drawSet, setDrawSet] = useState<boolean | null>(null)
+  const [drawSet, setDrawSet] = useState<boolean | null>(again ? !!again.spec.draw : null)
   // things picked from the person's other Pocket apps; picking: which box "@" was typed in (to take it out again)
   const [picks, setPicks] = useState<PickedItem[]>([])
   const [picking, setPicking] = useState<'' | 'button' | 'question' | 'material'>('')
-  const [pics, setPics] = useState<Pic[]>([])
+  // running a panel again: its pictures show at once, and are swapped for copies of its own below
+  const [pics, setPics] = useState<Pic[]>(() => (again?.spec.images || []).map(im => ({ lid: 'p' + ++picSeq, name: im.name, preview: `${V1}/uploads/${im.id}`, progress: 0 })))
   const [dragging, setDragging] = useState(false)
   const picInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -292,10 +294,22 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   useEffect(() => {
     void load().then(o => {
       if (!o) return
+      if (again) {
+        // the same participants as last time; the summary writer is the one first chosen
+        const spec = (s: SeatSpec): SeatSpec => ({ provider: s.provider, model: s.model, effort: s.effort, account_id: s.account_id, host_id: s.host_id, host_home: s.host_home, role: s.role })
+        use({ seats: again.seats.filter(s => !s.chair).map(spec), chair: again.seats.find(s => s.chair) ? spec(again.seats.find(s => s.chair)!) : null, access: again.spec.access || '' })
+        return
+      }
       const def = o.lineups.find(l => l.default)
       if (def) setLineup(def.id)
       use(def || o.suggested)
     })
+    if (again?.spec.images?.length) {
+      // the new panel gets copies of its own: each panel deletes its pictures with it
+      api.post<Upload[]>(`${V1}/panels/${again.id}/pictures`)
+        .then(ups => setPics(ups.map(u => ({ lid: 'p' + ++picSeq, name: u.name, preview: u.url, progress: 1, upload: u }))))
+        .catch(e => setPics(l => l.map(x => ({ ...x, error: errMsg(e) }))))
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const k = opts?.kinds.find(x => x.id === kind)
@@ -434,7 +448,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   const kindChips = useMemo(() => opts ? [...opts.kinds.map(x => ({ key: x.id, own: 0, name: x.name, icon: KIND_ICON[x.id] || 'users' })), ...opts.own_kinds.map(x => ({ key: 'own' + x.id, own: x.id, name: x.name, icon: 'list-checks' }))] : [], [opts])
 
   return (
-    <Modal title="New panel" onClose={onClose} size="xl" className="pn-setup" footer={<>
+    <Modal title={again ? 'Change and run again' : 'New panel'} onClose={onClose} size="xl" className="pn-setup" footer={<>
       <span className="pn-estimate muted small grow">{opts && seats.length > 0 && <>{seats.length} {seats.length === 1 ? 'model' : 'models'} · {rounds} {rounds === 1 ? 'round' : 'rounds'}{needsChair ? ' + summary' : ''} = <b>{runs}</b> model runs</>}</span>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
       <button type="button" className="btn primary" disabled={!canStart} title={problem || undefined} onClick={start}>{busy ? <Spinner /> : <Icon name="play" size={13} />}Start</button>

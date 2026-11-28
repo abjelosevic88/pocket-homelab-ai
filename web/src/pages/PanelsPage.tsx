@@ -5,7 +5,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
-import { ACCESS, forgetPanelTab, KIND_ICON, openPanelSheet, PANEL_EVENT, panelTab, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
+import { ACCESS, againDraft, forgetPanelTab, KIND_ICON, openPanelSheet, PANEL_EVENT, panelTab, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
 import { pathAfterDelete } from '../components/TabBar'
 import { setFocusMode } from '../lib/sidebar'
 import type { ProviderId, Thread } from '../lib/types'
@@ -418,6 +418,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
     { label: 'Copy everything as Markdown', icon: 'copy', onSelect: () => void copyAll() },
     { label: 'Download as Markdown', icon: 'download', onSelect: () => download(`${V1}/panels/${p.id}/export.md?download=1`) },
     { label: 'Run it again', icon: 'refresh', onSelect: () => void again(), disabled: running },
+    { label: 'Change and run again…', icon: 'edit', onSelect: () => openPanelSheet(againDraft(p)) },
     ...(p.kind !== 'build' ? [p.spec.draw
       ? { label: 'Run it again without drawings', icon: 'refresh', onSelect: () => void again(false), disabled: running } as MenuItem
       : { label: 'Run it again with drawings', icon: 'image', hint: 'Each model also sketches its ideas', onSelect: () => void again(true), disabled: running } as MenuItem] : []),
@@ -434,6 +435,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
           <button type="button" className="btn ghost sm pn-back" onClick={() => navigate('/panels')}><Icon name="chevron-left" size={14} />All panels</button>
           {running ? <button type="button" className="btn" disabled={busy === 'stop'} onClick={stop}>{busy === 'stop' ? <Spinner size={11} /> : <Icon name="x" size={13} />}Stop</button>
             : <button type="button" className="btn" disabled={busy === 'again'} onClick={() => void again()}>{busy === 'again' ? <Spinner size={11} /> : <Icon name="refresh" size={13} />}Run again</button>}
+          <button type="button" className="btn ghost icon-only" title="Change the question, pictures or models, then run again" aria-label="Change and run again" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={15} /></button>
           {!mobile && <button type="button" className="btn ghost icon-only" title="Full screen: fold the app sidebar and this header away" aria-label="Full screen" onClick={() => setFull(true)}><Icon name="maximize" size={15} /></button>}
           <MenuButton label="More" align="right" items={more}><Icon name="more" size={16} /></MenuButton>
         </>} />}
@@ -492,6 +494,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                 {p.material && <><div className="label muted xsmall">The material</div><Markdown text={p.material} /></>}
                 <div className="muted xsmall">{p.depth[0].toUpperCase() + p.depth.slice(1)}{p.kind !== 'build' ? ` · ${ACCESS.find(a => a.value === (p.spec.access || ''))?.label.toLowerCase()}` : ''}{p.spec.draw ? ' · with drawings' : ''} · {ago(p.created_at)}{p.spec.cwd ? ` · ${p.spec.cwd}` : ''}
                   {p.from_thread_id && p.from_title && <> · from <button type="button" className="link-btn" onClick={() => openThread(p.from_thread_id)}>{p.from_title}</button></>}</div>
+                <div><button type="button" className="btn sm" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={13} />Change and run again</button></div>
               </div>
             ) : pane === 'draw' ? (
               <DrawingGallery groups={drawn} />

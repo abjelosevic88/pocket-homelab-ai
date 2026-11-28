@@ -41,7 +41,7 @@ export interface PanelSeat extends SeatSpec {
 export interface PanelAnswer { id: number; seat_id: number; stage: number; text: string; created_at: string }
 export interface Panel {
   id: string; kind: string; title: string; question: string; material: string
-  spec: { depth: number; stages: PanelStage[]; kind_name: string; cwd: string; host_id: number; limit_min: number; quorum: number; access?: Access; images?: { id: string; name: string }[]; draw?: boolean }
+  spec: { depth: number; stages: PanelStage[]; kind_name: string; recipe_id?: number; cwd: string; host_id: number; limit_min: number; quorum: number; mode?: string; access?: Access; images?: { id: string; name: string }[]; draw?: boolean }
   status: 'running' | 'done' | 'failed' | 'stopped'
   stage: number; stage_at: string; result: string; error: string
   from_thread_id: string; report: boolean; from_title?: string
@@ -60,7 +60,19 @@ export interface PanelChatMessage { id: number; role: 'person' | 'editor'; text:
 export const VERSION_SOURCE: Record<string, string> = { original: 'Original', rewrite: 'Rewrite', chat: 'From the chat', edit: 'Your edit', restore: 'Went back' }
 
 /** What a new panel starts with (the start sheet fills in the rest). */
-export interface PanelDraft { kind?: string; question?: string; material?: string; fromThreadId?: string; cwd?: string; hostId?: number }
+export interface PanelDraft {
+  kind?: string; question?: string; material?: string; fromThreadId?: string; cwd?: string; hostId?: number
+  /** "Change and run again": the panel whose settings, participants and pictures the sheet starts from */
+  again?: Panel
+}
+
+/** The start sheet filled in from a panel, to change it before running it again. */
+export const againDraft = (p: Panel): PanelDraft => ({
+  again: p, kind: p.spec.recipe_id ? 'recipe' : p.kind, question: p.question, material: p.material,
+  // the conversation it came from, while it is still there
+  fromThreadId: p.from_title ? p.from_thread_id : undefined,
+  cwd: p.spec.cwd || undefined, hostId: p.spec.cwd ? p.spec.host_id : undefined,
+})
 
 /** Ask the shell to open the start sheet. */
 export const OPEN_PANEL = 'pai:panel-new'

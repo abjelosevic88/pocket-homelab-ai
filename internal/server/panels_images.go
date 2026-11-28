@@ -43,8 +43,20 @@ func (s *Server) panelImages(ctx context.Context, u *store.User, ids []string) (
 // copied is left out (the rest still go).
 func (s *Server) panelImageCopies(ctx context.Context, owner *store.User, p *store.Panel) []string {
 	var ids []string
+	for _, up := range s.panelImageUploads(ctx, owner.ID, p) {
+		ids = append(ids, up.ID)
+	}
+	return ids
+}
+
+// panelImageUploads makes fresh, unsent copies of the panel's pictures: for
+// a participant, for running it again, or for the start sheet when the person
+// changes the question before running it again (each panel keeps and deletes
+// its own pictures).
+func (s *Server) panelImageUploads(ctx context.Context, uid int64, p *store.Panel) []*store.Upload {
+	var out []*store.Upload
 	for _, im := range p.Spec.Images {
-		up, err := s.store.GetUpload(ctx, owner.ID, im.ID)
+		up, err := s.store.GetUpload(ctx, uid, im.ID)
 		if err != nil {
 			continue
 		}
@@ -53,14 +65,14 @@ func (s *Server) panelImageCopies(ctx context.Context, owner *store.User, p *sto
 			slog.Warn("panel picture", "panel", p.ID, "err", err)
 			continue
 		}
-		cp, err := s.saveUpload(ctx, owner.ID, up.Name, data)
+		cp, err := s.saveUpload(ctx, uid, up.Name, data)
 		if err != nil {
 			slog.Warn("panel picture copy", "panel", p.ID, "err", err)
 			continue
 		}
-		ids = append(ids, cp.ID)
+		out = append(out, cp)
 	}
-	return ids
+	return out
 }
 
 // dropPanelImages removes a deleted panel's own pictures.

@@ -33,6 +33,7 @@ func (s *Server) panelRoutes(r chi.Router) {
 	r.Delete("/panels/{id}", s.handleDeletePanel)
 	r.Post("/panels/{id}/stop", s.handleStopPanel)
 	r.Post("/panels/{id}/again", s.handlePanelAgain)
+	r.Post("/panels/{id}/pictures", s.handlePanelPictureCopies)
 	r.Post("/panels/{id}/continue", s.handlePanelContinue)
 	r.Get("/panels/{id}/export.md", s.handlePanelExport)
 	r.Get("/threads/{id}/panels", s.handleThreadPanels)
@@ -371,12 +372,30 @@ func (s *Server) handlePanelAgain(w http.ResponseWriter, r *http.Request) {
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&opt) == nil && opt.Draw != nil {
 		in.Draw = *opt.Draw
 	}
+	// its pictures go along, as copies the new panel owns
+	for _, up := range s.panelImageUploads(r.Context(), p.UserID, p) {
+		in.UploadIDs = append(in.UploadIDs, up.ID)
+	}
 	np, err := s.startPanel(r.Context(), userFrom(r.Context()), in)
 	if err != nil {
 		s.fail(w, err, "start panel")
 		return
 	}
 	writeJSON(w, http.StatusCreated, s.viewPanel(r.Context(), np, true))
+}
+
+// handlePanelPictureCopies hands out fresh copies of a panel's pictures, for
+// the start sheet when the person changes it before running it again.
+func (s *Server) handlePanelPictureCopies(w http.ResponseWriter, r *http.Request) {
+	p := s.panel(w, r)
+	if p == nil {
+		return
+	}
+	out := []uploadOut{}
+	for _, up := range s.panelImageUploads(r.Context(), p.UserID, p) {
+		out = append(out, uploadOut{Upload: up, URL: "/api/v1/uploads/" + up.ID})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handlePanelContinue starts an ordinary conversation that carries the

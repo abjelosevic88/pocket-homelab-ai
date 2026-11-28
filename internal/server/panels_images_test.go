@@ -68,8 +68,41 @@ func TestPanelPicturesReachEveryone(t *testing.T) {
 	// an attached picture cannot start a second panel
 	c.want("POST", "/api/v1/panels", map[string]any{"kind": "ask", "question": "Again", "depth": "quick", "seats": seats, "upload_ids": []string{copiesKey(copies)}}, 400, nil)
 
+	// running it again takes the pictures along, as the new panel's own copies
+	var again struct {
+		ID string `json:"id"`
+	}
+	c.want("POST", "/api/v1/panels/"+p.ID+"/again", nil, 201, &again)
+	p2 := panelDone(t, s, again.ID)
+	if len(p2.Spec.Images) != 1 || p2.Spec.Images[0].ID == pic.ID || p2.Spec.Images[0].Name != "icon.png" {
+		t.Fatalf("again: panel images %+v", p2.Spec.Images)
+	}
+	// changing it first: the start sheet gets fresh copies to send with the new question
+	var copied []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	}
+	c.want("POST", "/api/v1/panels/"+p.ID+"/pictures", nil, 200, &copied)
+	if len(copied) != 1 || copied[0].ID == pic.ID || copied[0].Name != "icon.png" || copied[0].URL == "" {
+		t.Fatalf("picture copies %+v", copied)
+	}
+	var edited struct {
+		ID string `json:"id"`
+	}
+	c.want("POST", "/api/v1/panels", map[string]any{"kind": "ask", "question": "Redesign it, rounder", "depth": "quick", "seats": seats, "upload_ids": []string{copied[0].ID}}, 201, &edited)
+	p3 := panelDone(t, s, edited.ID)
+	if len(p3.Spec.Images) != 1 || p3.Spec.Images[0].ID != copied[0].ID {
+		t.Fatalf("edited: panel images %+v", p3.Spec.Images)
+	}
+
 	if err := s.deletePanel(ctx, p); err != nil {
 		t.Fatal(err)
+	}
+	for _, other := range []*store.Panel{p2, p3} {
+		if _, err := s.store.GetUpload(ctx, u.ID, other.Spec.Images[0].ID); err != nil {
+			t.Fatalf("deleting the first panel took panel %s's picture: %v", other.ID, err)
+		}
 	}
 	if _, err := s.store.GetUpload(ctx, u.ID, pic.ID); err == nil {
 		t.Fatal("the panel's picture outlived it")
