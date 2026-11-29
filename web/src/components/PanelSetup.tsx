@@ -46,7 +46,7 @@ function Quota({ login, model, modelName }: { login: PanelLogin | undefined; mod
 }
 
 /** One participant: agent and model, effort, login, point of view. */
-function SeatRow({ seat, label, onChange, onRemove, opts, providers, roles, fixedRole, only }: {
+export function SeatRow({ seat, label, onChange, onRemove, opts, providers, roles, fixedRole, only }: {
   seat: SeatSpec; label: string; onChange: (s: SeatSpec) => void; onRemove?: () => void
   opts: PanelOptions; providers: Provider[]; roles: string[]; fixedRole?: string
   /** logins on this machine only (Best of N: where the project folder is) */

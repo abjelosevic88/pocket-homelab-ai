@@ -32,7 +32,7 @@ export type Depth = 'quick' | 'standard' | 'deep'
 
 export interface PanelSeat extends SeatSpec {
   id: number; idx: number; chair: boolean; label: string; thread_id: string; asked: number
-  state: 'waiting' | 'working' | 'done' | 'failed' | 'skipped'; error: string
+  state: 'waiting' | 'working' | 'done' | 'failed' | 'skipped' | 'replaced'; error: string
   name: string; who: string; machine: string
   activity: string; live?: string; cost_usd: number; tokens: number
   /** while it works: tool calls so far in this step, the latest in a few words, since when */

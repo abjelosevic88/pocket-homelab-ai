@@ -35,6 +35,7 @@ func (s *Server) panelRoutes(r chi.Router) {
 	r.Post("/panels/{id}/again", s.handlePanelAgain)
 	r.Post("/panels/{id}/pictures", s.handlePanelPictureCopies)
 	r.Post("/panels/{id}/continue", s.handlePanelContinue)
+	r.Post("/panels/{id}/join", s.handlePanelJoin)
 	r.Get("/panels/{id}/export.md", s.handlePanelExport)
 	r.Get("/threads/{id}/panels", s.handleThreadPanels)
 	s.panelVersionRoutes(r) // versions, another round, the editor chat: panel_versions.go
@@ -341,11 +342,14 @@ func (s *Server) panelAgainStart(ctx context.Context, p *store.Panel) panelStart
 		Depth: panelDepthNames[min(max(p.Spec.Depth, 0), panelDeep)], Cwd: p.Spec.Cwd, HostID: &p.Spec.HostID,
 		FromThreadID: p.FromThreadID, LimitMin: p.Spec.LimitMin, Mode: p.Spec.Mode, Access: &p.Spec.Access, Draw: p.Spec.Draw}
 	seats, _ := s.store.PanelSeats(ctx, p.ID)
+	replaced := false
 	for _, st := range seats {
 		sp := st.PanelSeatSpec
 		if st.Chair {
-			if in.Chair == nil { // the one first chosen, not its replacement
-				in.Chair = &sp
+			// the one first chosen, not a stand-in for one that failed; but one
+			// the person chose instead of it later
+			if in.Chair == nil || replaced {
+				in.Chair, replaced = &sp, st.State == "replaced"
 			}
 			continue
 		}

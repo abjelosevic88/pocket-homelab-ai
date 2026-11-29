@@ -33,6 +33,8 @@ for line in sys.stdin:
         continue
     if 'PROPOSE' in text and 'in the panel\'s chat' in text:
         answer = 'I made it shorter.\n--- new version ---\nShort plan.\n--- end of the version ---'
+    elif 'Write it again in full' in text:
+        answer = 'Participant A, Participant B and Participant C agree. ' + ('saw-C' if '## Participant C' in text else 'no-C')
     elif 'You write the summary' in text:
         seen = 'saw-critique' if 'Step 2: Critique' in text else 'no-critique'
         answer = 'Participant A and Participant B agree. ' + seen

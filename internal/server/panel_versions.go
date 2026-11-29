@@ -281,49 +281,54 @@ func (s *Server) handlePanelRound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if chat, _ := s.store.PanelChat(ctx, p.ID); panelChatWorking(chat) {
+	if err := s.panelRoundLocked(ctx, p, in.Note); err != nil {
 		unlock()
-		writeErr(w, http.StatusConflict, "The editor is still answering in the chat; wait for it first")
+		s.fail(w, err, "start round")
 		return
+	}
+	unlock()
+	s.panelChanged(p)
+	s.goPanel(p.ID)
+	writeJSON(w, http.StatusOK, s.viewPanel(ctx, p, true))
+}
+
+// panelRoundLocked appends a round (verdicts on the current version, then a
+// rewrite) to a Refine panel that is not at work and saves it as running;
+// the caller holds lockPanel and starts it.
+func (s *Server) panelRoundLocked(ctx context.Context, p *store.Panel, note string) error {
+	if chat, _ := s.store.PanelChat(ctx, p.ID); panelChatWorking(chat) {
+		return errConflict("The editor is still answering in the chat; wait for it first")
 	}
 	cur := s.currentVersionLocked(ctx, p)
 	if cur == nil {
-		unlock()
-		writeErr(w, http.StatusBadRequest, "There is no version to judge yet")
-		return
+		return badRequest("There is no version to judge yet")
 	}
 	seats, _ := s.store.PanelSeats(ctx, p.ID)
 	judges, editor := 0, false
 	for _, st := range seats {
 		switch {
-		case st.Chair && st.State != "failed":
+		case st.Chair && seatActive(st):
 			editor = true
-		case !st.Chair && st.State != "failed" && st.State != "skipped" && st.ThreadID != "":
+		case !st.Chair && seatActive(st) && (st.ThreadID != "" || st.Asked < 0):
 			judges++
 		}
 	}
 	if judges == 0 {
-		unlock()
-		writeErr(w, http.StatusBadRequest, "None of this panel's participants is left to judge; run it again as a new panel")
-		return
+		return badRequest("None of this panel's participants is left to judge; run it again as a new panel")
 	}
 	if !editor { // the one that wrote before is gone: a participant takes over
 		sub := panelSubstitute(seats, &store.PanelSeat{})
 		if sub == nil {
-			unlock()
-			writeErr(w, http.StatusBadRequest, "Nobody is left to rewrite it; run it again as a new panel")
-			return
+			return badRequest("Nobody is left to rewrite it; run it again as a new panel")
 		}
 		nc := &store.PanelSeat{PanelID: p.ID, Idx: len(seats), Chair: true, PanelSeatSpec: *sub, Asked: -1, State: "waiting"}
 		nc.Role = ""
 		if err := s.store.AddPanelSeat(ctx, nc); err != nil {
-			unlock()
-			s.fail(w, err, "add editor")
-			return
+			return err
 		}
 	}
 	wish := ""
-	if note := strings.TrimSpace(in.Note); note != "" {
+	if note := strings.TrimSpace(note); note != "" {
 		wish = "\n\nThe person asks for this round: " + tailHead(note, 4000)
 	}
 	p.Spec.Stages = append(p.Spec.Stages,
@@ -333,15 +338,10 @@ func (s *Server) handlePanelRound(w http.ResponseWriter, r *http.Request) {
 	p.Status, p.Error, p.FinishedAt, p.StageAt = "running", "", "", store.Now()
 	p.Spec.ChairSwap = false
 	if err := s.store.SavePanel(ctx, p); err != nil {
-		unlock()
-		s.fail(w, err, "start round")
-		return
+		return err
 	}
-	unlock()
 	s.log.Info("panel: another round", "panel", p.ID, "on_version", cur.N)
-	s.panelChanged(p)
-	s.goPanel(p.ID)
-	writeJSON(w, http.StatusOK, s.viewPanel(ctx, p, true))
+	return nil
 }
 
 func panelChatWorking(chat []*store.PanelChatMessage) bool {
@@ -359,7 +359,7 @@ func panelChatWorking(chat []*store.PanelChatMessage) bool {
 func panelEditor(seats []*store.PanelSeat) *store.PanelSeat {
 	var ed *store.PanelSeat
 	for _, st := range seats {
-		if st.Chair && st.State != "failed" && st.ThreadID != "" {
+		if st.Chair && seatActive(st) && st.ThreadID != "" {
 			ed = st
 		}
 	}

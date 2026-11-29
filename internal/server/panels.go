@@ -22,7 +22,8 @@ import (
 // summary from answers labelled Participant A, B, C … A panel survives a
 // restart: where it stands is in the database, and runPanel picks it up.
 
-const panelMaxSeats = 6
+// panelMaxSeats: participants A to H (what revealNames knows).
+const panelMaxSeats = 8
 
 // panelPollEvery is how often a running step looks at its participants.
 var panelPollEvery = 700 * time.Millisecond
@@ -745,10 +746,23 @@ func (s *Server) panelStage(ctx context.Context, p *store.Panel) bool {
 	}
 	parts := []*store.PanelSeat{}
 	for _, st := range seats {
-		if st.State == "failed" || st.State == "skipped" || st.Chair != (sg.Who == "chair") {
+		if !seatActive(st) || st.Chair != (sg.Who == "chair") {
 			continue
 		}
 		parts = append(parts, st)
+	}
+	if sg.Who == "chair" {
+		// a summary step written already (a panel going through its steps again
+		// for participants who joined later): it stays as it was
+		wrote := []*store.PanelSeat{}
+		for _, st := range seats {
+			if st.Chair && has[st.ID] {
+				wrote = append(wrote, st)
+			}
+		}
+		if len(wrote) > 0 {
+			parts = wrote
+		}
 	}
 	if len(parts) == 0 {
 		s.finishPanel(ctx, p, "failed", "Nobody is left to answer: "+panelFailures(seats))
@@ -943,7 +957,7 @@ func (s *Server) panelStage(ctx context.Context, p *store.Panel) bool {
 func panelSubstitute(seats []*store.PanelSeat, failed *store.PanelSeat) *store.PanelSeatSpec {
 	var pick *store.PanelSeat
 	for _, st := range seats {
-		if st.Chair || st.State == "failed" || st.State == "skipped" {
+		if st.Chair || !seatActive(st) {
 			continue
 		}
 		if st.Provider != failed.Provider || st.AccountID != failed.AccountID || st.HostID != failed.HostID {
@@ -1035,7 +1049,14 @@ func (s *Server) askSeat(ctx context.Context, owner *store.User, p *store.Panel,
 		}
 	}
 	st.Asked, st.State, st.Error = p.Stage, "working", ""
-	_ = s.store.SavePanelSeat(ctx, st)
+	// kept even when the panel is paused meanwhile (participants joining): it must not be asked twice
+	_ = s.store.SavePanelSeat(context.WithoutCancel(ctx), st)
+}
+
+// seatActive: the participant is still in the panel (it did not drop out,
+// was not skipped, and as summary writer was not replaced by another).
+func seatActive(st *store.PanelSeat) bool {
+	return st.State != "failed" && st.State != "skipped" && st.State != "replaced"
 }
 
 // panelAccess is what participants may do without asking, as stored.

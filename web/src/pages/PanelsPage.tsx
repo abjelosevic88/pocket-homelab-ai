@@ -16,6 +16,7 @@ import { drawingsIn, svgFileName, svgUrl, withoutDrawings, type Drawing } from '
 import { PageHead } from '../components/PageHead'
 import { Select } from '../components/Select'
 import { PanelDefaults } from '../components/PanelSetup'
+import { PanelJoin } from '../components/PanelJoin'
 import { EditorChat, PanelPlan } from '../components/PanelPlan'
 import { Confirm, copyText, download, Empty, errMsg, Loading, MenuButton, Modal, Spinner, useContextMenu, useIsMobile, useMediaQuery, useToast, type MenuItem, noGrammarly } from '../components/ui'
 
@@ -346,6 +347,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const [sel, setSel] = useState(0) // the participant in the reading pane (its seat id; 0 = pick for me)
   const [del, setDel] = useState(false)
   const [ren, setRen] = useState(false)
+  const [join, setJoin] = useState(false)
   const [cont, setCont] = useState<{ text: string; provider: ProviderId | '' } | null>(null)
   const [busy, setBusy] = useState('')
   const load = useCallback(() => api.get<Panel>(`${V1}/panels/${id}`).then(x => { setP(x); setErr('') }).catch(e => setErr(errMsg(e))), [id])
@@ -368,7 +370,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const answers = p.answers || []
   const seats = p.seats.filter(s => !s.chair)
   const chairs = p.seats.filter(s => s.chair)
-  const chair = chairs.find(s => s.state !== 'failed') || chairs[chairs.length - 1]
+  const chair = chairs.find(s => s.state !== 'failed' && s.state !== 'replaced') || chairs[chairs.length - 1]
   // the last step, when the summary writer has it, is the outcome on top; every other step is a tab
   // (also a rewrite in between, in a Refine panel)
   // a panel that keeps versions shows the text itself on top, so each of its steps is a tab
@@ -419,6 +421,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
     { label: 'Download as Markdown', icon: 'download', onSelect: () => download(`${V1}/panels/${p.id}/export.md?download=1`) },
     { label: 'Run it again', icon: 'refresh', onSelect: () => void again(), disabled: running },
     { label: 'Change and run again…', icon: 'edit', onSelect: () => openPanelSheet(againDraft(p)) },
+    { label: 'Add participants…', icon: 'user-plus', hint: 'They catch up, then it is written again', onSelect: () => setJoin(true), disabled: running && versioned },
     ...(p.kind !== 'build' ? [p.spec.draw
       ? { label: 'Run it again without drawings', icon: 'refresh', onSelect: () => void again(false), disabled: running } as MenuItem
       : { label: 'Run it again with drawings', icon: 'image', hint: 'Each model also sketches its ideas', onSelect: () => void again(true), disabled: running } as MenuItem] : []),
@@ -435,6 +438,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
           <button type="button" className="btn ghost sm pn-back" onClick={() => navigate('/panels')}><Icon name="chevron-left" size={14} />All panels</button>
           {running ? <button type="button" className="btn" disabled={busy === 'stop'} onClick={stop}>{busy === 'stop' ? <Spinner size={11} /> : <Icon name="x" size={13} />}Stop</button>
             : <button type="button" className="btn" disabled={busy === 'again'} onClick={() => void again()}>{busy === 'again' ? <Spinner size={11} /> : <Icon name="refresh" size={13} />}Run again</button>}
+          <button type="button" className="btn ghost icon-only" title="Add participants: they answer what they missed, then it is written again with everyone" aria-label="Add participants" disabled={running && versioned} onClick={() => setJoin(true)}><Icon name="user-plus" size={15} /></button>
           <button type="button" className="btn ghost icon-only" title="Change the question, pictures or models, then run again" aria-label="Change and run again" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={15} /></button>
           {!mobile && <button type="button" className="btn ghost icon-only" title="Full screen: fold the app sidebar and this header away" aria-label="Full screen" onClick={() => setFull(true)}><Icon name="maximize" size={15} /></button>}
           <MenuButton label="More" align="right" items={more}><Icon name="more" size={16} /></MenuButton>
@@ -494,7 +498,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                 {p.material && <><div className="label muted xsmall">The material</div><Markdown text={p.material} /></>}
                 <div className="muted xsmall">{p.depth[0].toUpperCase() + p.depth.slice(1)}{p.kind !== 'build' ? ` · ${ACCESS.find(a => a.value === (p.spec.access || ''))?.label.toLowerCase()}` : ''}{p.spec.draw ? ' · with drawings' : ''} · {ago(p.created_at)}{p.spec.cwd ? ` · ${p.spec.cwd}` : ''}
                   {p.from_thread_id && p.from_title && <> · from <button type="button" className="link-btn" onClick={() => openThread(p.from_thread_id)}>{p.from_title}</button></>}</div>
-                <div><button type="button" className="btn sm" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={13} />Change and run again</button></div>
+                <div className="row wrap"><button type="button" className="btn sm" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={13} />Change and run again</button>
+                  <button type="button" className="btn sm" disabled={running && versioned} onClick={() => setJoin(true)}><Icon name="user-plus" size={13} />Add participants</button></div>
               </div>
             ) : pane === 'draw' ? (
               <DrawingGallery groups={drawn} />
@@ -517,9 +522,10 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
               // a step of the summary writer in between (a rewrite): one pane
               chair && (() => {
                 const a = answers.find(x => x.stage === pane && chairs.some(c => c.id === x.seat_id))
+                const by = chairs.find(c => c.id === a?.seat_id) || chair
                 const current = running && p.stage === pane
-                const live = current && !a && chair.state === 'working' ? chair.live : ''
-                return <SeatCard wide seat={chair} text={a?.text || live || undefined} live={!!live} current={current} onOpen={() => openThread(chair.thread_id)} />
+                const live = current && !a && by.state === 'working' ? by.live : ''
+                return <SeatCard wide seat={by} text={a?.text || live || undefined} live={!!live} current={current} onOpen={() => openThread(by.thread_id)} />
               })()
             ) : (() => {
               const current = running && p.stage === pane
@@ -555,6 +561,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
           {versioned && wide && <aside className="pn-dock" aria-label="Talk to the editor"><EditorChat p={p} onChange={setP} onOpenThread={openThread} onHide={() => showDock(false)} /></aside>}
         </div>
       </div>
+      {join && <PanelJoin p={p} onClose={() => setJoin(false)} onDone={np => { setJoin(false); setP(np); setTab(null) }} />}
       {ren && <RenamePanel panel={p} onClose={() => setRen(false)} onDone={np => { setRen(false); setP(np) }} />}
       {del && <Confirm title="Delete this panel?" message="The participants’ conversations are deleted with it." onCancel={() => setDel(false)}
         onConfirm={async () => { setDel(false); try { await api.del(`${V1}/panels/${p.id}`); const to = pathAfterDelete(panelTab(p.id)); forgetPanelTab(p.id); navigate(to === '/' ? '/panels' : to); toast('Panel deleted') } catch (e) { toast(errMsg(e), 'err') } }} />}
