@@ -124,7 +124,7 @@ body.pn-dragging { cursor: col-resize; user-select: none; }
 .pn-main .pv-top { position: sticky; top: -18px; z-index: 3; display: grid; gap: 8px; margin: -18px -24px 0; padding: 14px 24px 10px; background: var(--bg); border-bottom: 1px solid var(--hairline); }
 .pn-main .pv-top .pv-bar { padding-bottom: 0; border-bottom: 0; }
 .pn-head-sub { display: block; max-width: 100%; font: inherit; color: inherit; text-align: left; background: none; border: 0; padding: 0; margin: 0; cursor: text; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pn-head-sub:hover { color: var(--text); text-decoration: underline dotted; text-underline-offset: 3px; }
+.pn-head-sub:hover { color: var(--text); }
 .pn-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .pn-progress .spinner { border-width: 1.5px; }
 .pn-prog { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 11px 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }

@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"time"
 )
 
 // Init prepares shared platform tables before requests are served.
@@ -126,15 +128,19 @@ func (c *Client) TrackSession(ctx context.Context, id, issuer, subject string, r
 	return err
 }
 
-// ValidateSession fails closed for Core sessions on revocation, loss of
-// audience, or Core outage. Password and external-provider sessions stay local.
+// ValidateSession fails closed for Core sessions on revocation or loss of
+// audience. Core is asked on every call; only when Core can't be reached
+// (network error, 502/503/504) is a session it called active within
+// Options.SessionGrace still accepted, so a Core restart doesn't sign people
+// out of every app. Password and external-provider sessions stay local.
 func (c *Client) ValidateSession(ctx context.Context, id string) error {
 	if c.opts.DB == nil {
 		return nil
 	}
+	h := sessionHash(id)
 	var issuer, subject string
 	var revision int64
-	err := c.opts.DB.QueryRowContext(ctx, `SELECT issuer,subject,revision FROM pocket_sessions WHERE session_hash=?`, sessionHash(id)).Scan(&issuer, &subject, &revision)
+	err := c.opts.DB.QueryRowContext(ctx, `SELECT issuer,subject,revision FROM pocket_sessions WHERE session_hash=?`, h).Scan(&issuer, &subject, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -145,15 +151,51 @@ func (c *Client) ValidateSession(ctx context.Context, id string) error {
 		Active bool   `json:"active"`
 		Issuer string `json:"iss"`
 	}
-	_, err = c.do(ctx, "POST", "/api/v1/auth/subject", c.Token(), map[string]any{"sub": subject, "auth_revision": revision}, &out)
+	status, err := c.do(ctx, "POST", "/api/v1/auth/subject", c.Token(), map[string]any{"sub": subject, "auth_revision": revision}, &out)
 	if err != nil {
+		if coreUnreachable(ctx, status, err) && c.sessionInGrace(h) {
+			return nil
+		}
 		return err
 	}
 	if !out.Active || out.Issuer != issuer {
-		_, _ = c.opts.DB.ExecContext(ctx, `DELETE FROM sessions WHERE id=?`, sessionHash(id))
+		c.mu.Lock()
+		delete(c.sessOK, h)
+		c.mu.Unlock()
+		_, _ = c.opts.DB.ExecContext(ctx, `DELETE FROM sessions WHERE id=?`, h)
 		return errors.New("Core session revoked")
 	}
+	c.mu.Lock()
+	c.sessOK[h] = time.Now()
+	if len(c.sessOK) > 4096 { // drop old marks; a mark only matters within the grace window
+		for k, at := range c.sessOK {
+			if time.Since(at) > c.opts.SessionGrace {
+				delete(c.sessOK, k)
+			}
+		}
+	}
+	c.mu.Unlock()
 	return nil
+}
+
+func (c *Client) sessionInGrace(h string) bool {
+	if c.opts.SessionGrace <= 0 {
+		return false
+	}
+	c.mu.RLock()
+	at, ok := c.sessOK[h]
+	c.mu.RUnlock()
+	return ok && time.Since(at) < c.opts.SessionGrace
+}
+
+// coreUnreachable tells "Core is down or restarting" from "Core answered no":
+// a transport error (status 0) or a gateway/unavailable status. A cancelled
+// request (the person went away) is not an outage.
+func coreUnreachable(ctx context.Context, status int, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, ErrNotConfigured) {
+		return false
+	}
+	return status == 0 || status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 // Start runs the durable publisher until the application shutdown context ends.

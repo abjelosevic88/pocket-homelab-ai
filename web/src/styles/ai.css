@@ -862,7 +862,7 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
 .sk-dialog-body { min-height: 300px; padding-top: 14px; }
 .sk-dialog-body > p:first-child { margin-top: 0; }
 .sk-inline { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-ink); cursor: pointer; }
-.sk-inline:hover { text-decoration: underline; }
+.sk-inline:hover { color: var(--accent); }
 .sk-only { display: grid; gap: 1px; min-width: 0; }
 .sk-others-note { margin: 0; max-width: 70ch; }
 /* one skill */
