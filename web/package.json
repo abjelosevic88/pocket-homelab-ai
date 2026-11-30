@@ -11,6 +11,7 @@
     "test:filelinks": "node --test tests/filelinks.test.ts",
     "test:codelines": "node --test tests/code-lines.test.ts",
     "test:drawings": "node --test tests/drawings.test.ts",
+    "test:panelmachine": "node --test tests/panel-machine.test.ts",
     "test:mobile": "node tests/mobile.mjs",
     "test:worktrees": "node tests/worktree-cleanup.mjs"
   },

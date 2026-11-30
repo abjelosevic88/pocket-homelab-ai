@@ -71,7 +71,7 @@ export const againDraft = (p: Panel): PanelDraft => ({
   again: p, kind: p.spec.recipe_id ? 'recipe' : p.kind, question: p.question, material: p.material,
   // the conversation it came from, while it is still there
   fromThreadId: p.from_title ? p.from_thread_id : undefined,
-  cwd: p.spec.cwd || undefined, hostId: p.spec.cwd ? p.spec.host_id : undefined,
+  cwd: p.spec.cwd || undefined, hostId: p.spec.host_id || undefined,
 })
 
 /** Ask the shell to open the start sheet. */

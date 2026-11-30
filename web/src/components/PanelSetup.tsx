@@ -11,6 +11,7 @@ import { shrink } from './Composer'
 import { effortLabel, effortOptions } from './AgentPicker'
 import { FolderButton } from './FolderPicker'
 import { HostPicker } from './HostPicker'
+import { seatsOnMachine } from '../lib/panelMachine'
 import { Icon } from './icons'
 import { PickedChips, PocketPicker, type PickedItem } from './PocketPicker'
 import { type Option, Select } from './Select'
@@ -269,7 +270,10 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   const [chair, setChair] = useState<SeatSpec | null>(null)
   const [lineup, setLineup] = useState(0)
   const [cwd, setCwd] = useState(draft.cwd || '')
-  const [hostId, setHostId] = useState(draft.hostId || 0)
+  // the machine the person picked for the panel (null: the conversation's, else this server)
+  const [hostSet, setHostSet] = useState<number | null>(draft.hostId ?? null)
+  // what moving the participants there changed, said under the picker
+  const [moved, setMoved] = useState('')
   const [report, setReport] = useState(again ? !!draft.fromThreadId && again.report : !!draft.fromThreadId)
   const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>(again?.kind === 'build' ? (again.spec.mode || '') as '' | 'edit' | 'auto' | 'full' : 'edit')
   const [access, setAccess] = useState<Access>('')
@@ -302,7 +306,11 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
       }
       const def = o.lineups.find(l => l.default)
       if (def) setLineup(def.id)
-      use(def || o.suggested)
+      const first = def || o.suggested
+      use(first)
+      // started from a conversation on another machine (or with one picked): they run there, by its folder
+      const h = draft.hostId ?? (draft.fromThreadId ? threads?.find(t => t.id === draft.fromThreadId)?.host_id : 0) ?? 0
+      if (h) moveTo(h, o, { seats: first.seats, chair: first.chair ? { ...first.chair, role: '' } : null })
     })
     if (again?.spec.images?.length) {
       // the new panel gets copies of its own: each panel deletes its pictures with it
@@ -322,8 +330,26 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   const roles = ownKind ? (opts?.roles || []) : (k?.roles || [])
   const building = !ownKind && kind === 'build'
   const debate = !ownKind && kind === 'debate'
-  const fromHost = from?.host_id ?? draft.hostId ?? 0
-  const where = cwd ? hostId : fromHost
+  const fromHost = from?.host_id ?? 0
+  const where = hostSet ?? fromHost
+  const hostName = (id: number) => id ? hosts.find(h => h.id === id)?.name || 'that machine' : 'this server'
+  // participants follow the machine: each to its own agent there, a missing agent swapped for one that is installed
+  const moveTo = (h: number, o = opts, cur = { seats, chair }) => {
+    if (!o) return
+    const r = seatsOnMachine(cur.seats, cur.chair, h, o.logins, p => providers.find(x => x.id === p)?.default_model || '')
+    if (r.none) { setMoved(`Nothing is signed in on ${hostName(h)}: the participants stay where they are. Sign in under Settings → Machines.`); return }
+    setSeats(r.seats); setChair(r.chair)
+    if (r.seats.length !== cur.seats.length || r.swapped.length || r.seats.some((s, i) => !sameLogin(s, cur.seats[i]))) setLineup(0)
+    const name = (p: string) => shortProviderName(p as ProviderId)
+    const missing = [...new Set(r.swapped.map(x => x.from))]
+    const instead = [...new Set(r.swapped.filter(x => x.to).map(x => x.to))]
+    setMoved(missing.length ? `${missing.map(name).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not on ${hostName(h)}` + (instead.length ? ` — ${instead.map(name).join(', ')} instead.` : ' — left out.') : '')
+  }
+  const pickMachine = (h: number) => {
+    if (h === where) return
+    setHostSet(h); setCwd('')
+    moveTo(h)
+  }
   const pickKind = (id: string, ownId = 0) => {
     setKind(id); setOwn(ownId)
     if (!ownId) { localStorage.setItem('pai-panel-kind', id); setDepth(lastDepth(id)) }
@@ -351,7 +377,10 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
 
   const addSeat = () => {
     if (!opts) return
-    const pool = opts.logins.filter(l => l.signed_in && (!building || l.host_id === where))
+    const signed = opts.logins.filter(l => l.signed_in)
+    // on the panel's machine first; elsewhere only when nothing there is left
+    const there = signed.filter(l => l.host_id === where)
+    const pool = building || there.some(l => !seats.some(s => s.provider === l.provider)) ? there : [...there, ...signed.filter(l => l.host_id !== where)]
     // an agent that is not in yet, else another model of the first one
     const fresh = pool.find(l => !seats.some(s => s.provider === l.provider)) || pool[0]
     if (!fresh) { toast('No login to add: sign in under Settings → Machines', 'err'); return }
@@ -369,7 +398,8 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
       const p = await api.post<Panel>(`${V1}/panels`, {
         kind: ownKind ? '' : kind, recipe_id: own || undefined, question, material, depth,
         seats, chair: needsChair ? chair : undefined,
-        cwd: cwd || undefined, host_id: cwd ? hostId : undefined,
+        // no folder picked on the conversation's machine: the server takes the conversation's folder
+        cwd: cwd || undefined, host_id: cwd || where !== fromHost ? where : undefined,
         from_thread_id: draft.fromThreadId || undefined, report: !!draft.fromThreadId && report,
         mode: building ? mode : undefined, access: building ? undefined : access,
         items: picks.length ? picks : undefined,
@@ -525,10 +555,11 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
 
           <Field label={building ? 'Project folder' : 'Folder they can look at (optional)'} group help={building ? 'A git repository: each participant works in its own worktree of it, on a branch of its own.' : from ? `Default: the folder of “${from.title || 'the conversation'}”.` : 'For questions about a project. Without one they answer from what they know.'}>
             <div className="row wrap">
-              {hosts.length > 0 && <HostPicker value={cwd ? hostId : fromHost} onChange={h => { setHostId(h); setCwd('') }} className="btn" />}
-              <FolderButton value={cwd || (hostId === fromHost ? from?.cwd || '' : '')} host={cwd ? hostId : fromHost} onChange={p => { setCwd(p); if (!cwd) setHostId(fromHost) }} className="btn" />
-              {cwd && <button type="button" className="btn ghost sm" onClick={() => { setCwd(''); setHostId(draft.hostId || 0) }}>{from ? 'Use the conversation’s' : 'None'}</button>}
+              {hosts.length > 0 && <HostPicker value={where} onChange={pickMachine} className="btn" />}
+              <FolderButton value={cwd || (where === fromHost ? from?.cwd || '' : '')} host={where} onChange={setCwd} className="btn" />
+              {(cwd || (from && where !== fromHost)) && <button type="button" className="btn ghost sm" onClick={() => { setCwd(''); if (from && where !== fromHost) { setHostSet(null); moveTo(fromHost) } }}>{from ? 'Use the conversation’s' : 'None'}</button>}
             </div>
+            {moved && <span className="help pn-moved"><Icon name="server" size={12} className="inline-ico" />{moved}</span>}
           </Field>
 
           {building ? <Field label="What they may do without asking" group help="They work in their own copies, so nothing touches your folder. One that still has to ask shows up in the panel as waiting for you.">
