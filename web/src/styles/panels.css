@@ -332,3 +332,6 @@ body.pn-dragging { cursor: col-resize; user-select: none; }
   .pn-draw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .pn-draw-big .btn { display: none; }
 }
+
+/* the machine sits next to the folder, as wide as its name */
+.pn-where .select-trigger.host-picker { width: auto; flex: 0 1 auto; min-width: 160px; max-width: 100%; }

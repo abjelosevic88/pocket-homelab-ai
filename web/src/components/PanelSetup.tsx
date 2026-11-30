@@ -554,7 +554,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
           </Field>}
 
           <Field label={building ? 'Project folder' : 'Folder they can look at (optional)'} group help={building ? 'A git repository: each participant works in its own worktree of it, on a branch of its own.' : from ? `Default: the folder of “${from.title || 'the conversation'}”.` : 'For questions about a project. Without one they answer from what they know.'}>
-            <div className="row wrap">
+            <div className="row wrap pn-where">
               {hosts.length > 0 && <HostPicker value={where} onChange={pickMachine} className="btn" />}
               <FolderButton value={cwd || (where === fromHost ? from?.cwd || '' : '')} host={where} onChange={setCwd} className="btn" />
               {(cwd || (from && where !== fromHost)) && <button type="button" className="btn ghost sm" onClick={() => { setCwd(''); if (from && where !== fromHost) { setHostSet(null); moveTo(fromHost) } }}>{from ? 'Use the conversation’s' : 'None'}</button>}

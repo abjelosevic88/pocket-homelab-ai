@@ -127,6 +127,8 @@
 
 /* buttons give a little under the finger */
 .btn:active:not(:disabled) { transform: scale(.97); }
+/* not dropdowns: a wide one visibly shrinks, and it only opens a list */
+.btn.select-trigger:active:not(:disabled) { transform: none; }
 .send-btn { transition: transform .15s var(--ease), background .15s, opacity .15s; }
 .send-btn:not(:disabled):active { transform: scale(.88); }
 .send-btn:not(:disabled) { animation: pop-in .18s var(--ease); }
