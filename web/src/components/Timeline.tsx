@@ -323,7 +323,7 @@ export const ItemView = memo(function ItemView({ item, showThinking, threadId, o
 
 // Under every reply, like Paseo: what it cost, copy, fork from here, and how
 // long the agent worked.
-function TurnFoot({ t, onFork, onRewindHere, rewindDisabled, text, panel }: { t: TurnInfo; onFork?: () => void; onRewindHere?: () => void; rewindDisabled?: boolean; text?: string; panel?: { name: string; threadId: string; material: () => string } }) {
+function TurnFoot({ t, onFork, onRewindHere, rewindDisabled, text, panel, onLookup }: { t: TurnInfo; onLookup?: () => void; onFork?: () => void; onRewindHere?: () => void; rewindDisabled?: boolean; text?: string; panel?: { name: string; threadId: string; material: () => string } }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     if (!text || !await copyText(text)) return
@@ -341,6 +341,7 @@ function TurnFoot({ t, onFork, onRewindHere, rewindDisabled, text, panel }: { t:
       <span className="grow" />
       {bits.length > 0 && <span className="tnum turn-bits">{bits.join(' · ')}</span>}
       {text && <button type="button" className="btn ghost icon-only xs" onClick={() => { void copy() }} title={copied ? 'Copied' : 'Copy response'} aria-label="Copy response"><Icon name={copied ? 'check' : 'copy'} size={14} /></button>}
+      {text && onLookup && <button type="button" className="btn ghost icon-only xs" onClick={onLookup} title="Look up terms: explain words from this reply, without interrupting the agent" aria-label="Look up terms"><Icon name="book" size={14} /></button>}
       {text && panel && <SendToPanel size="xs" name={panel.name} threadId={panel.threadId} material={panel.material} />}
       {onRewindHere && <button type="button" className="btn ghost icon-only xs" disabled={rewindDisabled} onClick={onRewindHere} title={rewindDisabled ? 'Stop the agent and clear its queue before rewinding' : 'Rewind to here: remove all later messages from this chat'} aria-label="Rewind to here"><Icon name="undo" size={14} /></button>}
       {onFork && <button type="button" className="btn ghost icon-only xs" onClick={onFork} title="Fork from here into a new tab" aria-label="Fork from here into a new tab"><Icon name="fork" size={14} /></button>}
@@ -349,7 +350,9 @@ function TurnFoot({ t, onFork, onRewindHere, rewindDisabled, text, panel }: { t:
   )
 }
 
-export function Timeline({ items, showThinking, streamingKey, onFork, threadId, onResend, onDropUnsent, onEdit, onRewind, rewindDisabled, owner, onMoveFolder, panelFrom }: { items: Item[]; showThinking: boolean; streamingKey?: string; onFork?: (after: string) => void;
+export function Timeline({ items, showThinking, streamingKey, onFork, onLookup, threadId, onResend, onDropUnsent, onEdit, onRewind, rewindDisabled, owner, onMoveFolder, panelFrom }: { items: Item[]; showThinking: boolean; streamingKey?: string; onFork?: (after: string) => void;
+  /** a reply's footer offers Look up: its text */
+  onLookup?: (text: string) => void;
   /** replies can be sent to a panel of models: the conversation, what to call it, and a reply's text for the turn it ended */
   panelFrom?: { threadId: string; name: string; material: (turnKey: string) => string }; threadId?: string; onResend?: (it: Item) => void; onDropUnsent?: (it: Item) => void; onEdit?: (it: Item) => void; onRewind?: (it: Item, keepText?: boolean) => void; rewindDisabled?: boolean; owner?: Owner; onMoveFolder?: () => void }) {
   // Items there when the thread opened render still; anything that arrives
@@ -382,7 +385,7 @@ export function Timeline({ items, showThinking, streamingKey, onFork, threadId, 
         const it = entry.type === 'item' ? entry.item : entry.items[0]
         return (
         <div key={entry.key} className={`tl-item ${initial.current!.has(it.key) ? '' : 'appear'} ${it.key === streamingKey ? 'streaming' : ''}`}>
-          {entry.type === 'tools' ? <ToolActivity items={entry.items} /> : it.kind === 'turn' && it.turn ? <TurnFoot t={it.turn} text={said.get(it.key)} onFork={onFork ? () => onFork(it.key) : undefined} panel={panelFrom && said.get(it.key) ? { name: panelFrom.name, threadId: panelFrom.threadId, material: () => panelFrom.material(it.key) } : undefined}
+          {entry.type === 'tools' ? <ToolActivity items={entry.items} /> : it.kind === 'turn' && it.turn ? <TurnFoot t={it.turn} text={said.get(it.key)} onLookup={onLookup && said.get(it.key) ? () => onLookup(said.get(it.key)!) : undefined} onFork={onFork ? () => onFork(it.key) : undefined} panel={panelFrom && said.get(it.key) ? { name: panelFrom.name, threadId: panelFrom.threadId, material: () => panelFrom.material(it.key) } : undefined}
               onRewindHere={onRewind && nextUser.has(it.key) ? () => onRewind(nextUser.get(it.key)!, false) : undefined} rewindDisabled={rewindDisabled} />
             : <ItemView item={it} showThinking={showThinking} threadId={threadId} ownerId={owner?.id} ownerName={owner?.name} onMoveFolder={onMoveFolder} />}
           {it.kind === 'user' && !it.queued && !it.unsent && (onEdit || onRewind) && <div className="message-actions">

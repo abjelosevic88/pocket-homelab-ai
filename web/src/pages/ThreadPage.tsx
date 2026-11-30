@@ -12,7 +12,8 @@ import { AgentsChip, HeartbeatsChip, ParentChip } from '../components/AgentChild
 import { ScheduleDialog, draftFromThread } from './SchedulesPage'
 import { RunBar, useForkNewTab } from '../components/RunBar'
 import { QueueStrip } from '../components/QueueStrip'
-import { SideQuestions, useSideQuestions } from '../components/SideQuestions'
+import { SelectionExplain, SideQuestions, useSideQuestions } from '../components/SideQuestions'
+import { lookupTerms } from '../lib/lookup'
 import { AgentPicker } from '../components/AgentPicker'
 import { BranchButton } from '../components/BranchPicker'
 import { useHostName } from '../components/HostPicker'
@@ -462,6 +463,8 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   const unstarted = t.source !== 'ask' && !t.external && !t.provider_session_id && !t.usage?.turns && !!items && !items.some(i => i.kind === 'user')
   const access = accessOf(t, user)
   const owner = access === 'owner'
+  // side questions and Look up: the chat's owner, as /btw
+  const sideOK = owner && t.source !== 'ask'
   const canSend = canRun && access !== 'view'
   const sharedOwner = t.shares?.length ? { id: t.owner_id, name: t.owner_name || 'Owner' } : undefined
   const running = t.status === 'running'
@@ -577,6 +580,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
               <FileLinkContext.Provider value={filePlace}>
               <Timeline key={id} threadId={t.provider === 'claude' ? id : undefined} items={visible} onResend={canSend ? resend : undefined} onDropUnsent={canSend ? dropUnsent : undefined} showThinking={!!settings?.show_thinking} streamingKey={streamingKey}
                 onFork={owner && t.source !== 'ask' && t.provider_session_id && canRun ? forkNewTab : undefined}
+                onLookup={sideOK ? text => side.showTerms(lookupTerms(text)) : undefined}
                 panelFrom={owner && canRun && t.source !== 'ask' && t.source !== 'panel' ? { threadId: t.id, name: threadTitle(t), material: key => reviewMaterial(items || [], key, 'The answer in the conversation') } : undefined}
                 onEdit={owner && canRun ? item => setRewindTarget({ item, keepText: true }) : undefined}
                 onRewind={owner && canRun ? (item, keepText = true) => setRewindTarget({ item, keepText }) : undefined} rewindDisabled={rewindDisabled}
@@ -589,12 +593,14 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
         </div>
       </div>
 
+      {sideOK && <SelectionExplain scope={scroller} onExplain={(q, label) => { void side.ask(q, label) }} />}
       <div className="thread-bottom">
         {newBelow && !atBottom && <button type="button" className="new-below" onClick={() => { toBottom(true); setNewBelow(false) }}><Icon name="arrow-down" size={13} />New messages</button>}
         <div className="thread-bottom-inner">
           {(running || t.status === 'waiting' || !!t.subagents?.length || !!t.background?.length) && items ? <RunBar t={t} items={items} reconnecting={streamDown} />
             : <div className="sub-dock">{t.provider === 'claude' && t.provider_session_id && <SubagentsChip t={t} />}<AgentsChip t={t} />{owner && <PanelsChip t={t} />}<HeartbeatsChip t={t} rev={hbRev} owner={owner} /></div>}
-          <SideQuestions list={side.list} onDismiss={side.dismiss} onRetry={q => { void side.ask(q.question) }} />
+          <SideQuestions list={side.list} onDismiss={side.dismiss} onRetry={q => { void side.ask(q.question, q.label) }}
+            terms={side.terms} onAsk={(q, label) => { void side.ask(q, label) }} onCloseTerms={side.closeTerms} />
           <QueueStrip threadId={id} queued={queuedItems} agent={shortProviderName(t.provider)} onClearAll={canSend ? clearQueue : undefined} onEdit={canSend ? async it => {
             const draft = await api.post<{ text: string; uploads: Upload[] }>(`${V1}/threads/${id}/queue/${encodeURIComponent(it.key)}/edit`)
             composer.current?.restoreDraft(draft.text, draft.uploads)
