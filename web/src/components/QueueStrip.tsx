@@ -2,14 +2,17 @@
 // out next, with "Send now" (hand it to the running turn, like typing in the terminal) and ✕.
 import { useState } from 'react'
 import { api, V1 } from '../lib/api'
-import type { Item } from '../lib/types'
+import { isAcp, type Item } from '../lib/types'
 import { Icon } from './icons'
 import { errMsg, useToast } from './ui'
 
-export function QueueStrip({ threadId, queued, agent, onClearAll, onEdit, currentUserId, ownerId }: { threadId: string; queued: Item[]; agent: string; onClearAll?: () => void; onEdit?: (it: Item) => Promise<void>; currentUserId?: number; ownerId?: number }) {
+export function QueueStrip({ threadId, queued, agent, provider, onClearAll, onEdit, currentUserId, ownerId }: { threadId: string; queued: Item[]; agent: string; provider?: string; onClearAll?: () => void; onEdit?: (it: Item) => Promise<void>; currentUserId?: number; ownerId?: number }) {
   const { toast } = useToast()
   const [busy, setBusy] = useState('')
   if (!queued.length) return null
+  // ACP agents (Antigravity, Gemini CLI …) cannot read a message mid-turn:
+  // Send now stops the turn and sends this right after
+  const stops = isAcp(provider)
   const act = async (it: Item, now: boolean) => {
     setBusy(it.key)
     try {
@@ -30,7 +33,7 @@ export function QueueStrip({ threadId, queued, agent, onClearAll, onEdit, curren
           <span className="queue-n tnum">{i + 1}</span>
           <span className="queue-text">{it.images?.length ? `🖼 ${it.images.length} · ` : ''}{it.text || '(image)'}</span>
           {onEdit && (it.by_id || ownerId) === currentUserId && <button type="button" className="btn ghost icon-only xs" disabled={!!busy} onClick={() => { void edit(it) }} aria-label="Edit queued message" title="Edit in composer"><Icon name="edit" size={13} /></button>}
-          <button type="button" className="btn sm" disabled={!!busy} onClick={() => act(it, true)} title="Give this to the agent now; it reads it after the current step, without stopping">Send now</button>
+          <button type="button" className="btn sm" disabled={!!busy} onClick={() => act(it, true)} title={stops ? `${agent} cannot read messages while it works: stop it now and send this right away` : 'Give this to the agent now; it reads it after the current step, without stopping'}>{stops ? 'Stop & send' : 'Send now'}</button>
           <button type="button" className="btn ghost icon-only xs" disabled={!!busy} onClick={() => act(it, false)} aria-label="Remove from the queue" title="Remove from the queue"><Icon name="x" size={13} /></button>
         </div>
       ))}

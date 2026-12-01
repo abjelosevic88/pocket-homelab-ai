@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -490,8 +491,14 @@ func (s *codexSession) Send(in Input) error {
 	if s.running {
 		s.mu.Unlock()
 		// Steer the running turn with the extra message.
-		_, err := s.c.call(s.ctx, "turn/steer", map[string]any{"threadId": s.threadID, "input": input, "expectedTurnId": s.turnID})
-		return err
+		err := s.steer(input)
+		if err == nil || !strings.Contains(err.Error(), "no active turn") {
+			return err
+		}
+		// Codex has no turn running (its end was missed): the message
+		// starts the next one instead of waiting for an end that never comes.
+		s.mu.Lock()
+		s.running, s.turnID = false, ""
 	}
 	s.running = true
 	s.turnFrom = time.Now()
@@ -519,6 +526,48 @@ func (s *codexSession) Send(in Input) error {
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+// codexFoundTurn is the running turn's id in Codex's answer to a steer that
+// named another one ("expected active turn id `a` but found `b`").
+var codexFoundTurn = regexp.MustCompile("but found `([^`]+)`")
+
+// steer hands the message to the running turn. A turn id Pocket AI has not
+// heard of yet (a held app-server taken back mid-turn) is learned from Codex's
+// refusal and the steer tried once more with it.
+func (s *codexSession) steer(input []map[string]any) error {
+	s.mu.Lock()
+	tid := s.turnID
+	s.mu.Unlock()
+	_, err := s.c.call(s.ctx, "turn/steer", map[string]any{"threadId": s.threadID, "input": input, "expectedTurnId": tid})
+	if err == nil {
+		return nil
+	}
+	m := codexFoundTurn.FindStringSubmatch(err.Error())
+	if m == nil || m[1] == tid {
+		return err
+	}
+	s.mu.Lock()
+	s.turnID = m[1]
+	s.mu.Unlock()
+	_, err = s.c.call(s.ctx, "turn/steer", map[string]any{"threadId": s.threadID, "input": input, "expectedTurnId": m[1]})
+	return err
+}
+
+// otherThread: a notification about another thread on this app-server — a
+// sub-agent Codex spawned. Its turns are not this conversation's: taking its
+// turn/completed for ours ended our turn early (or left it "running" after
+// Codex was done, so Send now hit "no active turn to steer").
+func (s *codexSession) otherThread(params json.RawMessage) bool {
+	var p struct {
+		ThreadID string `json:"threadId"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.ThreadID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.threadID != "" && p.ThreadID != s.threadID
 }
 
 // SetMode takes effect with the next turn (the policy is sent on turn/start).
@@ -689,6 +738,12 @@ func (s *codexSession) request(id json.RawMessage, method string, params json.Ra
 }
 
 func (s *codexSession) notify(method string, params json.RawMessage) {
+	switch method {
+	case "turn/started", "turn/completed", "turn/plan/updated", "thread/tokenUsage/updated", "thread/compacted":
+		if s.otherThread(params) {
+			return
+		}
+	}
 	switch method {
 	case "item/started", "item/completed":
 		var p struct {

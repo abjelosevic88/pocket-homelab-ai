@@ -602,7 +602,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
             : <div className="sub-dock">{t.provider === 'claude' && t.provider_session_id && <SubagentsChip t={t} />}<AgentsChip t={t} />{owner && <PanelsChip t={t} />}<HeartbeatsChip t={t} rev={hbRev} owner={owner} /></div>}
           <SideQuestions list={side.list} onDismiss={side.dismiss} onRetry={q => { void side.ask(q.question, q.label) }}
             terms={side.terms} onAsk={(q, label) => { void side.ask(q, label) }} onCloseTerms={side.closeTerms} />
-          <QueueStrip threadId={id} queued={queuedItems} agent={shortProviderName(t.provider)} onClearAll={canSend ? clearQueue : undefined} onEdit={canSend ? async it => {
+          <QueueStrip threadId={id} queued={queuedItems} agent={shortProviderName(t.provider)} provider={t.provider} onClearAll={canSend ? clearQueue : undefined} onEdit={canSend ? async it => {
             const draft = await api.post<{ text: string; uploads: Upload[] }>(`${V1}/threads/${id}/queue/${encodeURIComponent(it.key)}/edit`)
             composer.current?.restoreDraft(draft.text, draft.uploads)
             setItems(list => list?.filter(x => x.key !== it.key) ?? null)

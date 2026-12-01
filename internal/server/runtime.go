@@ -876,7 +876,7 @@ func (rt *engine) send(t *store.Thread, key string, in agent.Input, sendNow ...b
 		if now {
 			if !running {
 				rt.next(r)
-			} else if rt.steer(r, key) {
+			} else if rt.steer(r, key) == nil {
 				return false, nil
 			}
 		}
@@ -979,16 +979,18 @@ func (rt *engine) sendNow(threadID, key string) error {
 		rt.next(r)
 		return nil
 	}
-	rt.steer(r, key)
-	return nil
+	return rt.steer(r, key)
 }
 
 // steer hands a queued message to the turn that is running, the way typing
 // into the terminal does: Claude Code takes it in at the next step (after the
 // tool call in progress), Codex through turn/steer. The turn is never
 // interrupted, so the agent reads it as more instructions, not as a stop.
-// False (the message stays queued for after the turn) if it cannot go in.
-func (rt *engine) steer(r *run, key string) bool {
+// ACP agents (Antigravity, Gemini CLI, OpenCode, Qwen …) take nothing while
+// a turn runs: their turn is stopped and the message goes out first once it
+// has. An error (the message stays queued for after the turn) if it cannot
+// go in.
+func (rt *engine) steer(r *run, key string) error {
 	r.mu.Lock()
 	i := -1
 	for j, q := range r.queue {
@@ -998,7 +1000,10 @@ func (rt *engine) steer(r *run, key string) bool {
 	}
 	if i < 0 || !r.running || r.linkDown {
 		r.mu.Unlock()
-		return false
+		if r.linkDown {
+			return badRequest("the agent's machine is not reachable right now; the message goes out when it is back")
+		}
+		return badRequest("that message is no longer queued")
 	}
 	q := r.queue[i]
 	r.queue = append(r.queue[:i:i], r.queue[i+1:]...)
@@ -1010,9 +1015,18 @@ func (rt *engine) steer(r *run, key string) bool {
 		r.mu.Lock()
 		r.queue = append([]queued{q}, r.queue...)
 		r.mu.Unlock()
+		if errors.Is(err, agent.ErrACPBusy) {
+			// no steering in ACP: stop the turn; when it has ended, the
+			// queue (this message first) goes out (TurnDone → next)
+			if ierr := r.sess.Interrupt(); ierr != nil {
+				rt.s.log.Warn("send now: stop the turn", "thread", r.threadID, "err", ierr)
+				return badRequest("could not stop the agent to hand it this message; it goes out when the agent is done")
+			}
+			return nil
+		}
 		rt.s.log.Warn("steer message", "thread", r.threadID, "err", err)
 		rt.next(r)
-		return false
+		return badRequest("the agent did not take it now (" + oneLine(err.Error(), 160) + "); it goes out first when the agent is done")
 	}
 	if st, err := rt.s.store.GetItem(rt.ctx, r.threadID, q.key); err == nil {
 		var it agent.Item
@@ -1024,7 +1038,7 @@ func (rt *engine) steer(r *run, key string) bool {
 	if t, err := rt.s.store.GetThread(rt.ctx, r.userID, r.threadID); err == nil {
 		rt.publishThread(t)
 	}
-	return true
+	return nil
 }
 
 // dropQueued removes one queued (or unsent) message.

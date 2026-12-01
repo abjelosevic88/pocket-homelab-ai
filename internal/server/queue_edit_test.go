@@ -234,3 +234,37 @@ func TestQueuedMessageGoesOutWhenTurnEnds(t *testing.T) {
 		t.Fatalf("status %q, want running", got.Status)
 	}
 }
+
+// ACP agents (Antigravity, Gemini CLI …) cannot be steered: Send now stops the
+// turn and the message stays first in line, so it goes out once it has ended.
+func TestSendNowStopsAnACPTurn(t *testing.T) {
+	_, c, th, r, sess := queueFixture(t)
+	endpoint := "/api/v1/threads/" + th.ID + "/messages"
+	c.want("POST", endpoint, map[string]any{"text": "later"}, 200, nil)
+	sess.onSend = func() error { return agent.ErrACPBusy }
+	r.mu.Lock()
+	key := r.queue[0].key
+	r.mu.Unlock()
+	c.want("POST", "/api/v1/threads/"+th.ID+"/queue/"+key+"/now", nil, 204, nil)
+	if sess.interrupted != 1 {
+		t.Fatalf("Send now must stop an ACP turn, interrupted=%d", sess.interrupted)
+	}
+	if strings.Join(queuedTexts(r), ",") != "later" {
+		t.Fatal("the message must wait first in line for the stopped turn to end")
+	}
+}
+
+// A steer the agent refuses is said, not swallowed: the button showed nothing
+// while the message silently went back into the queue.
+func TestSendNowReportsARefusedSteer(t *testing.T) {
+	_, c, th, r, sess := queueFixture(t)
+	c.want("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"text": "waits"}, 200, nil)
+	sess.onSend = func() error { return errors.New("no turn to steer") }
+	r.mu.Lock()
+	key := r.queue[0].key
+	r.mu.Unlock()
+	c.want("POST", "/api/v1/threads/"+th.ID+"/queue/"+key+"/now", nil, 400, nil)
+	if strings.Join(queuedTexts(r), ",") != "waits" || sess.interrupted != 0 {
+		t.Fatal("a refused steer keeps the message queued and does not stop the turn")
+	}
+}
