@@ -108,6 +108,22 @@ export function AppDefaultsTab() {
           <p className="muted small">Logins are added under <Link to="/settings/machines">Machines</Link>. “Follow Claude default” follows the model there; when no specific model is selected, connected apps use Sonnet.</p>
         </div>
       </Section>
+      <Section title="Panels" sub="Models Pocket AI itself uses for your panels.">
+        <div className="field">
+          <span className="label">Reads a plan’s phases</span>
+          <Select label="Model that reads a plan’s phases" value={settings.phases_model || ''} disabled={loading || saving}
+            options={[
+              { value: '', label: 'Sonnet (default)', description: 'Quick and good at lists; reads even long plans well' },
+              ...models.filter(m => m.id !== 'sonnet').map(m => ({ value: m.id, label: m.name, description: m.description })),
+              ...(settings.phases_model && !models.some(m => m.id === settings.phases_model) ? [{ value: settings.phases_model, label: `${settings.phases_model} (saved)` }] : []),
+            ]}
+            onChange={async model => {
+              setSaving(true)
+              try { await save({ phases_model: model }, 'Saved: the next reading of a plan’s phases uses it') } finally { setSaving(false) }
+            }} />
+          <span className="help">The model that reads the phases out of a Refine panel’s plan (the Phases tab), and again for each new version. It runs on the account for apps above. Phases already read stay as they are until the plan changes or you read them again.</span>
+        </div>
+      </Section>
       <Section title="Your model preferences" sub="These settings belong to your account.">
         <p className="muted small">Set defaults for new Claude and Codex chats under <Link to="/settings/agents">Agents</Link>. App defaults control text generation requested by connected apps. Existing chats keep their own model.</p>
       </Section>

@@ -41,7 +41,7 @@ func panelToolDefs() []struct {
 "phase_id":{"type":"integer"},
 "state":{"type":"string","enum":["done","partly","blocked"],"description":"done: everything in the phase is done and checked. partly: some of it. blocked: you cannot go on without the person or something else."},
 "summary":{"type":"string","maxLength":4000,"description":"What you did and how you checked it, in a few sentences; for blocked, what is in the way."},
-"steps_done":{"type":"array","items":{"type":"integer"},"description":"The numbers of the phase's steps that are now done (1 = the first)."},
+"steps_done":{"type":"array","items":{"type":"string","maxLength":300},"maxItems":40,"description":"The phase's steps that are now done, each copied word for word from the phase's step list."},
 "left":{"type":"array","items":{"type":"string","maxLength":300},"maxItems":20,"description":"What is still to do in this phase, one short line each (empty when done)."}
 },"required":["phase_id","state","summary"]}`, false},
 		{"pocket_panel_read", "Read one of the person's panels by its id or by words from its name: its state and outcome. For a plan or text they refined in a panel it returns the current version in full (or an earlier one with version), which is what they mean by \"the plan\" they worked on in Panels.", `{"type":"object","properties":{"panel_id":{"type":"string"},"query":{"type":"string","maxLength":120,"description":"Words from the panel's name, instead of its id."},"version":{"type":"integer","minimum":1,"description":"An earlier version instead of the current one."}}}`, true},

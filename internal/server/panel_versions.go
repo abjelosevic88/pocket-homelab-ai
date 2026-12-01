@@ -159,6 +159,7 @@ func (s *Server) addVersionLocked(ctx context.Context, p *store.Panel, v *store.
 		return err
 	}
 	p.Result = v.Text
+	s.phasesFollow(p.ID) // a plan whose phases are tracked: read them from this version
 	return nil
 }
 

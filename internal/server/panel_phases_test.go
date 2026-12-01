@@ -115,7 +115,7 @@ func TestPlanPhases(t *testing.T) {
 			break
 		}
 	}
-	for _, want := range []string{"Implement phase 2 of this plan: Ship.", "phase 2 of 2", "phase_id " + itoa(ship), `1 "Build": started`, "pocket_panel_phase_report", "/panels/" + id} {
+	for _, want := range []string{"Implement phase 2 of this plan: Ship.", "phase 2 of 2", "- [ ] Push c", "copied word for word", "phase_id " + itoa(ship), `1 "Build": started`, "pocket_panel_phase_report", "/panels/" + id} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("the first message lacks %q:\n%s", want, first)
 		}
@@ -134,7 +134,7 @@ func TestPlanPhases(t *testing.T) {
 	if got := tools.call("pocket_panel_phase_report", map[string]any{"phase_id": ship, "state": "maybe", "summary": "x"}, true); got == nil {
 		t.Log("refused as it should be")
 	}
-	tools.call("pocket_panel_phase_report", map[string]any{"phase_id": ship, "state": "partly", "summary": "Pushed c.", "steps_done": []int{1, 9}, "left": []string{"Write the release notes"}})
+	tools.call("pocket_panel_phase_report", map[string]any{"phase_id": ship, "state": "partly", "summary": "Pushed c.", "steps_done": []any{"- [ ] push C", 9}, "left": []string{"Write the release notes"}})
 	if v = get(); v.Phases.List[1].Report.State != "partly" || v.Phases.List[1].Report.Summary != "Pushed c." || len(v.Phases.List[1].Threads) != 2 {
 		t.Fatalf("after the report: %+v", v.Phases.List[1])
 	}
@@ -151,15 +151,22 @@ func TestPlanPhases(t *testing.T) {
 		t.Fatalf("after taking the report: %+v", sp)
 	}
 
-	// read again: Ship is renamed and keeps its progress; Build, gone, stays for what was done on it
-	c.want("POST", "/api/v1/panels/"+id+"/phases/read?force=1", nil, 200, nil)
-	time.Sleep(50 * time.Millisecond)
-	v = ready()
+	// a new version of the plan: the phases are read again by themselves (nobody opens the tab);
+	// Ship is renamed and keeps its progress, its reworded step stays ticked (the model says it is
+	// the same work), Build, gone, stays for what was done on it
+	c.want("POST", "/api/v1/panels/"+id+"/versions", map[string]string{"text": "Phase 2 ship only.", "note": "build is done"}, 200, nil)
+	deadline := time.Now().Add(20 * time.Second)
+	for v = get(); v.Phases.VersionN != 3 || v.Phases.State != "ready"; v = get() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the phases did not follow the new version: %+v", v.Phases)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if len(v.Phases.List) != 2 {
 		t.Fatalf("after reading again: %+v", v.Phases.List)
 	}
 	ns, gone := v.Phases.List[0], v.Phases.List[1]
-	if ns.ID != ship || ns.Title != "Ship it" || ns.N != 1 || ns.Status != "started" || len(ns.Steps) != 3 || !ns.Steps[0].Done || ns.Steps[1].Done || ns.Steps[2].Text != "Write the release notes" || len(ns.Threads) != 2 {
+	if ns.ID != ship || ns.Title != "Ship it" || ns.N != 1 || ns.Status != "started" || len(ns.Steps) != 3 || ns.Steps[0].Text != "Push the c change" || !ns.Steps[0].Done || ns.Steps[1].Done || ns.Steps[2].Text != "Write the release notes" || len(ns.Threads) != 2 {
 		t.Fatalf("the phase kept: %+v", ns)
 	}
 	if gone.ID != build || !gone.Gone || gone.N != 0 {
@@ -225,5 +232,22 @@ func TestParsePhases(t *testing.T) {
 	}
 	if list, err := parsePhases(`{"phases":[]}`); err != nil || len(list) != 0 {
 		t.Fatalf("an empty list: %v %+v", err, list)
+	}
+}
+
+func TestFindStep(t *testing.T) {
+	steps := []store.PhaseStep{{Text: "Show the link on the Machines page"}, {Text: "Add a test for the keep-alive timer"}, {Text: "Add a test for the relay"}}
+	for text, want := range map[string]int{
+		"show the link on the machines page":        0,
+		"2. Add a test for the keep-alive timer":    1,
+		"- [x] Show the link on the Machines page.": 0,  // a mark in front and a dot after: still that step
+		"the link on the Machines page":             0,  // contained in one step
+		"Add a test for the":                        -1, // in two steps: no guess
+		"short":                                     -1,
+		"":                                          -1,
+	} {
+		if got := findStep(steps, text); got != want {
+			t.Errorf("findStep(%q) = %d, want %d", text, got, want)
+		}
 	}
 }

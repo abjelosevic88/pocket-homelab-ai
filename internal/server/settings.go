@@ -54,6 +54,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		Title               *string                        `json:"title"`
 		AppEffort           *string                        `json:"app_effort"`
 		AppModel            *string                        `json:"app_model"`
+		PhasesModel         *string                        `json:"phases_model"`
 		AppAccount          *int64                         `json:"app_account_id"`
 		DefaultProvider     *string                        `json:"default_provider"`
 		DefaultCwd          *string                        `json:"default_cwd"`
@@ -121,6 +122,14 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			st.SetFor(id, d)
 		}
+	}
+	if in.PhasesModel != nil {
+		m := strings.TrimSpace(*in.PhasesModel)
+		if m != "" && !core.ValidInferenceModel(m) {
+			writeErr(w, http.StatusBadRequest, "Unknown model")
+			return
+		}
+		st.PhasesModel = m
 	}
 	if in.AppModel != nil {
 		if !core.ValidInferenceModel(*in.AppModel) {

@@ -35,7 +35,8 @@ for line in sys.stdin:
         import re
         m = re.search(r'- (\d+): Ship', text)
         if m:
-            answer = json.dumps({'phases': [{'same_as': int(m.group(1)), 'title': 'Ship it', 'goal': 'out', 'done_when': 'live', 'steps': ['Push c', 'Tag e']}]})
+            done = [1] if 'done: Push c' in text else []  # reworded, but the same work as a ticked step
+            answer = json.dumps({'phases': [{'same_as': int(m.group(1)), 'title': 'Ship it', 'goal': 'out', 'done_when': 'live', 'steps': ['Push the c change', 'Tag e'], 'done': done}]})
         else:
             answer = 'Here you go: ' + json.dumps({'phases': [{'same_as': 0, 'title': 'Build', 'goal': 'make it', 'done_when': 'tests pass', 'steps': ['Write a', 'Write b']}, {'same_as': 0, 'title': 'Ship', 'steps': ['Push c']}]})
     elif 'PROPOSE' in text and 'in the panel\'s chat' in text:

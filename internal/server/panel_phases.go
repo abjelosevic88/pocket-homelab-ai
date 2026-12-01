@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,6 +105,9 @@ type readPhase struct {
 	Goal     string   `json:"goal"`
 	DoneWhen string   `json:"done_when"`
 	Steps    []string `json:"steps"`
+	// Done: the numbers (1 = first) of its steps that are the same work as a step
+	// ticked off before, however reworded; the ticks carry over.
+	Done []int `json:"done"`
 }
 
 // phaseReadPrompt asks for the phases of text; old are the phases tracked so
@@ -117,15 +121,26 @@ func phaseReadPrompt(text string, n int, old []*store.PanelPhase) string {
 - For each phase: "title": short, as the plan calls it, without its number ("Phase 2:"); "goal": one sentence, what it delivers; "done_when": one sentence, how the person can tell it is done (the plan's own check when it has one); "steps": the concrete pieces of work in it, 2 to 10 short lines in the plan's words, in order.
 `)
 	if len(old) > 0 {
-		b.WriteString("\nThe person already tracks these phases, read from an earlier version (id: title):\n")
+		b.WriteString("\nThe person already tracks these phases, read from an earlier version (id: title, then the steps already done):\n")
+		ticked := false
 		for _, ph := range old {
 			fmt.Fprintf(&b, "- %d: %s\n", ph.ID, oneLine(ph.Title, 160))
+			for _, st := range ph.Steps {
+				if st.Done {
+					fmt.Fprintf(&b, "    done: %s\n", oneLine(st.Text, 200))
+					ticked = true
+				}
+			}
 		}
-		b.WriteString(`For a phase that is one of these (even renamed, moved, or with other steps), put its id in "same_as"; otherwise 0. Never use one id twice.
+		b.WriteString(`For a phase that is one of these (even renamed, moved, or with other steps), put its id in "same_as"; otherwise 0. Never use one id twice. If a phase was split, give the id to the part that keeps most of it.
 `)
+		if ticked {
+			b.WriteString(`In "done" list the numbers (1 = its first step) of the steps of yours that are the same piece of work as a step marked done above, even when worded differently or moved to another phase. Only when it really is the same work; when unsure, leave it out.
+`)
+		}
 	}
 	b.WriteString(`
-Answer with: {"phases":[{"same_as":0,"title":"","goal":"","done_when":"","steps":[""]}]}
+Answer with: {"phases":[{"same_as":0,"title":"","goal":"","done_when":"","steps":[""],"done":[]}]}
 
 <plan>
 `)
@@ -189,6 +204,12 @@ func mergePhases(old []*store.PanelPhase, got []readPhase, threads map[int64][]s
 		}
 		return nil
 	}
+	anyDone := false
+	for _, ph := range old {
+		for _, st := range ph.Steps {
+			anyDone = anyDone || st.Done
+		}
+	}
 	out := []*store.PanelPhase{}
 	for i, r := range got {
 		ph := match(r)
@@ -203,10 +224,14 @@ func mergePhases(old []*store.PanelPhase, got []readPhase, threads map[int64][]s
 				done[phaseKey(st.Text)] = true
 			}
 		}
+		carried := map[int]bool{} // the model's word: the same work as a step done before
+		for _, n := range r.Done {
+			carried[n-1] = true
+		}
 		steps := []store.PhaseStep{}
 		seen := map[string]bool{}
-		for _, t := range r.Steps {
-			steps = append(steps, store.PhaseStep{Text: t, Done: done[phaseKey(t)]})
+		for i, t := range r.Steps {
+			steps = append(steps, store.PhaseStep{Text: t, Done: done[phaseKey(t)] || carried[i] && anyDone}) // carried only when something was done
 			seen[phaseKey(t)] = true
 		}
 		for _, st := range ph.Steps { // what the person or a report added stays
@@ -269,6 +294,12 @@ func (s *Server) readPhases(ctx context.Context, p *store.Panel, force bool) err
 			phaseReadsMu.Unlock()
 			if fresh, err := s.store.GetPanelAny(s.rt.ctx, p.ID); err == nil {
 				s.panelChanged(fresh)
+				// a newer version came while this one was read: read that too (not after a failure)
+				if rd, _ := s.store.PanelPhaseRead(s.rt.ctx, p.ID); rd != nil && rd.State == "ready" {
+					if now := s.currentVersion(s.rt.ctx, fresh); now != nil && now.N != rd.VersionN {
+						_ = s.readPhases(s.rt.ctx, fresh, false)
+					}
+				}
 			}
 		}()
 		bg := s.rt.ctx
@@ -299,7 +330,28 @@ func (s *Server) readPhases(ctx context.Context, p *store.Panel, force bool) err
 	return nil
 }
 
-// phaseModel asks a model (Claude Sonnet on the person's own login) once.
+// phasesFollow reads a plan's phases again from its newest version, in the
+// background, when they were read before: so Implement…, the agents' phase list
+// and the tab are never left on an older version until someone opens it. A plan
+// nobody tracked phases for is left alone (that costs nothing).
+func (s *Server) phasesFollow(panelID string) {
+	go func() {
+		ctx := s.rt.ctx
+		if rd, _ := s.store.PanelPhaseRead(ctx, panelID); rd == nil {
+			return
+		}
+		p, err := s.store.GetPanelAny(ctx, panelID)
+		if err != nil {
+			return
+		}
+		if err := s.readPhases(ctx, p, false); err != nil {
+			s.log.Warn("reading phases after a new version", "panel", panelID, "err", err)
+		}
+	}()
+}
+
+// phaseModel asks a model once: the person's choice for reading phases (Sonnet unless they
+// picked another), on their login for apps.
 func (s *Server) phaseModel(ctx context.Context, uid int64, prompt string) (string, error) {
 	u, err := s.store.GetUser(ctx, uid)
 	if err != nil {
@@ -325,7 +377,8 @@ func (s *Server) phaseModel(ctx context.Context, uid int64, prompt string) (stri
 	cwd, _ = filepath.Abs(cwd)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	text, _, err := agent.CompleteClaude(ctx, agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: "sonnet", SystemPrompt: phaseReadSystem, Env: s.homeEnv(ctx, "claude", home), Log: s.log}, prompt)
+	model := firstNonEmpty(st.PhasesModel, "sonnet") // Settings → App defaults → Panels
+	text, _, err := agent.CompleteClaude(ctx, agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: model, SystemPrompt: phaseReadSystem, Env: s.homeEnv(ctx, "claude", home), Log: s.log}, prompt)
 	return text, err
 }
 
@@ -357,12 +410,12 @@ func phaseBrief(list []*store.PanelPhase, ph *store.PanelPhase) string {
 	}
 	if len(ph.Steps) > 0 {
 		b.WriteString("Steps ([x] = already done):\n")
-		for i, st := range ph.Steps {
+		for _, st := range ph.Steps {
 			mark := " "
 			if st.Done {
 				mark = "x"
 			}
-			fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, mark, st.Text)
+			fmt.Fprintf(&b, "- [%s] %s\n", mark, st.Text)
 		}
 	}
 	others := []string{}
@@ -382,7 +435,7 @@ func phaseBrief(list []*store.PanelPhase, ph *store.PanelPhase) string {
 	if r := ph.Report; r.State != "" && r.Summary != "" {
 		fmt.Fprintf(&b, "An earlier report on this phase said (%s): %s\n", r.State, oneLine(r.Summary, 1200))
 	}
-	fmt.Fprintf(&b, "\nWork on this phase only. When it is finished, or when you stop before it is, report on it with pocket_panel_phase_report (phase_id %d): state done, partly or blocked; a short summary of what you did; the numbers of the steps that are done; and what is still to do. If pocket_panel_phase_report is not among your tools, call it through pocket_call_tool (name \"pocket_panel_phase_report\", arguments = the same fields). The person confirms your report on the plan's Phases tab.", ph.ID)
+	fmt.Fprintf(&b, "\nWork on this phase only. When it is finished, or when you stop before it is, report on it with pocket_panel_phase_report (phase_id %d): state done, partly or blocked; a short summary of what you did; in steps_done the steps that are now done, each copied word for word from the list above; and what is still to do. If pocket_panel_phase_report is not among your tools, call it through pocket_call_tool (name \"pocket_panel_phase_report\", arguments = the same fields). The person confirms your report on the plan's Phases tab.", ph.ID)
 	return b.String()
 }
 
@@ -553,7 +606,12 @@ func (s *Server) handlePhaseReport(w http.ResponseWriter, r *http.Request) {
 // ticked, what is left is added as steps, done makes the phase done.
 func takePhaseReport(ph *store.PanelPhase) {
 	rep := ph.Report
-	for _, i := range rep.StepsDone {
+	for _, t := range rep.DoneSteps {
+		if i := findStep(ph.Steps, t); i >= 0 {
+			ph.Steps[i].Done = true
+		}
+	}
+	for _, i := range rep.StepsDone { // a report from 0.135 (numbers)
 		if i >= 1 && i <= len(ph.Steps) {
 			ph.Steps[i-1].Done = true
 		}
@@ -574,6 +632,35 @@ func takePhaseReport(ph *store.PanelPhase) {
 	case ph.Status == "todo":
 		ph.Status = "started"
 	}
+}
+
+var stepMarkRe = regexp.MustCompile(`^\s*(?:[-*•]\s*)?(?:\[[ xX]\]\s*)?(?:\d+[.)]\s*)?`)
+
+// findStep finds the step an agent means by its text: the same words (case,
+// spacing, a "- [x]" or "2." in front do not matter), else the one step whose
+// words contain the other's (12 letters at least). -1 = none, or not one.
+func findStep(steps []store.PhaseStep, text string) int {
+	want := phaseKey(stepMarkRe.ReplaceAllString(text, ""))
+	if want == "" {
+		return -1
+	}
+	for i, st := range steps {
+		if phaseKey(st.Text) == want {
+			return i
+		}
+	}
+	found := -1
+	for i, st := range steps {
+		have := phaseKey(st.Text)
+		short := min(len(have), len(want))
+		if short >= 12 && (strings.Contains(have, want) || strings.Contains(want, have)) {
+			if found >= 0 {
+				return -1 // more than one: do not guess
+			}
+			found = i
+		}
+	}
+	return found
 }
 
 // handleAskPhaseReport asks the phase's latest conversation for its report.
@@ -599,7 +686,7 @@ func (s *Server) handleAskPhaseReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "No conversation works on this phase")
 		return
 	}
-	text := fmt.Sprintf("Where does phase \"%s\" stand? Report on it with pocket_panel_phase_report (phase_id %d): state done, partly or blocked; a short summary; the numbers of the steps that are done; what is still to do. If that tool is not among yours, call it through pocket_call_tool. Do not carry on with the work now unless only the report is missing.", ph.Title, ph.ID)
+	text := fmt.Sprintf("Where does phase \"%s\" stand? Report on it with pocket_panel_phase_report (phase_id %d): state done, partly or blocked; a short summary; in steps_done the steps that are now done, copied word for word from the phase's list; what is still to do. If that tool is not among yours, call it through pocket_call_tool. Do not carry on with the work now unless only the report is missing.", ph.Title, ph.ID)
 	if _, err := s.postMessage(context.WithoutCancel(ctx), userFrom(ctx), th, text, nil); err != nil {
 		s.fail(w, err, "ask for the report")
 		return
@@ -650,11 +737,11 @@ func (s *Server) handleThreadPhase(w http.ResponseWriter, r *http.Request) {
 // phaseReportTool is what an agent working on a phase tells about it.
 func (s *Server) phaseReportTool(ctx context.Context, owner *store.User, t *store.Thread, raw json.RawMessage) json.RawMessage {
 	var in struct {
-		PhaseID   int64    `json:"phase_id"`
-		State     string   `json:"state"`
-		Summary   string   `json:"summary"`
-		StepsDone []int    `json:"steps_done"`
-		Left      []string `json:"left"`
+		PhaseID   int64             `json:"phase_id"`
+		State     string            `json:"state"`
+		Summary   string            `json:"summary"`
+		StepsDone []json.RawMessage `json:"steps_done"` // step texts (numbers from 0.135's briefs still work)
+		Left      []string          `json:"left"`
 	}
 	if json.Unmarshal(raw, &in) != nil || in.PhaseID == 0 {
 		return toolFailure("Give phase_id (it is in the message that started this conversation, or in pocket_panel_read's phases)")
@@ -685,13 +772,25 @@ func (s *Server) phaseReportTool(ctx context.Context, owner *store.User, t *stor
 			left = append(left, l)
 		}
 	}
-	steps := []int{}
-	for _, i := range in.StepsDone {
-		if i >= 1 && i <= len(ph.Steps) {
-			steps = append(steps, i)
+	doneSteps := []string{}
+	for _, v := range in.StepsDone {
+		var n int
+		var text string
+		switch {
+		case json.Unmarshal(v, &n) == nil: // a number: the step as it is now
+			if n >= 1 && n <= len(ph.Steps) {
+				text = ph.Steps[n-1].Text
+			}
+		case json.Unmarshal(v, &text) == nil:
+			if i := findStep(ph.Steps, text); i >= 0 {
+				text = ph.Steps[i].Text // as the list has it
+			}
+		}
+		if text = oneLine(text, 300); text != "" && len(doneSteps) < 40 {
+			doneSteps = append(doneSteps, text)
 		}
 	}
-	ph.Report = store.PhaseReport{State: in.State, Summary: tailHead(strings.TrimSpace(in.Summary), 4000), StepsDone: steps, Left: left, ThreadID: t.ID, At: store.Now()}
+	ph.Report = store.PhaseReport{State: in.State, Summary: tailHead(strings.TrimSpace(in.Summary), 4000), DoneSteps: doneSteps, Left: left, ThreadID: t.ID, At: store.Now()}
 	if ph.Status == "todo" {
 		ph.Status = "started"
 	}

@@ -26,9 +26,11 @@ type Settings struct {
 	Title         string `json:"title"`
 	SetupComplete bool   `json:"setup_complete"`
 
-	AppEffort       string        `json:"app_effort"`       // empty uses medium when supported
-	AppModel        string        `json:"app_model"`        // empty follows Claude defaults
-	AppAccount      int64         `json:"app_account_id"`   // Claude login for apps; -1 follows Claude defaults
+	AppEffort  string `json:"app_effort"`     // empty uses medium when supported
+	AppModel   string `json:"app_model"`      // empty follows Claude defaults
+	AppAccount int64  `json:"app_account_id"` // Claude login for apps; -1 follows Claude defaults
+	// PhasesModel is the Claude model that reads a plan's phases (empty = sonnet).
+	PhasesModel     string        `json:"phases_model"`
 	DefaultProvider string        `json:"default_provider"` // claude | codex
 	DefaultCwd      string        `json:"default_cwd"`
 	Claude          AgentDefaults `json:"claude"`
@@ -151,6 +153,8 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			st.AppEffort = v
 		case "app_model":
 			st.AppModel = v
+		case "phases_model":
+			st.PhasesModel = v
 		case "app_account":
 			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 				st.AppAccount = n
@@ -255,7 +259,7 @@ func b2s(b bool) string {
 // SaveSettings stores a person's preferences (not the notify token).
 func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) error {
 	kv := map[string]string{
-		"app_effort": st.AppEffort, "app_model": st.AppModel, "app_account": strconv.FormatInt(st.AppAccount, 10), "default_provider": st.DefaultProvider, "default_cwd": st.DefaultCwd,
+		"app_effort": st.AppEffort, "app_model": st.AppModel, "phases_model": st.PhasesModel, "app_account": strconv.FormatInt(st.AppAccount, 10), "default_provider": st.DefaultProvider, "default_cwd": st.DefaultCwd,
 		"claude.model": st.Claude.Model, "claude.effort": st.Claude.Effort, "claude.mode": st.Claude.Mode,
 		"codex.model": st.Codex.Model, "codex.effort": st.Codex.Effort, "codex.mode": st.Codex.Mode,
 		"claude.speed": st.Claude.Speed, "codex.speed": st.Codex.Speed,

@@ -59,7 +59,7 @@ export interface Panel {
 }
 export type PhaseStatus = 'todo' | 'started' | 'done' | 'skipped'
 export interface PhaseStep { text: string; done: boolean; added?: boolean }
-export interface PhaseReport { state?: 'done' | 'partly' | 'blocked'; summary?: string; steps_done?: number[]; left?: string[]; thread_id?: string; at?: string }
+export interface PhaseReport { state?: 'done' | 'partly' | 'blocked'; summary?: string; done_steps?: string[]; steps_done?: number[]; left?: string[]; thread_id?: string; at?: string }
 export interface PhaseThread { id: string; title: string; state: string; cost_usd: number; at: string }
 export interface PanelPhase {
   id: number; idx: number; title: string; goal: string; done_when: string; steps: PhaseStep[]

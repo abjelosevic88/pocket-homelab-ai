@@ -34,9 +34,12 @@ type PhaseStep struct {
 // PhaseReport is what an agent said about its phase, waiting for the person
 // to take it (State "" = there is none).
 type PhaseReport struct {
-	State     string   `json:"state,omitempty"` // done | partly | blocked
-	Summary   string   `json:"summary,omitempty"`
-	StepsDone []int    `json:"steps_done,omitempty"` // 1-based
+	State   string `json:"state,omitempty"` // done | partly | blocked
+	Summary string `json:"summary,omitempty"`
+	// DoneSteps: the steps it says are done, by their text (numbers move when the
+	// phases are read again from a new version; the words stay findable).
+	DoneSteps []string `json:"done_steps,omitempty"`
+	StepsDone []int    `json:"steps_done,omitempty"` // reports from 0.135: 1-based numbers
 	Left      []string `json:"left,omitempty"`
 	ThreadID  string   `json:"thread_id,omitempty"`
 	At        string   `json:"at,omitempty"`
