@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -81,6 +85,9 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		Title    string `json:"title"`
 		Cwd      string `json:"cwd"`
 		HostID   int64  `json:"host_id"` // 0 = this server
+		// PRs: pull requests to read for the panel (gh pr view + diff on the
+		// folder's machine, where the person's GitHub login is); at most 3
+		PRs []string `json:"prs"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in) != nil {
 		writeErr(w, http.StatusBadRequest, "invalid panel")
@@ -105,20 +112,36 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	start := panelStart{Kind: kind.ID, Question: in.Question, Material: in.Material, Depth: in.Depth, Title: oneLine(in.Title, 140), App: app}
+	if len(in.PRs) > 3 {
+		writeErr(w, http.StatusBadRequest, "at most 3 pull requests")
+		return
+	}
+	for _, pr := range in.PRs {
+		if !prURLRe.MatchString(pr) {
+			writeErr(w, http.StatusBadRequest, "not a pull request address: "+oneLine(pr, 200))
+			return
+		}
+	}
+	var host *store.Host
 	// a folder to look at: on another machine only one the person may use (its ssh account is the boundary)
 	if cwd := strings.TrimSpace(in.Cwd); cwd != "" {
 		if in.HostID != 0 {
-			if _, err := s.checkHostUse(r.Context(), u, in.HostID); err != nil {
+			h, err := s.checkHostUse(r.Context(), u, in.HostID)
+			if err != nil {
 				s.fail(w, err, "panel machine")
 				return
 			}
+			host = h
 			if !strings.HasPrefix(cwd, "/") && cwd != "~" && !strings.HasPrefix(cwd, "~/") {
 				writeErr(w, http.StatusBadRequest, "cwd on another machine must be an absolute folder (or ~/…)")
 				return
 			}
 		}
-		host := in.HostID
-		start.Cwd, start.HostID = cwd, &host
+		hostID := in.HostID
+		start.Cwd, start.HostID = cwd, &hostID
+	}
+	if len(in.PRs) > 0 {
+		start.Material = strings.TrimSpace(start.Material + "\n\n" + readPRs(r.Context(), host, start.Cwd, in.PRs, 300000-len(start.Material)-2000))
 	}
 	p, err := s.startPanel(r.Context(), u, start)
 	if err != nil {
@@ -143,4 +166,42 @@ func (s *Server) handleLinkPanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.linkPanelOf(r, p))
+}
+
+// prURLRe is a GitHub pull request's address (gh reads it).
+var prURLRe = regexp.MustCompile(`^https://[A-Za-z0-9.-]+/[^/\s]+/[^/\s]+/pull/[0-9]+/?$`)
+
+// prRead: $1 folder ("" = home), $2 pull request. What it is, then its diff.
+const prRead = `cd -- "$1" 2>/dev/null || cd
+command -v gh >/dev/null 2>&1 || { echo "gh (GitHub CLI) is not installed on this machine" >&2; exit 3; }
+gh pr view "$2" --comments=false || exit 4
+echo "<<<pocket-diff>>>"
+gh pr diff "$2" --color=never
+`
+
+// readPRs reads pull requests with gh on the folder's machine (the person's
+// GitHub login there) for a panel's material, within room characters. One it
+// cannot read is named with the reason, so the participants can try themselves.
+func readPRs(ctx context.Context, h *store.Host, cwd string, prs []string, room int) string {
+	var b strings.Builder
+	each := room / max(len(prs), 1)
+	for _, pr := range prs {
+		out, errOut, err := shOn(ctx, h, 90*time.Second, gitEnv+prRead, cwd, pr)
+		view, diff, _ := strings.Cut(out, "<<<pocket-diff>>>\n")
+		if err != nil && strings.TrimSpace(view) == "" {
+			why := firstNonEmpty(oneLine(errOut, 300), err.Error())
+			fmt.Fprintf(&b, "## Pull request %s\nPocket AI could not read it with gh: %s. Read it yourself if you can (gh pr view / gh pr diff).\n\n", pr, why)
+			continue
+		}
+		fmt.Fprintf(&b, "## Pull request %s\n%s\n", pr, strings.TrimSpace(clipRunes(view, 20000)))
+		if diff = strings.TrimSpace(diff); diff != "" {
+			if limit := max(each-len(view)-200, 2000); len(diff) > limit {
+				diff = strings.ToValidUTF8(diff[:limit], "") + "\n… (the diff goes on; read the rest with gh pr diff " + pr + ")"
+			}
+			b.WriteString("### The changes\n```diff\n" + diff + "\n```\n\n")
+		} else if err != nil {
+			fmt.Fprintf(&b, "(Its diff could not be read: %s)\n\n", firstNonEmpty(oneLine(errOut, 300), err.Error()))
+		}
+	}
+	return b.String()
 }
