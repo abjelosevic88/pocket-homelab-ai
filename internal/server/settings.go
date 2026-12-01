@@ -55,6 +55,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		AppEffort           *string                        `json:"app_effort"`
 		AppModel            *string                        `json:"app_model"`
 		PhasesModel         *string                        `json:"phases_model"`
+		PhasesEffort        *string                        `json:"phases_effort"`
 		AppAccount          *int64                         `json:"app_account_id"`
 		DefaultProvider     *string                        `json:"default_provider"`
 		DefaultCwd          *string                        `json:"default_cwd"`
@@ -130,6 +131,15 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st.PhasesModel = m
+	}
+	if in.PhasesEffort != nil {
+		switch *in.PhasesEffort {
+		case "", "low", "medium", "high", "xhigh", "max":
+			st.PhasesEffort = *in.PhasesEffort
+		default:
+			writeErr(w, http.StatusBadRequest, "Unknown effort level")
+			return
+		}
 	}
 	if in.AppModel != nil {
 		if !core.ValidInferenceModel(*in.AppModel) {

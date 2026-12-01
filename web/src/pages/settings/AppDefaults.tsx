@@ -123,6 +123,24 @@ export function AppDefaultsTab() {
             }} />
           <span className="help">The model that reads the phases out of a Refine panel’s plan (the Phases tab), and again for each new version. It runs on the account for apps above. Phases already read stay as they are until the plan changes or you read them again.</span>
         </div>
+        {(() => {
+          const levels = catalog?.model_efforts[settings.phases_model || 'sonnet'] || []
+          const cur = settings.phases_effort || ''
+          return <div className="field">
+            <span className="label">Its effort level</span>
+            <Select label="Effort level for reading a plan’s phases" value={cur} disabled={loading || saving || !catalog || !levels.length}
+              options={[
+                { value: '', label: 'Medium (default)' },
+                ...levels.filter(l => l !== 'medium').map(l => ({ value: l, label: effortNames[l] || l })),
+                ...(cur && !levels.includes(cur) ? [{ value: cur, label: `${effortNames[cur] || cur} (${catalog ? 'not offered by this model' : 'saved'})` }] : []),
+              ]}
+              onChange={async level => {
+                setSaving(true)
+                try { await save({ phases_effort: level }, 'Saved: the next reading of a plan’s phases uses it') } finally { setSaving(false) }
+              }} />
+            <span className="help">{levels.length ? 'Medium is plenty for reading a list out of a plan; higher levels take longer and use more of your plan’s limit.' : catalog ? 'This model has no effort levels.' : ''}</span>
+          </div>
+        })()}
       </Section>
       <Section title="Your model preferences" sub="These settings belong to your account.">
         <p className="muted small">Set defaults for new Claude and Codex chats under <Link to="/settings/agents">Agents</Link>. App defaults control text generation requested by connected apps. Existing chats keep their own model.</p>

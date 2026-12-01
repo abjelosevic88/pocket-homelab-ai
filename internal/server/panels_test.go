@@ -22,6 +22,10 @@ if sys.argv[1:2] == ['auth']:
 n = 0
 for line in sys.stdin:
     msg = json.loads(line)
+    if msg.get('type') == 'control_request' and msg['request'].get('subtype') == 'initialize':
+        models = [{'value': m, 'displayName': m.capitalize(), 'description': '', 'supportedEffortLevels': ['low', 'medium', 'high']} for m in ['opus', 'sonnet', 'haiku']]
+        print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': msg.get('request_id'), 'response': {'models': models}}}), flush=True)
+        continue
     if msg.get('type') != 'user':
         continue
     n += 1
@@ -32,7 +36,8 @@ for line in sys.stdin:
         print(json.dumps({'type':'result','subtype':'error_during_execution','is_error':True,'result':'boom'}), flush=True)
         continue
     if '<plan>' in text:  # reading a plan's phases (panel_phases.go)
-        import re
+        import re, os
+        open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'phases-args'), 'w').write(' '.join(sys.argv[1:]))
         m = re.search(r'- (\d+): Ship', text)
         if m:
             done = [1] if 'done: Push c' in text else []  # reworded, but the same work as a ticked step

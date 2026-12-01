@@ -377,8 +377,20 @@ func (s *Server) phaseModel(ctx context.Context, uid int64, prompt string) (stri
 	cwd, _ = filepath.Abs(cwd)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	model := firstNonEmpty(st.PhasesModel, "sonnet") // Settings → App defaults → Panels
-	text, _, err := agent.CompleteClaude(ctx, agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: model, SystemPrompt: phaseReadSystem, Env: s.homeEnv(ctx, "claude", home), Log: s.log}, prompt)
+	// Settings → App defaults → Panels: the model (Sonnet) and its effort (medium), the
+	// effort only when the model has levels; else Claude Code's own setting would apply
+	model, effort := firstNonEmpty(st.PhasesModel, "sonnet"), ""
+	mctx, mcancel := context.WithTimeout(ctx, 20*time.Second) // which levels it has: not worth a long wait
+	models, merr := s.inferenceModels(mctx, fmt.Sprintf("%d:%s", u.ID, home), home, cwd)
+	mcancel()
+	if merr == nil {
+		for _, m := range models {
+			if m.ID == model {
+				effort = inferenceEffort(firstNonEmpty(st.PhasesEffort, "medium"), m.efforts)
+			}
+		}
+	}
+	text, _, err := agent.CompleteClaude(ctx, agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: model, Effort: effort, SystemPrompt: phaseReadSystem, Env: s.homeEnv(ctx, "claude", home), Log: s.log}, prompt)
 	return text, err
 }
 

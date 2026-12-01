@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,10 @@ func TestPlanPhases(t *testing.T) {
 	}
 	c.want("POST", "/api/v1/panels/"+id+"/phases/read", nil, 200, nil)
 	v = ready()
+	// read by Sonnet at medium effort unless the person picked others (Settings → App defaults → Panels)
+	if args, _ := os.ReadFile(filepath.Join(filepath.Dir(s.cfg.ClaudeBin), "phases-args")); !strings.Contains(string(args), "--model sonnet") || !strings.Contains(string(args), "--effort medium") {
+		t.Fatalf("read with %q", args)
+	}
 	ph := v.Phases.List
 	if v.Phases.VersionN != 2 || len(ph) != 2 || ph[0].Title != "Build" || ph[0].N != 1 || ph[0].Goal != "make it" || len(ph[0].Steps) != 2 || ph[1].Title != "Ship" || ph[1].Status != "todo" {
 		t.Fatalf("phases read: %+v", v.Phases)
@@ -249,5 +254,23 @@ func TestFindStep(t *testing.T) {
 		if got := findStep(steps, text); got != want {
 			t.Errorf("findStep(%q) = %d, want %d", text, got, want)
 		}
+	}
+}
+
+// Settings → App defaults → Panels: the model and effort that read a plan's phases.
+func TestPhasesModelSettings(t *testing.T) {
+	s, h, _ := testServer(t)
+	c, u := person(t, s, h, "phasesettings@example.test", "admin", true)
+	c.want("PUT", "/api/v1/settings", map[string]string{"phases_model": "opus", "phases_effort": "low"}, 200, nil)
+	st, err := s.store.GetSettings(context.Background(), u.ID)
+	if err != nil || st.PhasesModel != "opus" || st.PhasesEffort != "low" {
+		t.Fatalf("saved: %q %q %v", st.PhasesModel, st.PhasesEffort, err)
+	}
+	if code, _ := c.call("PUT", "/api/v1/settings", map[string]string{"phases_effort": "turbo"}); code != 400 {
+		t.Fatalf("an unknown effort was taken: %d", code)
+	}
+	c.want("PUT", "/api/v1/settings", map[string]string{"phases_model": "", "phases_effort": ""}, 200, nil)
+	if st, _ = s.store.GetSettings(context.Background(), u.ID); st.PhasesModel != "" || st.PhasesEffort != "" {
+		t.Fatalf("back to the defaults: %q %q", st.PhasesModel, st.PhasesEffort)
 	}
 }

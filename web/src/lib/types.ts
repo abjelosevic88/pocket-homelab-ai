@@ -161,6 +161,8 @@ export interface Settings {
   app_model: string
   /** the Claude model that reads a plan's phases ('' = Sonnet) */
   phases_model?: string
+  /** its effort level ('' = medium) */
+  phases_effort?: string
   /** Claude login for connected apps; -1 follows the Claude chat default. */
   app_account_id: number
   default_provider: ProviderId
