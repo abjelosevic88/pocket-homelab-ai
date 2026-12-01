@@ -12,8 +12,9 @@ import (
 
 // PanelsScope is the Core link scope for putting a question to a panel of the
 // person's models from another Pocket app (a plan in Pocket Projects, a draft
-// in Pocket Docs, …). The panel runs on the person's default line-up, with no
-// folder to look at, and they read every answer in Pocket AI.
+// in Pocket Docs, …). The panel runs on the person's default line-up and they
+// read every answer in Pocket AI. With a folder (cwd, host_id) the participants
+// on that machine may look at it (never change it): an issue's code folder.
 const PanelsScope = "panels:write"
 
 // panelCaller authenticates an app acting for a person with panels:write.
@@ -66,7 +67,7 @@ func (s *Server) linkPanelOf(r *http.Request, p *store.Panel) linkPanel {
 
 // handleLinkStartPanel starts a panel for the person on their default line-up.
 //
-//	POST /api/v1/link/panels {kind: ask|brainstorm|council|debate|review, question, material?, depth?, title?}
+//	POST /api/v1/link/panels {kind: ask|brainstorm|council|refine|debate|review, question, material?, depth?, title?, cwd?, host_id?}
 func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 	u, app := s.panelCaller(w, r)
 	if u == nil {
@@ -78,6 +79,8 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		Material string `json:"material"`
 		Depth    string `json:"depth"`
 		Title    string `json:"title"`
+		Cwd      string `json:"cwd"`
+		HostID   int64  `json:"host_id"` // 0 = this server
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in) != nil {
 		writeErr(w, http.StatusBadRequest, "invalid panel")
@@ -101,7 +104,23 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p, err := s.startPanel(r.Context(), u, panelStart{Kind: kind.ID, Question: in.Question, Material: in.Material, Depth: in.Depth, Title: oneLine(in.Title, 140), App: app})
+	start := panelStart{Kind: kind.ID, Question: in.Question, Material: in.Material, Depth: in.Depth, Title: oneLine(in.Title, 140), App: app}
+	// a folder to look at: on another machine only one the person may use (its ssh account is the boundary)
+	if cwd := strings.TrimSpace(in.Cwd); cwd != "" {
+		if in.HostID != 0 {
+			if _, err := s.checkHostUse(r.Context(), u, in.HostID); err != nil {
+				s.fail(w, err, "panel machine")
+				return
+			}
+			if !strings.HasPrefix(cwd, "/") && cwd != "~" && !strings.HasPrefix(cwd, "~/") {
+				writeErr(w, http.StatusBadRequest, "cwd on another machine must be an absolute folder (or ~/…)")
+				return
+			}
+		}
+		host := in.HostID
+		start.Cwd, start.HostID = cwd, &host
+	}
+	p, err := s.startPanel(r.Context(), u, start)
 	if err != nil {
 		s.fail(w, err, "start linked panel")
 		return

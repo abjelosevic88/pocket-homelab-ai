@@ -19,6 +19,7 @@ import { PanelDefaults } from '../components/PanelSetup'
 import { PanelJoin } from '../components/PanelJoin'
 import { EditorChat, PanelPlan } from '../components/PanelPlan'
 import { PanelPhasesPane } from '../components/PanelPhases'
+import { SendToPanel } from '../components/PanelChips'
 import { Confirm, copyText, download, Empty, errMsg, Loading, MenuButton, Modal, Spinner, useContextMenu, useIsMobile, useMediaQuery, useToast, type MenuItem, noGrammarly } from '../components/ui'
 
 const STATUS: Record<string, { label: string; cls: string; icon: string }> = {
@@ -579,6 +580,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                     : chair && <span className="muted xsmall pn-by" title="It got the answers by letter, without the models’ names"><Icon name={chair.provider} size={12} className={`prov-glyph ${chair.provider}`} />{providerName(chair.provider)}{chair.model ? ` · ${chair.model}` : ''}</span>}
                   {p.result && !running && <button type="button" className="btn ghost icon-only xs" title="Copy" aria-label="Copy the result" onClick={async () => { if (await copyText(p.result)) toast('Copied') }}><Icon name="copy" size={14} /></button>}
                   {chair?.thread_id && <button type="button" className="btn ghost icon-only xs" title="Open the summary writer’s conversation" aria-label="Open the summary writer’s conversation" onClick={() => openThread(chair.thread_id)}><Icon name="external" size={14} /></button>}
+                  {/* a plan the panel wrote or ideas it found: on to another panel (Refine it, a council on it…) */}
+                  {p.result && !running && p.kind !== 'refine' && <SendToPanel size="xs" material={() => withoutDrawings(p.result)} name={(p.title || 'this').replace(/^[^:]{1,24}: /, '')} />}
                   {p.result && !running && <button type="button" className="btn primary sm" onClick={() => setCont({ text: '', provider: '' })}><Icon name="arrow-right" size={13} />Continue with this</button>}
                 </header>
                 {writing && chair && <div className="pn-doing flat"><Spinner size={11} /><span className="pn-doing-what ellipsis">{chair.doing || (outcome ? 'Writing…' : 'Reading the answers…')}</span><span className="pn-doing-meta">{!!chair.steps && <span>{chair.steps} {chair.steps === 1 ? 'step' : 'steps'}</span>}<Elapsed since={chair.since} /></span></div>}
