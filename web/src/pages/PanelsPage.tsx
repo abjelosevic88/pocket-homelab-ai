@@ -310,6 +310,34 @@ function DrawingGallery({ groups }: { groups: DrawnGroup[] }) {
   )
 }
 
+type PanelPane = 'out' | 'chat' | 'phases' | 'asked' | 'draw' | number
+// Where each panel was left: the tab it showed and how far each tab was scrolled,
+// so coming back to a panel (another tab in between, a reload) lands on the same spot.
+// Kept in localStorage, the 100 most recently used panels.
+type PanelSpot = { tab: PanelPane | null; top: Record<string, number> }
+const PANEL_SPOTS_KEY = 'pai-panel-spots'
+const panelSpots = (() => {
+  const map = new Map<string, PanelSpot>()
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANEL_SPOTS_KEY) || '[]') as [string, PanelSpot][]
+    if (Array.isArray(saved)) for (const [k, v] of saved) if (v && typeof v === 'object') map.set(k, { tab: v.tab ?? null, top: v.top && typeof v.top === 'object' ? v.top : {} })
+  } catch { /* nothing kept, or not readable: start empty */ }
+  let timer = 0
+  const save = () => {
+    clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      try { localStorage.setItem(PANEL_SPOTS_KEY, JSON.stringify([...map].slice(-100))) } catch { /* full or blocked */ }
+    }, 400)
+  }
+  const touch = (id: string, f: (s: PanelSpot) => PanelSpot) => { const s = f(map.get(id) || { tab: null, top: {} }); map.delete(id); map.set(id, s); save() }
+  return {
+    get: (id: string) => map.get(id),
+    tab: (id: string, tab: PanelPane | null) => touch(id, s => ({ ...s, tab })),
+    top: (id: string, pane: string, top: number) => touch(id, s => ({ ...s, top: { ...s.top, [pane]: Math.round(top) } })),
+    forget: (id: string) => { if (map.delete(id)) save() },
+  }
+})()
+
 export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const { id = '' } = useParams()
   const { toast } = useToast()
@@ -318,7 +346,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const [p, setP] = useState<Panel | null>(null)
   const [err, setErr] = useState('')
   // what the page shows: the result ('out'), the editor chat on narrow screens, the question, or a step by number
-  const [tab, setTab] = useState<'out' | 'chat' | 'phases' | 'asked' | 'draw' | number | null>(null)
+  const [tab, setTabState] = useState<PanelPane | null>(() => panelSpots.get(id)?.tab ?? null)
+  const setTab = (v: PanelPane | null) => { setTabState(v); if (id) panelSpots.tab(id, v) }
   // full screen: the app sidebar folds away and the page head goes, only the tab row stays
   const [full, setFull] = useState(() => localStorage.getItem('pai-panel-full') === '1')
   const mobile = useIsMobile()
@@ -353,7 +382,27 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const [busy, setBusy] = useState('')
   const load = useCallback(() => api.get<Panel>(`${V1}/panels/${id}`).then(x => { setP(x); setErr('') }).catch(e => setErr(errMsg(e))), [id])
   const [params, setParams] = useSearchParams()
-  useEffect(() => { setP(null); setTab(params.get('tab') === 'phases' ? 'phases' : null); if (params.get('tab')) setParams({}, { replace: true }); void load() }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
+  // a tab's pane comes back scrolled where it was left; its content can take a moment to
+  // reach that height (pictures, a plan still being drawn), so try for a second, and stop
+  // as soon as the person scrolls themselves
+  const mainRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const want = panelSpots.get(el.dataset.panel || '')?.top[el.dataset.pane || '']
+    if (!want) return
+    let tries = 0
+    let moved = false
+    const stop = () => { moved = true }
+    el.addEventListener('wheel', stop, { once: true, passive: true })
+    el.addEventListener('touchstart', stop, { once: true, passive: true })
+    el.addEventListener('keydown', stop, { once: true })
+    const go = () => {
+      if (moved || !el.isConnected) return
+      el.scrollTop = want
+      if (Math.abs(el.scrollTop - want) > 2 && ++tries < 60) requestAnimationFrame(go)
+    }
+    go()
+  }, [])
+  useEffect(() => { setP(null); setTab(params.get('tab') === 'phases' ? 'phases' : panelSpots.get(id)?.tab ?? null); if (params.get('tab')) setParams({}, { replace: true }); void load() }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   usePanelEvents(d => { if (d.id === id) void load() })
   const running = p?.status === 'running'
   const chatting = !!p?.chat?.some(m => m.state === 'working') // the editor is answering in the panel's chat
@@ -389,11 +438,15 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const hasOut = versioned || finalStage >= 0
   const outReady = versioned || !!outcome || writing
   // the default: the plan or the outcome when there is one, else the step being answered
-  const picked = tab === 'chat' && wide ? 'out' : tab
-  const pane = picked ?? (hasOut && outReady ? 'out' : auto)
-  const setPane = (v: 'out' | 'chat' | 'phases' | 'asked' | 'draw' | number) => setTab(v)
   // every drawing so far, by step and participant (the Drawings tab)
   const drawn = drawingGroups(p, stages, answers, finalStage, p.result || '')
+  // a remembered tab the panel no longer has (other steps after Run again, no drawings) falls back to the default
+  const has = (t: PanelPane) => typeof t === 'number' ? rounds.some(r => r.i === t) && (t <= p.stage || answers.some(a => a.stage === t))
+    : t === 'out' ? hasOut && outReady : t === 'chat' ? versioned : t === 'phases' ? versioned && p.kind === 'refine' : t === 'draw' ? drawn.length > 0 : true
+  const kept = tab !== null && has(tab) ? tab : null
+  const picked = kept === 'chat' && wide ? 'out' : kept
+  const pane = picked ?? (hasOut && outReady ? 'out' : auto)
+  const setPane = (v: PanelPane) => setTab(v)
   const stepPane = typeof pane === 'number'
   // short tab names in a Refine panel: "Verdicts 2", "Rewrite 2" (the whole name is the tooltip)
   const stepName = (i: number) => {
@@ -501,7 +554,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
         </div>
 
         <div ref={panes} className={`pn-panes ${versioned && wide ? 'with-side' : ''}`} style={versioned && wide ? { gridTemplateColumns: `minmax(0, 1fr) 10px ${dockW}px` } : undefined}>
-          <div className={`pn-main ${pane === 'chat' ? 'fill' : ''}`} key={String(pane)}>
+          <div className={`pn-main ${pane === 'chat' ? 'fill' : ''}`} key={String(pane)} data-panel={p.id} data-pane={String(pane)} ref={mainRef} onScroll={e => panelSpots.top(p.id, String(pane), e.currentTarget.scrollTop)}>
             {pane === 'asked' ? (
               <div className="pn-asked-body">
                 {p.question && <div className="pn-q">{p.question}</div>}
@@ -577,7 +630,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
       {join && <PanelJoin p={p} onClose={() => setJoin(false)} onDone={np => { setJoin(false); setP(np); setTab(null) }} />}
       {ren && <RenamePanel panel={p} onClose={() => setRen(false)} onDone={np => { setRen(false); setP(np) }} />}
       {del && <Confirm title="Delete this panel?" message="The participants’ conversations are deleted with it." onCancel={() => setDel(false)}
-        onConfirm={async () => { setDel(false); try { await api.del(`${V1}/panels/${p.id}`); const to = pathAfterDelete(panelTab(p.id)); forgetPanelTab(p.id); navigate(to === '/' ? '/panels' : to); toast('Panel deleted') } catch (e) { toast(errMsg(e), 'err') } }} />}
+        onConfirm={async () => { setDel(false); try { await api.del(`${V1}/panels/${p.id}`); const to = pathAfterDelete(panelTab(p.id)); forgetPanelTab(p.id); panelSpots.forget(p.id); navigate(to === '/' ? '/panels' : to); toast('Panel deleted') } catch (e) { toast(errMsg(e), 'err') } }} />}
       {cont && <Modal title="Continue with this" onClose={() => setCont(null)} footer={<>
         <button type="button" className="btn" onClick={() => setCont(null)}>Cancel</button>
         <button type="button" className="btn primary" disabled={busy === 'cont'} onClick={goOn}>{busy === 'cont' && <Spinner />}Start the conversation</button>
