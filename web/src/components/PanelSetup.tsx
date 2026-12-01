@@ -481,6 +481,8 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   return (
     <Modal title={again ? 'Change and run again' : 'New panel'} onClose={onClose} size="xl" className="pn-setup" footer={<>
       <span className="pn-estimate muted small grow">{opts && seats.length > 0 && <>{seats.length} {seats.length === 1 ? 'model' : 'models'} · {rounds} {rounds === 1 ? 'round' : 'rounds'}{needsChair ? ' + summary' : ''} = <b>{runs}</b> model runs</>}</span>
+      {draft.draftId && <button type="button" className="btn ghost danger" title="Throw this prepared panel away (it goes from the issue too)"
+        onClick={() => { api.del(`${V1}/panels/drafts/${encodeURIComponent(draft.draftId!)}`).then(() => { toast('Discarded'); onClose() }, e => toast(errMsg(e), 'err')) }}>Discard</button>}
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
       <button type="button" className="btn primary" disabled={!canStart} title={problem || undefined} onClick={start}>{busy ? <Spinner /> : <Icon name="play" size={13} />}Start</button>
     </>}>

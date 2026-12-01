@@ -68,4 +68,13 @@ func TestPanelFromAnAppsDraft(t *testing.T) {
 	if code, body := c.call("POST", "/api/v1/panels", map[string]any{"kind": "ask", "question": "q", "seats": seats, "draft_id": d.ID}); code != 400 || !strings.Contains(string(body), "gone") {
 		t.Fatalf("second start: %d %s", code, body)
 	}
+	// a prepared panel thrown away in the sheet
+	d2 := &store.PanelDraft{ID: "22222222-2222-3333-4444-555555555555", UserID: u.ID, App: "projects", Kind: "review", Question: "q"}
+	if err := s.store.SavePanelDraft(ctx, d2); err != nil {
+		t.Fatal(err)
+	}
+	c.want("DELETE", "/api/v1/panels/drafts/"+d2.ID, nil, 204, nil)
+	if _, err := s.store.GetPanelDraft(ctx, u.ID, d2.ID); err == nil {
+		t.Fatal("discarded draft kept")
+	}
 }

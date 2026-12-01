@@ -294,3 +294,42 @@ func (s *Server) handlePanelDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, d)
 }
+
+// handleLinkDeletePanel throws away a panel the app prepared (a draft) or
+// started (stopped first when it runs), with its participants' conversations.
+//
+//	DELETE /api/v1/link/panels/{id}
+func (s *Server) handleLinkDeletePanel(w http.ResponseWriter, r *http.Request) {
+	u, app := s.panelCaller(w, r)
+	if u == nil {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if d, err := s.store.GetPanelDraft(r.Context(), u.ID, id); err == nil && d.App == app {
+		if err := s.store.DeletePanelDraft(r.Context(), u.ID, id); err != nil {
+			s.fail(w, err, "delete panel draft")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	p, err := s.store.GetPanel(r.Context(), u.ID, id)
+	if err != nil || p.Spec.App != app {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err := s.deletePanel(r.Context(), p); err != nil {
+		s.fail(w, err, "delete linked panel")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleDeletePanelDraft: the person throws a prepared panel away (Discard in the sheet).
+func (s *Server) handleDeletePanelDraft(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeletePanelDraft(r.Context(), userFrom(r.Context()).ID, chi.URLParam(r, "id")); err != nil {
+		s.fail(w, err, "delete panel draft")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -23,6 +23,7 @@ func (s *Server) panelRoutes(r chi.Router) {
 	r.Post("/panels", s.handleStartPanel)
 	r.Get("/panels/options", s.handlePanelOptions)
 	r.Get("/panels/drafts/{id}", s.handlePanelDraft) // prepared by another app: link_panels.go
+	r.Delete("/panels/drafts/{id}", s.handleDeletePanelDraft)
 	r.Post("/panels/lineups", s.handleSaveLineup)
 	r.Put("/panels/lineups/{lid}", s.handleSaveLineup)
 	r.Delete("/panels/lineups/{lid}", s.handleDeleteLineup)
@@ -344,7 +345,8 @@ func (s *Server) handleDeletePanel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) panelAgainStart(ctx context.Context, p *store.Panel) panelStart {
 	in := panelStart{Kind: p.Kind, RecipeID: p.Spec.RecipeID, Question: p.Question, Material: p.Material, Title: p.Title,
 		Depth: panelDepthNames[min(max(p.Spec.Depth, 0), panelDeep)], Cwd: p.Spec.Cwd, HostID: &p.Spec.HostID,
-		FromThreadID: p.FromThreadID, LimitMin: p.Spec.LimitMin, Mode: p.Spec.Mode, Access: &p.Spec.Access, Draw: p.Spec.Draw}
+		FromThreadID: p.FromThreadID, LimitMin: p.Spec.LimitMin, Mode: p.Spec.Mode, Access: &p.Spec.Access, Draw: p.Spec.Draw,
+		link: p.Spec.Link} // an issue's panel run again stays the issue's
 	seats, _ := s.store.PanelSeats(ctx, p.ID)
 	replaced := false
 	for _, st := range seats {

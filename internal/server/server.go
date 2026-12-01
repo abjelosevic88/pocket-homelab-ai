@@ -275,6 +275,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/link/chats", s.handleLinkChats)
 		r.Post("/link/panels", s.handleLinkStartPanel) // a panel of models for another app: link_panels.go
 		r.Get("/link/panels/{id}", s.handleLinkPanel)
+		r.Delete("/link/panels/{id}", s.handleLinkDeletePanel)
 		r.Post("/link/threads/{draft}/unlink", s.handleLinkUnlink)
 		r.Delete("/link/threads/{draft}", s.handleLinkDelete)
 		r.Get("/link/dirs", s.handleLinkDirs)
