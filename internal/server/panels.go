@@ -103,6 +103,9 @@ type panelStart struct {
 	// Draw: every participant also draws its ideas (panels_draw.go).
 	Draw bool   `json:"draw"`
 	App  string `json:"-"` // the Pocket app that starts it over a Core link (link_panels.go)
+	// DraftID: started from a panel another app prepared (link_panels.go): the
+	// panel takes its id and stays that app's to follow; the person chose the rest
+	DraftID string `json:"draft_id"`
 }
 
 func panelDepth(name string) int {
@@ -352,6 +355,17 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	if in.Question == "" && in.Material == "" {
 		return nil, badRequest("Write the question first")
 	}
+	var draft *store.PanelDraft
+	if in.DraftID != "" {
+		d, err := s.store.GetPanelDraft(ctx, u.ID, in.DraftID)
+		if err != nil {
+			return nil, badRequest("That prepared panel is gone: it was started already or is older than two weeks")
+		}
+		draft = d
+		if strings.TrimSpace(in.Title) == "" {
+			in.Title = d.Title
+		}
+	}
 	if len(in.Question) > 100000 || len(in.Material) > 300000 {
 		return nil, badRequest("That is too long for a panel")
 	}
@@ -362,6 +376,9 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	depth := panelDepth(in.Depth)
 	p := &store.Panel{ID: uuid.NewString(), UserID: u.ID, Kind: in.Kind, Question: in.Question, Material: in.Material, Status: "running", Report: in.Report}
 	p.Spec.Depth, p.Spec.App, p.Spec.Images = depth, in.App, images
+	if draft != nil { // the app that prepared it finds it by the draft's id
+		p.ID, p.Spec.App = draft.ID, draft.App
+	}
 	p.Spec.Draw = in.Draw && in.Kind != "build"
 	var all []store.PanelStage
 	quorum := 2
@@ -537,6 +554,9 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	}
 	if err := s.store.CreatePanel(ctx, p, seats); err != nil {
 		return nil, err
+	}
+	if draft != nil {
+		_ = s.store.DeletePanelDraft(ctx, u.ID, draft.ID)
 	}
 	if hasVersions(p) && p.Material != "" {
 		_ = s.store.AddPanelVersion(ctx, &store.PanelVersion{PanelID: p.ID, Text: p.Material, Source: "original", Stage: -1})

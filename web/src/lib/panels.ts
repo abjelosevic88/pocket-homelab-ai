@@ -77,6 +77,8 @@ export const VERSION_SOURCE: Record<string, string> = { original: 'Original', re
 /** What a new panel starts with (the start sheet fills in the rest). */
 export interface PanelDraft {
   kind?: string; question?: string; material?: string; fromThreadId?: string; cwd?: string; hostId?: number
+  /** prepared by another app (link_panels.go): the panel takes its id, so the app finds it */
+  draftId?: string; title?: string; app?: string
   /** "Change and run again": the panel whose settings, participants and pictures the sheet starts from */
   again?: Panel
 }

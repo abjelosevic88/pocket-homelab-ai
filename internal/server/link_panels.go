@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/store"
 )
@@ -88,6 +89,9 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		// PRs: pull requests to read for the panel (gh pr view + diff on the
 		// folder's machine, where the person's GitHub login is); at most 3
 		PRs []string `json:"prs"`
+		// Draft: prepare it only; the person opens the start sheet filled in
+		// with it (url), changes the question and the participants, and starts it
+		Draft bool `json:"draft"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in) != nil {
 		writeErr(w, http.StatusBadRequest, "invalid panel")
@@ -96,6 +100,10 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 	kind, ok := panelKindByID(in.Kind)
 	if !ok || kind.ID == "build" {
 		writeErr(w, http.StatusBadRequest, "kind must be one of ask, brainstorm, council, refine, debate, review")
+		return
+	}
+	if in.Draft {
+		s.linkPanelDraft(w, r, u, app, kind.ID, in.Question, in.Material, in.Title, in.Cwd, in.HostID, in.PRs)
 		return
 	}
 	// one app does not run a person's quota dry: two of its panels at a time
@@ -161,6 +169,13 @@ func (s *Server) handleLinkPanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := s.store.GetPanel(r.Context(), u.ID, chi.URLParam(r, "id"))
+	if err != nil {
+		// prepared, not started yet
+		if d, err := s.store.GetPanelDraft(r.Context(), u.ID, chi.URLParam(r, "id")); err == nil && d.App == app {
+			writeJSON(w, http.StatusOK, linkPanel{ID: d.ID, Kind: d.Kind, Title: d.Title, Status: "draft", URL: s.panelDraftURL(d.ID)})
+			return
+		}
+	}
 	if err != nil || p.Spec.App != app {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
@@ -204,4 +219,57 @@ func readPRs(ctx context.Context, h *store.Host, cwd string, prs []string, room 
 		}
 	}
 	return b.String()
+}
+
+func (s *Server) panelDraftURL(id string) string {
+	return firstNonEmpty(s.publicURL("/panels?draft="+id), "/panels?draft="+id)
+}
+
+// linkPanelDraft prepares a panel for the person to look over and start:
+// the pull requests are read now, so the sheet shows what the panel will get.
+func (s *Server) linkPanelDraft(w http.ResponseWriter, r *http.Request, u *store.User, app, kind, question, material, title, cwd string, hostID int64, prs []string) {
+	cwd = strings.TrimSpace(cwd)
+	var host *store.Host
+	if cwd != "" && hostID != 0 {
+		h, err := s.checkHostUse(r.Context(), u, hostID)
+		if err != nil {
+			s.fail(w, err, "panel machine")
+			return
+		}
+		host = h
+	}
+	if cwd == "" {
+		hostID = 0
+	}
+	material = strings.TrimSpace(material)
+	if len(prs) > 0 {
+		material = strings.TrimSpace(material + "\n\n" + readPRs(r.Context(), host, cwd, prs, 300000-len(material)-2000))
+	}
+	if strings.TrimSpace(question) == "" && material == "" {
+		writeErr(w, http.StatusBadRequest, "Write the question first")
+		return
+	}
+	if len(question) > 100000 || len(material) > 300000 {
+		writeErr(w, http.StatusBadRequest, "That is too long for a panel")
+		return
+	}
+	d := &store.PanelDraft{ID: uuid.NewString(), UserID: u.ID, App: app, Kind: kind, Title: oneLine(title, 140),
+		Question: strings.TrimSpace(question), Material: material, Cwd: cwd, HostID: hostID}
+	if err := s.store.SavePanelDraft(r.Context(), d); err != nil {
+		s.fail(w, err, "panel draft")
+		return
+	}
+	writeJSON(w, http.StatusCreated, linkPanel{ID: d.ID, Kind: d.Kind, Title: d.Title, Status: "draft", URL: s.panelDraftURL(d.ID)})
+}
+
+// handlePanelDraft is a prepared panel for the start sheet.
+//
+//	GET /api/v1/panels/drafts/{id}
+func (s *Server) handlePanelDraft(w http.ResponseWriter, r *http.Request) {
+	d, err := s.store.GetPanelDraft(r.Context(), userFrom(r.Context()).ID, chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "That prepared panel is gone: it was started already or is older than two weeks")
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }

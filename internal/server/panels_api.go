@@ -22,6 +22,7 @@ func (s *Server) panelRoutes(r chi.Router) {
 	r.Get("/panels", s.handleListPanels)
 	r.Post("/panels", s.handleStartPanel)
 	r.Get("/panels/options", s.handlePanelOptions)
+	r.Get("/panels/drafts/{id}", s.handlePanelDraft) // prepared by another app: link_panels.go
 	r.Post("/panels/lineups", s.handleSaveLineup)
 	r.Put("/panels/lineups/{lid}", s.handleSaveLineup)
 	r.Delete("/panels/lineups/{lid}", s.handleDeleteLineup)

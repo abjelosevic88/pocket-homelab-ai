@@ -44,6 +44,8 @@ function SeatDots({ seats }: { seats: PanelSeat[] }) {
   return <span className="pn-dots">{seats.filter(s => !s.chair).map(s => <span key={s.id} className={`pn-dot ${s.state}`} title={`${s.who}${s.error ? ' — ' + s.error : s.state === 'working' ? ' — working' : s.state === 'done' ? ' — answered' : ''}`}><Icon name={s.provider} size={12} className={`prov-glyph ${s.provider}`} /></span>)}</span>
 }
 
+type PanelDraftIn = { id: string; app: string; kind: string; title: string; question: string; material: string; cwd: string; host_id: number }
+
 export default function PanelsPage({ onMenu }: { onMenu?: () => void }) {
   const { toast } = useToast()
   const navigate = useNavigate()
@@ -58,6 +60,17 @@ export default function PanelsPage({ onMenu }: { onMenu?: () => void }) {
   const load = useCallback(() => api.get<Panel[]>(`${V1}/panels`).then(l => { setList(l || []); setErr('') }).catch(e => setErr(errMsg(e))), [])
   useEffect(() => { void load() }, [load])
   usePanelEvents(() => { void load() })
+  // ?draft=<id>: a panel another app prepared (an issue from Pocket Projects): the start sheet opens
+  // filled in with it, to change the question and the participants before it runs
+  const [params, setParams] = useSearchParams()
+  const draftId = params.get('draft')
+  useEffect(() => {
+    if (!draftId) return
+    api.get<PanelDraftIn>(`${V1}/panels/drafts/${encodeURIComponent(draftId)}`)
+      .then(d => openPanelSheet({ kind: d.kind, question: d.question, material: d.material, cwd: d.cwd || undefined, hostId: d.host_id || undefined, draftId: d.id, title: d.title, app: d.app }))
+      .catch(e => toast(errMsg(e), 'err'))
+      .finally(() => setParams(q => { q.delete('draft'); return q }, { replace: true }))
+  }, [draftId]) // eslint-disable-line react-hooks/exhaustive-deps
   const anyRunning = !!list?.some(p => p.status === 'running')
   useEffect(() => {
     if (!anyRunning) return

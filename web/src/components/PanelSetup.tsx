@@ -405,6 +405,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
         items: picks.length ? picks : undefined,
         draw: !building && draw ? true : undefined,
         upload_ids: pics.some(p => p.upload) ? pics.flatMap(p => p.upload ? [p.upload.id] : []) : undefined,
+        draft_id: draft.draftId || undefined, title: draft.title || undefined,
       })
       onClose()
       navigate(`/panels/${p.id}`)
@@ -485,6 +486,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
     </>}>
       {err ? <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div> : !opts ? <Loading /> : (
         <div className="stack">
+          {draft.draftId && <div className="callout"><Icon name="info" size={15} /><span>Prepared by {draft.app ? `Pocket ${draft.app.charAt(0).toUpperCase()}${draft.app.slice(1)}` : 'another app'}{draft.title ? <>: <b>{draft.title}</b></> : null}. Check the question and the background, choose who takes part, then Start. Nothing runs before that.</span></div>}
           <div className="stack tight">
             <div className="pn-kinds">
               {kindChips.map(c => <button key={c.key} type="button" className={`chip ${(c.own ? own === c.own : !own && kind === c.key) ? 'on' : ''}`} onClick={() => pickKind(c.own ? 'recipe' : c.key, c.own)}><Icon name={c.icon} size={13} />{c.name}</button>)}
