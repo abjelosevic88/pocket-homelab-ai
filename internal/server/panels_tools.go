@@ -17,7 +17,7 @@ import (
 // (panels.go) the way the person does from the Panels page. Starting one
 // asks the person first, like starting another agent.
 
-const panelToolsInstructions = ` Panels: with pocket_panel_start you put one question to several AI models at once (the person's other agents and models), run by Pocket AI in rounds: "ask" (same question, answers compared and merged), "brainstorm", "council" (they judge a plan or idea and criticise each other blind), "refine" (judge, rewrite and judge again; keeps versions), "debate" (two sides, a judge) and "review" (a second opinion on an answer, plan or change). Use it when the person asks for other models' views, a council, a debate or a second opinion, or on their "/council"-style commands; not on your own for ordinary work, since it uses several models' quota. The participants do not see this conversation: write the question and the material out in full. It asks the person first unless they always allow it; then wait for the outcome with pocket_panel_wait. A plan the person refined in a panel lives there with its versions: when they refer to it by name ("implement phase 1 of the machine link plan"), read its current version with pocket_panel_read (query = words from its name); a link to a panel in their message already comes with that text.`
+const panelToolsInstructions = ` Panels: with pocket_panel_start you put one question to several AI models at once (the person's other agents and models), run by Pocket AI in rounds: "ask" (same question, answers compared and merged), "brainstorm", "council" (they judge a plan or idea and criticise each other blind), "refine" (judge, rewrite and judge again; keeps versions), "debate" (two sides, a judge) and "review" (a second opinion on an answer, plan or change). Use it when the person asks for other models' views, a council, a debate or a second opinion, or on their "/council"-style commands; not on your own for ordinary work, since it uses several models' quota. The participants do not see this conversation: write the question and the material out in full. It asks the person first unless they always allow it; then wait for the outcome with pocket_panel_wait. A plan the person refined in a panel lives there with its versions: when they refer to it by name ("implement phase 1 of the machine link plan"), read its current version with pocket_panel_read (query = words from its name); a link to a panel in their message already comes with that text. Such a plan has phases the person tracks: when you work on one, report on it with pocket_panel_phase_report when it is finished or you stop.`
 
 func panelToolDefs() []struct {
 	name, description, schema string
@@ -37,6 +37,13 @@ func panelToolDefs() []struct {
 "draw":{"type":"boolean","description":"The participants also draw their ideas as pictures (SVG sketches the person sees on the panel page). Use it for anything visual: icons, logos, layouts, screens, diagrams."}
 },"required":["kind","question"]}`, false},
 		{"pocket_panel_wait", "Wait until a panel started from this conversation has finished, up to timeout_seconds (default 300, at most 600). Returns its state, who took part and, when finished, the outcome. Call again to wait longer: a standard panel takes a few minutes.", `{"type":"object","properties":{"panel_id":{"type":"string"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":600}},"required":["panel_id"]}`, true},
+		{"pocket_panel_phase_report", "Report on the phase of a plan you work on (a plan the person keeps in a Refine panel; the message that started your conversation, or pocket_panel_read, gives its phase_id). Call it when the phase is finished, or when you stop before it is: the person sees it on the plan's Phases tab and confirms it, so they know what is done and what to start next.", `{"type":"object","properties":{
+"phase_id":{"type":"integer"},
+"state":{"type":"string","enum":["done","partly","blocked"],"description":"done: everything in the phase is done and checked. partly: some of it. blocked: you cannot go on without the person or something else."},
+"summary":{"type":"string","maxLength":4000,"description":"What you did and how you checked it, in a few sentences; for blocked, what is in the way."},
+"steps_done":{"type":"array","items":{"type":"integer"},"description":"The numbers of the phase's steps that are now done (1 = the first)."},
+"left":{"type":"array","items":{"type":"string","maxLength":300},"maxItems":20,"description":"What is still to do in this phase, one short line each (empty when done)."}
+},"required":["phase_id","state","summary"]}`, false},
 		{"pocket_panel_read", "Read one of the person's panels by its id or by words from its name: its state and outcome. For a plan or text they refined in a panel it returns the current version in full (or an earlier one with version), which is what they mean by \"the plan\" they worked on in Panels.", `{"type":"object","properties":{"panel_id":{"type":"string"},"query":{"type":"string","maxLength":120,"description":"Words from the panel's name, instead of its id."},"version":{"type":"integer","minimum":1,"description":"An earlier version instead of the current one."}}}`, true},
 	}
 }
@@ -105,6 +112,9 @@ func (s *Server) panelState(ctx context.Context, p *store.Panel, answersToo bool
 func (s *Server) callPanelTool(ctx, session context.Context, owner *store.User, t *store.Thread, sink *runSink, name string, raw json.RawMessage) json.RawMessage {
 	if t.Source == "panel" {
 		return toolFailure("A panel's participant cannot start a panel")
+	}
+	if name == "pocket_panel_phase_report" {
+		return s.phaseReportTool(ctx, owner, t, raw)
 	}
 	mine := func(id string) (*store.Panel, error) {
 		p, err := s.store.GetPanel(ctx, owner.ID, strings.TrimSpace(id))
@@ -284,6 +294,10 @@ func (s *Server) callPanelTool(ctx, session context.Context, owner *store.User, 
 			delete(out, "outcome")
 			out["version"], out["versions"], out["current_version"] = v.N, len(list), list[len(list)-1].N
 			out["text"] = tailHead(v.Text, 120000)
+			if phases := s.phasesForAgent(ctx, p); len(phases) > 0 {
+				out["phases"] = phases
+				out["phases_note"] = "The person tracks the plan by these phases. When you work on one, report on it with pocket_panel_phase_report (its phase_id) when it is finished or you stop."
+			}
 			if v.Note != "" {
 				out["what_changed"] = tailHead(v.Note, 6000)
 			}

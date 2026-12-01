@@ -31,7 +31,14 @@ for line in sys.stdin:
     if 'FAIL-SCEPTIC' in text and 'Sceptic' in text and 'You write the summary' not in text:
         print(json.dumps({'type':'result','subtype':'error_during_execution','is_error':True,'result':'boom'}), flush=True)
         continue
-    if 'PROPOSE' in text and 'in the panel\'s chat' in text:
+    if '<plan>' in text:  # reading a plan's phases (panel_phases.go)
+        import re
+        m = re.search(r'- (\d+): Ship', text)
+        if m:
+            answer = json.dumps({'phases': [{'same_as': int(m.group(1)), 'title': 'Ship it', 'goal': 'out', 'done_when': 'live', 'steps': ['Push c', 'Tag e']}]})
+        else:
+            answer = 'Here you go: ' + json.dumps({'phases': [{'same_as': 0, 'title': 'Build', 'goal': 'make it', 'done_when': 'tests pass', 'steps': ['Write a', 'Write b']}, {'same_as': 0, 'title': 'Ship', 'steps': ['Push c']}]})
+    elif 'PROPOSE' in text and 'in the panel\'s chat' in text:
         answer = 'I made it shorter.\n--- new version ---\nShort plan.\n--- end of the version ---'
     elif 'Write it again in full' in text:
         answer = 'Participant A, Participant B and Participant C agree. ' + ('saw-C' if '## Participant C' in text else 'no-C')

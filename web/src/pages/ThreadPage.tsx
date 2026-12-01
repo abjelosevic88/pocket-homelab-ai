@@ -29,7 +29,7 @@ import { ThreadRefChip } from '../components/ThreadRefChip'
 import { projectsPaused, projectsRef, refKey, reloadProjectsLink, useProjectsLink } from '../lib/projects'
 import { AttachIssueDialog } from '../components/AttachIssueDialog'
 import { Timeline } from '../components/Timeline'
-import { PanelParentChip, PanelsChip, reviewMaterial } from '../components/PanelChips'
+import { PanelParentChip, PanelsChip, PhaseChip, reviewMaterial } from '../components/PanelChips'
 import { openPanelSheet, PANEL_COMMANDS, rememberTab } from '../lib/panels'
 import { FileLinkContext } from '../components/Markdown'
 import { NotebookPane, withReading, type Reading } from '../components/Notebook'
@@ -547,6 +547,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
             <ThreadRefChip threadId={t.id} source={t.source} owner={owner} attached={!!issueRef} rev={refRev} />
             <ParentChip t={t} />
             <PanelParentChip t={t} />
+            <PhaseChip t={t} />
             {t.source === 'quick-chat' && <span className="quick-chat-chip" title="Started from Quick Chat in Pocket Launcher"><Icon name="sparkles" size={12} />Quick Chat</span>}
             {!!t.worktree_id && <WorktreeChip id={t.worktree_id} threadId={t.id} onAsk={owner && canRun ? text => { void send(text, []) } : undefined} />}
             {t.remote_control && <RemoteChip rc={t.remote_control} />}

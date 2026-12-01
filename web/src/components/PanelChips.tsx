@@ -8,6 +8,30 @@ import type { Item, Thread } from '../lib/types'
 import { Icon } from './icons'
 import { errMsg, MenuButton, Spinner, useToast, type MenuItem } from './ui'
 
+interface ThreadPhase { panel_id: string; panel_title: string; phase_id: number; n: number; of: number; title: string; status: string; report?: string }
+
+/** "Phase 2 of 4 · Title" in the header of a conversation that works on a phase of a plan: opens the plan's Phases tab. */
+export function PhaseChip({ t }: { t: Thread }) {
+  const navigate = useNavigate()
+  const [ph, setPh] = useState<ThreadPhase | null>(null)
+  const load = useCallback(() => { api.get<ThreadPhase | null>(`${V1}/threads/${t.id}/phase`).then(setPh).catch(() => {}) }, [t.id])
+  useEffect(() => { setPh(null); if (t.source !== 'panel' && t.source !== 'ask') load() }, [load, t.source])
+  useEffect(() => {
+    if (!ph) return
+    const on = (e: Event) => { if ((e as CustomEvent).detail?.id === ph.panel_id) load() }
+    window.addEventListener(PANEL_EVENT, on)
+    return () => window.removeEventListener(PANEL_EVENT, on)
+  }, [ph?.panel_id, load]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ph) return null
+  const where = ph.n ? `Phase ${ph.n} of ${ph.of}` : 'Phase'
+  return (
+    <button type="button" className={`agent-parent-chip phase-chip ${ph.status}`} onClick={() => navigate(`/panels/${ph.panel_id}?tab=phases`)}
+      title={`Works on ${where.toLowerCase()} of “${ph.panel_title}”: ${ph.title}${ph.status === 'done' ? ' (done)' : ''} — open the plan’s phases`}>
+      <Icon name={ph.status === 'done' ? 'check-circle' : 'list-checks'} size={12} /><span className="ellipsis">{where} · {ph.title}</span>
+    </button>
+  )
+}
+
 /** "Part of a panel" in the header of a participant's conversation. */
 export function PanelParentChip({ t }: { t: Thread }) {
   const navigate = useNavigate()

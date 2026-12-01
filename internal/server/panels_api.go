@@ -39,6 +39,7 @@ func (s *Server) panelRoutes(r chi.Router) {
 	r.Get("/panels/{id}/export.md", s.handlePanelExport)
 	r.Get("/threads/{id}/panels", s.handleThreadPanels)
 	s.panelVersionRoutes(r) // versions, another round, the editor chat: panel_versions.go
+	s.panelPhaseRoutes(r)   // the plan's phases: panel_phases.go
 }
 
 // panelSeatView is a participant as the web app shows it.
@@ -74,6 +75,7 @@ type panelView struct {
 	ChatLive     string                    `json:"chat_live,omitempty"`
 	ChatActivity string                    `json:"chat_activity,omitempty"`
 	Editor       bool                      `json:"editor"` // there is an editor to talk to
+	Phases       *phasesView               `json:"phases,omitempty"`
 	URL          string                    `json:"url"`
 }
 
@@ -117,6 +119,7 @@ func (s *Server) viewPanel(ctx context.Context, p *store.Panel, full bool) panel
 		}
 		if hasVersions(p) {
 			v.Versions = s.panelVersions(ctx, p)
+			v.Phases = s.viewPhases(ctx, p)
 			v.Chat, _ = s.store.PanelChat(ctx, p.ID)
 			if ed := panelEditor(seats); ed != nil {
 				v.Editor = true
@@ -418,6 +421,7 @@ func (s *Server) handlePanelContinue(w http.ResponseWriter, r *http.Request) {
 		Model    string `json:"model"`
 		Cwd      string `json:"cwd"`
 		HostID   *int64 `json:"host_id"`
+		PhaseID  int64  `json:"phase_id"` // the plan's phase it works on
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request")
@@ -441,11 +445,29 @@ func (s *Server) handlePanelContinue(w http.ResponseWriter, r *http.Request) {
 		link := "[" + strings.NewReplacer("[", "(", "]", ")").Replace(oneLine(p.Title, 120)) + "](" + firstNonEmpty(s.publicURL("/panels/"+p.ID), "/panels/"+p.ID) + ")"
 		nt := newThread{Provider: in.Provider, Model: in.Model, Title: oneLine(firstNonEmpty(strings.TrimSpace(in.Text), "From the plan")+" · "+p.Title, 140),
 			Text: firstNonEmpty(strings.TrimSpace(in.Text), "Read this plan and tell me briefly how you would go about it.") + "\n\nThe plan: " + link}
+		if in.PhaseID != 0 { // one phase of it: the agent is told which, where the others stand, and to report
+			list, _ := s.store.PanelPhases(r.Context(), p.ID)
+			var ph *store.PanelPhase
+			for _, x := range list {
+				if x.ID == in.PhaseID {
+					ph = x
+				}
+			}
+			if ph == nil {
+				writeErr(w, http.StatusBadRequest, "That phase is not in the plan any more")
+				return
+			}
+			nt.Title = oneLine(ph.Title+" · "+p.Title, 140)
+			nt.Text = firstNonEmpty(strings.TrimSpace(in.Text), "Implement this phase of the plan.") + "\n\n" + phaseBrief(list, ph) + "\n\nThe plan: " + link
+		}
 		applyPlace(&nt)
 		t, err := s.createThread(r.Context(), userFrom(r.Context()), nt, "web", "")
 		if err != nil && t == nil {
 			s.fail(w, err, "continue from panel")
 			return
+		}
+		if in.PhaseID != 0 {
+			s.startPhaseThread(context.WithoutCancel(r.Context()), p, in.PhaseID, t.ID)
 		}
 		writeJSON(w, http.StatusCreated, t)
 		return

@@ -53,8 +53,23 @@ export interface Panel {
   chat?: PanelChatMessage[]; chat_live?: string; chat_activity?: string
   /** there is an editor to talk to */
   editor?: boolean
+  /** the plan's phases (Refine), read from version version_n */
+  phases?: PanelPhases
   url?: string
 }
+export type PhaseStatus = 'todo' | 'started' | 'done' | 'skipped'
+export interface PhaseStep { text: string; done: boolean; added?: boolean }
+export interface PhaseReport { state?: 'done' | 'partly' | 'blocked'; summary?: string; steps_done?: number[]; left?: string[]; thread_id?: string; at?: string }
+export interface PhaseThread { id: string; title: string; state: string; cost_usd: number; at: string }
+export interface PanelPhase {
+  id: number; idx: number; title: string; goal: string; done_when: string; steps: PhaseStep[]
+  status: PhaseStatus; gone: boolean; report: PhaseReport; updated_at: string
+  /** its number among the plan's phases (0 = no longer in the plan) */
+  n: number; threads: PhaseThread[]
+}
+export interface PanelPhases { version_n: number; state: '' | 'reading' | 'ready' | 'failed'; error?: string; list: PanelPhase[] }
+/** the phase to start next: the first in the plan not done or skipped */
+export const nextPhase = (list: PanelPhase[] = []) => list.find(x => !x.gone && x.status !== 'done' && x.status !== 'skipped')
 export interface PanelVersion { id: number; n: number; text: string; source: 'original' | 'rewrite' | 'chat' | 'edit' | 'restore'; note: string; stage: number; created_at: string }
 export interface PanelChatMessage { id: number; role: 'person' | 'editor'; text: string; proposal?: string; version_n?: number; state?: 'working' | 'done' | 'failed' | ''; created_at: string }
 export const VERSION_SOURCE: Record<string, string> = { original: 'Original', rewrite: 'Rewrite', chat: 'From the chat', edit: 'Your edit', restore: 'Went back' }

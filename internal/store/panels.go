@@ -245,6 +245,9 @@ func (s *Store) DeletePanel(ctx context.Context, userID int64, id string) error 
 	_, _ = s.DB.ExecContext(ctx, `DELETE FROM panel_answers WHERE panel_id = ?`, id)
 	_, _ = s.DB.ExecContext(ctx, `DELETE FROM panel_versions WHERE panel_id = ?`, id)
 	_, _ = s.DB.ExecContext(ctx, `DELETE FROM panel_chat WHERE panel_id = ?`, id)
+	_, _ = s.DB.ExecContext(ctx, `DELETE FROM panel_phase_threads WHERE panel_id = ?`, id)
+	_, _ = s.DB.ExecContext(ctx, `DELETE FROM panel_phases WHERE panel_id = ?`, id)
+	_, _ = s.DB.ExecContext(ctx, `DELETE FROM panel_phase_reads WHERE panel_id = ?`, id)
 	return nil
 }
 

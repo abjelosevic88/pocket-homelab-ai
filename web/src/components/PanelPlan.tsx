@@ -4,16 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError, V1 } from '../lib/api'
-import { useApp } from '../lib/app-context'
 import { diffCount, diffLines } from '../lib/diff'
 import { ago, providerName } from '../lib/format'
-import { VERSION_SOURCE, type Panel, type PanelChatMessage, type PanelVersion } from '../lib/panels'
-import type { ProviderId, Thread } from '../lib/types'
-import { offeredProviders } from './AgentPicker'
-import { FolderButton, FolderPicker } from './FolderPicker'
+import { nextPhase, VERSION_SOURCE, type Panel, type PanelChatMessage, type PanelVersion } from '../lib/panels'
+import { FolderPicker } from './FolderPicker'
 import { Icon } from './icons'
 import { Markdown } from './Markdown'
-import { Select } from './Select'
+import { ImplementSheet } from './PanelPhases'
 import { Confirm, copyText, errMsg, MenuButton, Modal, Spinner, useToast, type MenuItem, noGrammarly } from './ui'
 
 /** Two versions side by side in one column: what went, what came, what stayed. */
@@ -35,8 +32,6 @@ const vName = (v: PanelVersion) => v.source === 'restore' ? v.note || 'Went back
 /** The plan with its versions, and what can be done with the current one. */
 export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => void }) {
   const { toast } = useToast()
-  const navigate = useNavigate()
-  const { providers, settings, upsertThread } = useApp()
   const versions = p.versions || []
   const cur = versions[versions.length - 1]
   const [at, setAt] = useState(0) // the version shown (0 = the current one)
@@ -44,7 +39,7 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
   const [busy, setBusy] = useState('')
   const [edit, setEdit] = useState<{ text: string; note: string } | null>(null)
   const [round, setRound] = useState<string | null>(null)
-  const [impl, setImpl] = useState<{ text: string; provider: ProviderId | ''; cwd: string } | null>(null)
+  const [impl, setImpl] = useState<number | null>(null) // the phase the Implement sheet starts on (0 = none)
   const [replace, setReplace] = useState<{ dir?: string } | null>(null)
   const [pickDir, setPickDir] = useState(false)
   const shown = versions.find(v => v.n === at) || cur
@@ -60,10 +55,6 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
   const restore = () => act('restore', async () => { await post(`/versions/${shown.n}/restore`); toast(`Version ${shown.n} is the current one again`) })
   const saveEdit = () => act('edit', async () => { await post('/versions', edit); setEdit(null); toast('Saved as a new version') })
   const startRound = () => act('round', async () => { await post('/rounds', { note: round || '' }); setRound(null) })
-  const implement = () => act('impl', async () => {
-    const t = await api.post<Thread>(`${V1}/panels/${p.id}/continue`, { text: impl?.text || '', provider: impl?.provider || undefined, cwd: impl?.cwd || undefined, host_id: p.spec.host_id || undefined })
-    upsertThread(t); setImpl(null); navigate(`/t/${t.id}`)
-  })
   const saveFile = (dir?: string, force = false) => act('save', async () => {
     try {
       const r = await api.post<{ path: string }>(`${V1}/panels/${p.id}/save`, { dir, replace: force })
@@ -87,7 +78,6 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000)
     } },
   ]
-  const provOpts = [{ value: '' as ProviderId | '', label: 'My default agent' }, ...offeredProviders(providers, settings?.default_provider).map(x => ({ value: x as ProviderId | '', label: providerName(x), disabled: !providers.find(q => q.id === x)?.available }))]
 
   return (
     <section className="pn-outcome pv">
@@ -114,7 +104,7 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
           {isCurrent && <button type="button" className="btn sm" disabled={running} onClick={() => setEdit({ text: cur.text, note: '' })} title="Edit the text yourself"><Icon name="edit" size={13} /><span className="pv-lbl">Edit</span></button>}
           <span className="grow" />
           {isCurrent && <>
-            <button type="button" className="btn sm" onClick={() => setImpl({ text: 'Implement phase 1 of this plan.', provider: '', cwd: p.spec.cwd })} title="Start a conversation that works on this plan"><Icon name="play" size={12} /><span className="pv-lbl">Implement…</span></button>
+            <button type="button" className="btn sm" onClick={() => setImpl(nextPhase(p.phases?.list)?.id || 0)} title="Start a conversation that works on this plan (on its next phase, when it has phases)"><Icon name="play" size={12} /><span className="pv-lbl">Implement…</span></button>
             <button type="button" className="btn primary sm" disabled={running || chatting} onClick={() => setRound('')} title={chatting ? 'Wait for the editor to finish answering in the chat' : 'The participants judge this version, and the editor rewrites it from their verdicts'}><Icon name="refresh" size={13} />Another round</button>
           </>}
         </div>
@@ -142,19 +132,7 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
           <textarea {...noGrammarly} autoFocus rows={4} value={round} onChange={e => setRound(e.target.value)} placeholder="Anything they should keep in mind? e.g. “leave phase 1 as it is, tighten phase 2” (optional)" />
         </div>
       </Modal>}
-      {impl && <Modal title="Implement" onClose={() => setImpl(null)} footer={<>
-        <button type="button" className="btn" onClick={() => setImpl(null)}>Cancel</button>
-        <button type="button" className="btn primary" disabled={busy === 'impl' || !impl.text.trim()} onClick={implement}>{busy === 'impl' && <Spinner />}Start the conversation</button>
-      </>}>
-        <div className="stack">
-          <p className="muted small" style={{ margin: 0 }}>A conversation starts with what you write and a link to this plan. The agent gets the current version with it — and the newest one again whenever you link the plan there later.</p>
-          <textarea {...noGrammarly} autoFocus rows={3} value={impl.text} onChange={e => setImpl({ ...impl, text: e.target.value })} />
-          <div className="row wrap">
-            <Select label="Agent" value={impl.provider} options={provOpts} onChange={v => setImpl({ ...impl, provider: v })} searchable={false} width={240} />
-            <FolderButton value={impl.cwd} host={p.spec.host_id || 0} onChange={cwd => setImpl({ ...impl, cwd })} className="btn" />
-          </div>
-        </div>
-      </Modal>}
+      {impl !== null && <ImplementSheet p={p} phaseId={impl} onClose={() => setImpl(null)} />}
       {replace && <Confirm title="Replace the file?" message="A file with this name is already in that folder and says something else." confirmLabel="Replace" onCancel={() => setReplace(null)} onConfirm={() => { const d = replace.dir; setReplace(null); void saveFile(d, true) }} />}
       {pickDir && <FolderPicker value="" onPick={dir => { setPickDir(false); void saveFile(dir) }} onClose={() => setPickDir(false)} />}
     </section>

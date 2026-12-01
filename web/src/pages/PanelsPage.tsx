@@ -1,7 +1,7 @@
 // Panels: one question put to several models at once — the list, and one
 // panel with its outcome on top and every participant's answers per step.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
@@ -18,6 +18,7 @@ import { Select } from '../components/Select'
 import { PanelDefaults } from '../components/PanelSetup'
 import { PanelJoin } from '../components/PanelJoin'
 import { EditorChat, PanelPlan } from '../components/PanelPlan'
+import { PanelPhasesPane } from '../components/PanelPhases'
 import { Confirm, copyText, download, Empty, errMsg, Loading, MenuButton, Modal, Spinner, useContextMenu, useIsMobile, useMediaQuery, useToast, type MenuItem, noGrammarly } from '../components/ui'
 
 const STATUS: Record<string, { label: string; cls: string; icon: string }> = {
@@ -317,7 +318,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const [p, setP] = useState<Panel | null>(null)
   const [err, setErr] = useState('')
   // what the page shows: the result ('out'), the editor chat on narrow screens, the question, or a step by number
-  const [tab, setTab] = useState<'out' | 'chat' | 'asked' | 'draw' | number | null>(null)
+  const [tab, setTab] = useState<'out' | 'chat' | 'phases' | 'asked' | 'draw' | number | null>(null)
   // full screen: the app sidebar folds away and the page head goes, only the tab row stays
   const [full, setFull] = useState(() => localStorage.getItem('pai-panel-full') === '1')
   const mobile = useIsMobile()
@@ -351,7 +352,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const [cont, setCont] = useState<{ text: string; provider: ProviderId | '' } | null>(null)
   const [busy, setBusy] = useState('')
   const load = useCallback(() => api.get<Panel>(`${V1}/panels/${id}`).then(x => { setP(x); setErr('') }).catch(e => setErr(errMsg(e))), [id])
-  useEffect(() => { setP(null); setTab(null); void load() }, [load])
+  const [params, setParams] = useSearchParams()
+  useEffect(() => { setP(null); setTab(params.get('tab') === 'phases' ? 'phases' : null); if (params.get('tab')) setParams({}, { replace: true }); void load() }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   usePanelEvents(d => { if (d.id === id) void load() })
   const running = p?.status === 'running'
   const chatting = !!p?.chat?.some(m => m.state === 'working') // the editor is answering in the panel's chat
@@ -389,7 +391,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   // the default: the plan or the outcome when there is one, else the step being answered
   const picked = tab === 'chat' && wide ? 'out' : tab
   const pane = picked ?? (hasOut && outReady ? 'out' : auto)
-  const setPane = (v: 'out' | 'chat' | 'asked' | 'draw' | number) => setTab(v)
+  const setPane = (v: 'out' | 'chat' | 'phases' | 'asked' | 'draw' | number) => setTab(v)
   // every drawing so far, by step and participant (the Drawings tab)
   const drawn = drawingGroups(p, stages, answers, finalStage, p.result || '')
   const stepPane = typeof pane === 'number'
@@ -458,6 +460,15 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
             {versioned && !wide && <button type="button" role="tab" aria-selected={pane === 'chat'} className={`pn-tab ${pane === 'chat' ? 'on' : ''}`} onClick={() => setPane('chat')}>
               <Icon name="message" size={13} />Editor{chatting ? <Spinner size={9} /> : !!p.chat?.length && <span className="pn-tab-n tnum">{p.chat.length}</span>}
             </button>}
+            {versioned && p.kind === 'refine' && (() => {
+              const list = (p.phases?.list || []).filter(x => !x.gone)
+              const done = list.filter(x => x.status === 'done' || x.status === 'skipped').length
+              const report = list.some(x => x.report?.state)
+              return <button type="button" role="tab" aria-selected={pane === 'phases'} title="The plan’s phases: what is done, what is next" className={`pn-tab ${pane === 'phases' ? 'on' : ''}`} onClick={() => setPane('phases')}>
+                <Icon name="list-checks" size={13} />Phases{p.phases?.state === 'reading' ? <Spinner size={9} /> : list.length > 0 && <span className="pn-tab-n tnum">{done}/{list.length}</span>}
+                {report && <span className="pn-tab-dot" title="An agent reported on a phase" />}
+              </button>
+            })()}
             {rounds.length > 0 && hasOut && <span className="pn-tab-sep" aria-hidden />}
             {rounds.map(r => {
               const n = answers.filter(a => a.stage === r.i).length
@@ -503,6 +514,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
               </div>
             ) : pane === 'draw' ? (
               <DrawingGallery groups={drawn} />
+            ) : pane === 'phases' ? (
+              <PanelPhasesPane p={p} onChange={setP} />
             ) : pane === 'chat' ? (
               <EditorChat p={p} onChange={setP} onOpenThread={openThread} />
             ) : pane === 'out' ? (versioned ? <PanelPlan p={p} onChange={setP} /> : (
