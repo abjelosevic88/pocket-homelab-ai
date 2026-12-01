@@ -2,6 +2,7 @@
 // panel with its outcome on top and every participant's answers per step.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { openInParent, parentTabs } from '../lib/embed'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
@@ -472,7 +473,10 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const failedSeats = seats.filter(s => s.state === 'failed' || s.state === 'skipped')
   const openThread = (tid: string) => {
     const s = p.seats.find(x => x.thread_id === tid)
-    if (s) rememberTab(tid, { title: `${p.spec.kind_name} · ${s.chair ? 'summary' : s.label}${s.role ? ' ' + s.role : ''}: ${p.title}`, provider: s.provider })
+    const title = s ? `${p.spec.kind_name} · ${s.chair ? 'summary' : s.label}${s.role ? ' ' + s.role : ''}: ${p.title}` : p.title
+    // inside another app's page: a participant's conversation opens in a tab there, the panel stays
+    if (parentTabs) { openInParent(tid, title); return }
+    if (s) rememberTab(tid, { title, provider: s.provider })
     navigate(`/t/${tid}`)
   }
 
@@ -482,7 +486,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const copyAll = async () => { try { if (await copyText(await api.getText(`${V1}/panels/${p.id}/export.md`))) toast('Copied as Markdown') } catch (e) { toast(errMsg(e), 'err') } }
   const goOn = () => act('cont', async () => {
     const t = await api.post<Thread>(`${V1}/panels/${p.id}/continue`, { text: cont?.text || '', provider: cont?.provider || undefined })
-    upsertThread(t); setCont(null); navigate(`/t/${t.id}`)
+    upsertThread(t); setCont(null)
+    if (parentTabs) { openInParent(t.id, t.title); toast('Started in a new tab') } else navigate(`/t/${t.id}`)
   })
   const more: MenuItem[] = [
     { label: 'Rename…', icon: 'edit', onSelect: () => setRen(true) },

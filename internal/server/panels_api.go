@@ -429,6 +429,7 @@ func (s *Server) handlePanelContinue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyPlace := func(nt *newThread) {
+		nt.link = p.Spec.Link // an issue's panel: what comes of it is the issue's too
 		nt.Cwd = strings.TrimSpace(in.Cwd)
 		if in.HostID != nil {
 			nt.HostID = *in.HostID

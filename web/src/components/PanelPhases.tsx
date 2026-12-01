@@ -4,6 +4,7 @@
 // to start next.
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { openInParent, parentTabs } from '../lib/embed'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
@@ -45,7 +46,9 @@ export function ImplementSheet({ p, phaseId, onClose }: { p: Panel; phaseId: num
     setBusy(true)
     try {
       const t = await api.post<Thread>(`${V1}/panels/${p.id}/continue`, { text, provider: provider || undefined, cwd: cwd || undefined, host_id: p.spec.host_id || undefined, phase_id: phase || undefined })
-      upsertThread(t); onClose(); navigate(`/t/${t.id}`)
+      upsertThread(t); onClose()
+      // inside another app's page (an issue in Pocket Projects): a tab of its own there, the plan stays open
+      if (parentTabs) { openInParent(t.id, t.title); toast('Started in a new tab') } else navigate(`/t/${t.id}`)
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   const provOpts = [{ value: '' as ProviderId | '', label: 'My default agent' }, ...offeredProviders(providers, settings?.default_provider).map(x => ({ value: x as ProviderId | '', label: providerName(x), disabled: !providers.find(q => q.id === x)?.available }))]
@@ -110,7 +113,7 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
     if (take) toast(x.report.state === 'done' ? `“${x.title}” is done` : 'Taken: what is left is on its list')
   })
   const askReport = (x: PanelPhase) => act(`a${x.id}`, async () => { await api.post(`${V1}/panels/${p.id}/phases/${x.id}/ask-report`); toast('Asked its conversation where it stands') })
-  const openThread = (tid: string, title: string) => { rememberTab(tid, { title }); navigate(`/t/${tid}`) }
+  const openThread = (tid: string, title: string) => { if (parentTabs) { openInParent(tid, title); return } rememberTab(tid, { title }); navigate(`/t/${tid}`) }
 
   if (!cur) return <div className="muted small ph-empty">There is no plan yet.</div>
   if (!ph || (ph.state === '' && !list.length) || (reading && !list.length)) return (

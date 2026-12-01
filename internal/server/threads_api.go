@@ -201,6 +201,9 @@ type newThread struct {
 	UploadIDs   []string     `json:"upload_ids"`
 	// Source: "quick-chat" marks a conversation started from Pocket Launcher's Quick Chat; anything else is "web".
 	Source string `json:"source"`
+	// link: started from a panel about another app's item (an issue): the
+	// conversation belongs to that item too, with the app's context
+	link *store.PanelLink
 }
 
 // createThread validates, stores and starts a thread with its first message.
@@ -318,6 +321,9 @@ func (s *Server) createThread(ctx context.Context, u *store.User, in newThread, 
 	}
 	if err := s.store.CreateThread(ctx, t); err != nil {
 		return nil, err
+	}
+	if in.link != nil { // before the first message: the agent starts with the app's context
+		s.linkThreadTo(ctx, t, in.link)
 	}
 	if wt != nil && in.Worktree.Mode != "existing" {
 		// a new worktree: the first message waits until .env & co. are copied

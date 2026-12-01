@@ -594,6 +594,21 @@ func (s *Server) threadContextPrompt(ctx context.Context, t *store.Thread) strin
 	return "\n\nContext from Pocket " + titleCase(c.Source) + " for this conversation (" + from + "):\n" + c.System + pin
 }
 
+// linkThreadTo makes a conversation belong to another app's item, as if that
+// app had prepared it: the app lists it with the item's conversations and it
+// gets the app's hidden context (a panel about an issue → Implement a phase).
+func (s *Server) linkThreadTo(ctx context.Context, t *store.Thread, l *store.PanelLink) {
+	_ = s.store.SaveThreadContext(ctx, &store.ThreadContext{ThreadID: t.ID, System: l.System, Source: l.Source, Ref: l.Ref, RefURL: l.RefURL, RefLabel: l.RefLabel})
+	d := &store.LinkDraft{ID: uuid.NewString(), UserID: t.UserID, Provider: t.Provider, Model: t.Model, Effort: t.Effort, Mode: t.Mode, Cwd: t.Cwd,
+		Title: t.Title, Source: l.Source, Ref: l.Ref, RefURL: l.RefURL, RefLabel: l.RefLabel, HostID: t.HostID}
+	if err := s.store.CreateLinkDraft(ctx, d); err != nil {
+		s.log.Warn("conversation not linked", "thread", t.ID, "ref", l.Ref, "err", err)
+		return
+	}
+	_, _ = s.store.ClaimLinkDraft(ctx, d.UserID, d.ID)
+	_ = s.store.FinishLinkDraft(ctx, d.ID, t.ID)
+}
+
 // inheritLink makes a fork or rewind of a conversation another app prepared
 // belong to the same item (an issue lists it among its conversations) and
 // keep the app's hidden context (team instructions, memory).

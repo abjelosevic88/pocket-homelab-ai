@@ -59,6 +59,18 @@ type PanelSpec struct {
 	Images []PanelImage `json:"images,omitempty"`
 	// Draw: the participants draw their ideas (SVG in ```svg blocks), shown as pictures.
 	Draw bool `json:"draw,omitempty"`
+	// Link: the item in another app it is about (an issue); the conversations
+	// started from the panel belong to it as well, with the app's context.
+	Link *PanelLink `json:"link,omitempty"`
+}
+
+// PanelLink is the item in another Pocket app a panel is about.
+type PanelLink struct {
+	Source   string `json:"source"`    // the app ("projects")
+	Ref      string `json:"ref"`       // its item ("ATH-615")
+	RefURL   string `json:"ref_url"`   // where it lives
+	RefLabel string `json:"ref_label"` // how it is named
+	System   string `json:"system"`    // the app's hidden context for conversations about it
 }
 
 // PanelImage is a picture that comes with a panel's question.

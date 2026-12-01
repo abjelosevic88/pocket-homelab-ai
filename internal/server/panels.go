@@ -106,6 +106,7 @@ type panelStart struct {
 	// DraftID: started from a panel another app prepared (link_panels.go): the
 	// panel takes its id and stays that app's to follow; the person chose the rest
 	DraftID string `json:"draft_id"`
+	link    *store.PanelLink // started directly by an app, about one of its items
 }
 
 func panelDepth(name string) int {
@@ -376,8 +377,9 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	depth := panelDepth(in.Depth)
 	p := &store.Panel{ID: uuid.NewString(), UserID: u.ID, Kind: in.Kind, Question: in.Question, Material: in.Material, Status: "running", Report: in.Report}
 	p.Spec.Depth, p.Spec.App, p.Spec.Images = depth, in.App, images
+	p.Spec.Link = in.link
 	if draft != nil { // the app that prepared it finds it by the draft's id
-		p.ID, p.Spec.App = draft.ID, draft.App
+		p.ID, p.Spec.App, p.Spec.Link = draft.ID, draft.App, draft.Link
 	}
 	p.Spec.Draw = in.Draw && in.Kind != "build"
 	var all []store.PanelStage

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -92,6 +93,12 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		// Draft: prepare it only; the person opens the start sheet filled in
 		// with it (url), changes the question and the participants, and starts it
 		Draft bool `json:"draft"`
+		// the item it is about (an issue): conversations started from the panel belong to it,
+		// with system as their hidden context (the team's instructions and memory)
+		Ref      string `json:"ref"`
+		RefURL   string `json:"ref_url"`
+		RefLabel string `json:"ref_label"`
+		System   string `json:"system"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in) != nil {
 		writeErr(w, http.StatusBadRequest, "invalid panel")
@@ -102,8 +109,22 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "kind must be one of ask, brainstorm, council, refine, debate, review")
 		return
 	}
+	var link *store.PanelLink
+	if ref := oneLine(in.Ref, 80); ref != "" {
+		if len(in.System) > 64<<10 {
+			writeErr(w, http.StatusBadRequest, "system is too long (64 KB at most)")
+			return
+		}
+		if in.RefURL != "" {
+			if pu, err := url.Parse(in.RefURL); err != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "" {
+				writeErr(w, http.StatusBadRequest, "ref_url must be an http(s) address")
+				return
+			}
+		}
+		link = &store.PanelLink{Source: app, Ref: ref, RefURL: strings.TrimSpace(in.RefURL), RefLabel: oneLine(in.RefLabel, 140), System: strings.TrimSpace(in.System)}
+	}
 	if in.Draft {
-		s.linkPanelDraft(w, r, u, app, kind.ID, in.Question, in.Material, in.Title, in.Cwd, in.HostID, in.PRs)
+		s.linkPanelDraft(w, r, u, app, kind.ID, in.Question, in.Material, in.Title, in.Cwd, in.HostID, in.PRs, link)
 		return
 	}
 	// one app does not run a person's quota dry: two of its panels at a time
@@ -119,7 +140,7 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	start := panelStart{Kind: kind.ID, Question: in.Question, Material: in.Material, Depth: in.Depth, Title: oneLine(in.Title, 140), App: app}
+	start := panelStart{Kind: kind.ID, Question: in.Question, Material: in.Material, Depth: in.Depth, Title: oneLine(in.Title, 140), App: app, link: link}
 	if len(in.PRs) > 3 {
 		writeErr(w, http.StatusBadRequest, "at most 3 pull requests")
 		return
@@ -227,7 +248,7 @@ func (s *Server) panelDraftURL(id string) string {
 
 // linkPanelDraft prepares a panel for the person to look over and start:
 // the pull requests are read now, so the sheet shows what the panel will get.
-func (s *Server) linkPanelDraft(w http.ResponseWriter, r *http.Request, u *store.User, app, kind, question, material, title, cwd string, hostID int64, prs []string) {
+func (s *Server) linkPanelDraft(w http.ResponseWriter, r *http.Request, u *store.User, app, kind, question, material, title, cwd string, hostID int64, prs []string, link *store.PanelLink) {
 	cwd = strings.TrimSpace(cwd)
 	var host *store.Host
 	if cwd != "" && hostID != 0 {
@@ -254,7 +275,7 @@ func (s *Server) linkPanelDraft(w http.ResponseWriter, r *http.Request, u *store
 		return
 	}
 	d := &store.PanelDraft{ID: uuid.NewString(), UserID: u.ID, App: app, Kind: kind, Title: oneLine(title, 140),
-		Question: strings.TrimSpace(question), Material: material, Cwd: cwd, HostID: hostID}
+		Question: strings.TrimSpace(question), Material: material, Cwd: cwd, HostID: hostID, Link: link}
 	if err := s.store.SavePanelDraft(r.Context(), d); err != nil {
 		s.fail(w, err, "panel draft")
 		return
