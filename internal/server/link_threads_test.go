@@ -86,6 +86,19 @@ func fakeClaude(t *testing.T, s *Server, root string) string {
 		{ID: "codex", Name: "Codex", Error: "not installed", Models: []agent.Model{}, Efforts: []string{}, Modes: agent.CodexModes, Speeds: []agent.Speed{}},
 	}
 	s.provAt = time.Now()
+	// The fake waits on stdin for as long as its conversation runs: stop them
+	// all before the temp dir goes, or a late write makes its removal fail.
+	t.Cleanup(func() {
+		s.rt.mu.Lock()
+		ids := make([]string, 0, len(s.rt.runs))
+		for id := range s.rt.runs {
+			ids = append(ids, id)
+		}
+		s.rt.mu.Unlock()
+		for _, id := range ids {
+			s.rt.stop(id)
+		}
+	})
 	return argsFile
 }
 

@@ -169,7 +169,9 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	s.repairCostsOnce(ctx)    // before any agent runs: turns recorded before 0.48.0 (cost_repair.go)
 	s.repairAllCostsOnce(ctx) // then replayed copies, and every conversation from its session file (cost_repair_full.go)
 	go s.housekeeping(ctx)
-	go s.skillSyncLoop(ctx) // one skill library for every login, agent and machine (skills_library.go, skills_sync.go)
+	if skillSyncAuto { // tests that tidy skill folders themselves must not race the loop doing it too
+		go s.skillSyncLoop(ctx) // one skill library for every login, agent and machine (skills_library.go, skills_sync.go)
+	}
 	go s.scheduleLoop(ctx)
 	_, _ = s.store.DB.ExecContext(ctx, `UPDATE workflows SET last_status='interrupted' WHERE last_status='running'`)
 	go s.workflowLoop(ctx)
