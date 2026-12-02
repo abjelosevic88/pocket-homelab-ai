@@ -105,8 +105,8 @@ func (s *Server) handleLinkStartPanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind, ok := panelKindByID(in.Kind)
-	if !ok || kind.ID == "build" {
-		writeErr(w, http.StatusBadRequest, "kind must be one of ask, brainstorm, council, refine, debate, review")
+	if !ok || panelWorktreeKind(kind.ID) {
+		writeErr(w, http.StatusBadRequest, "kind must be one of ask, brainstorm, council, refine, debate, review, research, security")
 		return
 	}
 	var link *store.PanelLink

@@ -147,8 +147,8 @@ func (s *Server) joinPanel(ctx context.Context, u *store.User, id string, in pan
 
 	joined := []string{}
 	for i, sp := range in.Seats {
-		if p.Kind == "debate" {
-			sp.Role = []string{"For", "Against"}[(members+i)%2]
+		if sides := panelSides(p.Kind); len(sides) > 0 {
+			sp.Role = sides[(members+i)%len(sides)]
 		}
 		st := &store.PanelSeat{PanelID: p.ID, Idx: idx, Label: string(next), PanelSeatSpec: sp, Asked: -1, State: "waiting"}
 		if err := s.store.AddPanelSeat(ctx, st); err != nil {

@@ -89,6 +89,10 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
               <button key={v.n} type="button" role="tab" aria-selected={v.n === shown.n} className={`pv-v ${v.n === shown.n ? 'on' : ''} ${v.n === cur.n ? 'cur' : ''}`} onClick={() => { setAt(v.n); if (v.n === 1) setCompare(false) }}
                 title={`Version ${v.n} · ${vName(v)} · ${ago(v.created_at)}${v.n === cur.n ? ' · the current one' : ''}`}>
                 <b>v{v.n}</b><span>{v.n === cur.n ? 'Current' : vName(v)}</span>
+                {(() => { // a scored panel: the judges' average for this version (its latest round)
+                  const sc = [...(p.spec.scores || [])].reverse().find(x => x.version === v.n && x.avg >= 0)
+                  return sc && <span className={`pv-score ${sc.avg >= (p.spec.target || 101) ? 'hit' : ''}`} title={`Scores: ${sc.each.map(e => `${e.label} ${e.score}`).join(', ')} · target ${p.spec.target}`}>{sc.avg}</span>
+                })()}
               </button>
             ))}
             {running && <span className="pv-v pv-next"><Spinner size={10} /><span>v{cur.n + 1} being worked on</span></span>}
@@ -109,6 +113,10 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
           </>}
         </div>
       </div>
+      {!!p.spec.target && <div className="pv-target muted small"><Icon name="flag" size={13} />Target {p.spec.target}/100{(() => {
+        const best = (p.spec.scores || []).filter(x => x.avg >= 0).reduce<{ avg: number; version: number } | null>((b, x) => !b || x.avg > b.avg ? x : b, null)
+        return best ? ` · best ${best.avg} (v${best.version})` : ''
+      })()}{p.spec.score_note ? ` · ${p.spec.score_note}` : running ? ' · scoring round by round' : ''}</div>}
       {compare && prev ? <VersionDiff before={prev.text} after={shown.text} /> : <Markdown text={shown.text} />}
       {shown.note && shown.source !== 'restore' && <details className="pv-note"><summary>{shown.source === 'rewrite' ? 'What the editor changed, and what it did not take' : shown.source === 'chat' ? 'What you asked for' : 'Your note'}</summary>
         {shown.source === 'rewrite' ? <Markdown text={shown.note} /> : <p>{shown.note}</p>}</details>}

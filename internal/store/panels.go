@@ -62,6 +62,29 @@ type PanelSpec struct {
 	// Link: the item in another app it is about (an issue); the conversations
 	// started from the panel belong to it as well, with the app's context.
 	Link *PanelLink `json:"link,omitempty"`
+	// Target: a Refine panel scored against a fixed Rubric (0 = not scored). It
+	// goes round by round until the judges' average reaches Target, two rounds
+	// bring no better score, or MaxRounds rewrites are done; Scores are the
+	// rounds', ScoreNote why it stopped.
+	Target    int          `json:"target,omitempty"`
+	Rubric    string       `json:"rubric,omitempty"`
+	MaxRounds int          `json:"max_rounds,omitempty"`
+	Scores    []PanelScore `json:"scores,omitempty"`
+	ScoreNote string       `json:"score_note,omitempty"`
+}
+
+// PanelScore is one round of scores on a version of a scored Refine panel.
+type PanelScore struct {
+	Version int         `json:"version"`
+	Stage   int         `json:"stage"`
+	Avg     float64     `json:"avg"` // -1: nobody gave a score
+	Each    []SeatScore `json:"each"`
+}
+
+// SeatScore is one judge's score.
+type SeatScore struct {
+	Label string `json:"label"`
+	Score int    `json:"score"`
 }
 
 // PanelLink is the item in another Pocket app a panel is about.

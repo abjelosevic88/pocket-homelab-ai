@@ -28,6 +28,8 @@ The person's notes for the handoff: ` + firstNonEmpty(arg, "(none — hand off t
 	panelCommand("council", "council", "Have a council of models judge a plan or idea (Pocket AI panel)", "<the plan or idea>"),
 	panelCommand("debate", "debate", "Two models argue for and against, a third rules (Pocket AI panel)", "<the question>"),
 	panelCommand("second-opinion", "review", "Other models review the last answer or change (Pocket AI panel)", "<what to look at>"),
+	panelCommand("research-panel", "research", "Several models research a question on the web, with sources (Pocket AI panel)", "<what to research>"),
+	panelCommand("security-panel", "security", "A blue and a red team of models audit for security (Pocket AI panel)", "<what to audit>"),
 	{"refine", "Improve a plan with a council of models, round by round (Pocket AI panel)", "<what to improve, or notes>", func(provider, arg string) string {
 		return `[Pocket AI command /refine] Improve the plan (or design, text, answer) this conversation is about with a council of other models, in rounds. You do the rounds yourself:
 1. Write the current version out in full, so that someone without this conversation understands it.
@@ -60,6 +62,8 @@ func panelCommand(name, kind, description, argHint string) agentCommand {
 			"council":    "question = what the council should judge; material = the plan or idea itself in full, with the context needed to judge it.",
 			"debate":     "question = the question, put so that it can be argued for and against; material = the background.",
 			"review":     "material = what is reviewed, in full (your last answer, the plan, or the change with its diff); question = what to look at in particular.",
+			"research":   "question = what to research, written out in full; material = what is known already and what the research is for.",
+			"security":   "question = what to audit (the service, API, change or design); material = the scope, the threat model and the context from this conversation.",
 		}[kind]
 		return `[Pocket AI command /` + name + `] Start a panel of models with pocket_panel_start, kind "` + kind + `": ` + what + panelToolNote + ` The participants do not see this conversation, so write both out completely; they can read the files in this folder. Do not answer it yourself first. Then call pocket_panel_wait (again if it times out) and tell the person the outcome briefly: the recommendation, where the models agreed and where they did not, and your own judgment in a sentence. They see every answer on the panel's page, so do not repeat it all.
 The person's words: ` + firstNonEmpty(arg, "(none given — use what this conversation is about right now)")

@@ -101,8 +101,12 @@ type panelStart struct {
 	// UploadIDs: pictures pasted or attached to the question (POST /uploads first).
 	UploadIDs []string `json:"upload_ids"`
 	// Draw: every participant also draws its ideas (panels_draw.go).
-	Draw bool   `json:"draw"`
-	App  string `json:"-"` // the Pocket app that starts it over a Core link (link_panels.go)
+	Draw bool `json:"draw"`
+	// Target, Rubric: a Refine panel scored round by round until the target
+	// (panel_scores.go); 0 = the usual rounds by depth.
+	Target int    `json:"target"`
+	Rubric string `json:"rubric"`
+	App    string `json:"-"` // the Pocket app that starts it over a Core link (link_panels.go)
 	// DraftID: started from a panel another app prepared (link_panels.go): the
 	// panel takes its id and stays that app's to follow; the person chose the rest
 	DraftID string           `json:"draft_id"`
@@ -403,6 +407,9 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		in.Question, p.Question = "", ""
 	}
 	p.Spec.Stages = stagesFor(all, depth)
+	if p.Kind == "refine" && in.Target > 0 {
+		scoredRefine(p, in.Target, in.Rubric, depth)
+	}
 	if len(p.Spec.Stages) == 0 {
 		return nil, badRequest("This kind of panel has no steps at that depth")
 	}
@@ -501,8 +508,8 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		if len(sp.Role) > 80 {
 			sp.Role = sp.Role[:80]
 		}
-		if p.Kind == "debate" {
-			sp.Role = []string{"For", "Against"}[i%2]
+		if sides := panelSides(p.Kind); len(sides) > 0 {
+			sp.Role = sides[i%len(sides)]
 		}
 		if panelWorktreeKind(p.Kind) && sp.HostID != p.Spec.HostID {
 			return nil, badRequest("For " + p.Spec.KindName + " every participant has to run on the machine the project folder is on")
@@ -524,7 +531,7 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		return nil, badRequest("Too few participants can answer right now: the plan limit of " + strings.Join(full, ", ") + " is used up")
 	}
 	p.Spec.Quorum = quorum
-	if hasChairStage(p.Spec.Stages) {
+	if hasChairStage(p.Spec.Stages) || scored(p) { // scored: its rewrites come later
 		if chair == nil {
 			c := specs[0]
 			chair = &c
@@ -946,6 +953,10 @@ func (s *Server) panelStage(ctx context.Context, p *store.Panel) bool {
 				}
 			}
 		}
+	}
+	// a scored Refine panel: the verdicts' scores decide whether it goes on
+	if sg.Who == "all" && scored(p) {
+		s.scoreRound(ctx, p, seats)
 	}
 	// the last summary is the panel's result
 	if sg.Who == "chair" && !hasVersions(p) {

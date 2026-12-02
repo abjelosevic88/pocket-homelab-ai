@@ -350,6 +350,9 @@ func (s *Server) panelAgainStart(ctx context.Context, p *store.Panel) panelStart
 		Depth: panelDepthNames[min(max(p.Spec.Depth, 0), panelDeep)], Cwd: p.Spec.Cwd, HostID: &p.Spec.HostID,
 		FromThreadID: p.FromThreadID, LimitMin: p.Spec.LimitMin, Mode: p.Spec.Mode, Access: &p.Spec.Access, Draw: p.Spec.Draw,
 		link: p.Spec.Link} // an issue's panel run again stays the issue's
+	if scored(p) {
+		in.Target, in.Rubric = p.Spec.Target, p.Spec.Rubric
+	}
 	seats, _ := s.store.PanelSeats(ctx, p.ID)
 	replaced := false
 	for _, st := range seats {

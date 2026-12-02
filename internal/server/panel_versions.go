@@ -332,9 +332,24 @@ func (s *Server) panelRoundLocked(ctx context.Context, p *store.Panel, note stri
 	if note := strings.TrimSpace(note); note != "" {
 		wish = "\n\nThe person asks for this round: " + tailHead(note, 4000)
 	}
-	p.Spec.Stages = append(p.Spec.Stages,
-		store.PanelStage{Name: fmt.Sprintf("Verdicts on version %d", cur.N), Who: "all", Sees: "revision", Prompt: panelRefineAgain + wish},
-		store.PanelStage{Name: fmt.Sprintf("Version %d", cur.N+1), Who: "chair", Sees: "all", Prompt: fmt.Sprintf("These are the verdicts on version %d. ", cur.N) + panelRefineRewrite + wish})
+	if scored(p) {
+		// scored: the current version has its scores; the editor rewrites it and
+		// the judges score that, and the scores decide again (one more round allowed)
+		p.Spec.Stages = append(p.Spec.Stages,
+			store.PanelStage{Name: fmt.Sprintf("Version %d", cur.N+1), Who: "chair", Sees: "all", Prompt: fmt.Sprintf("Rewrite version %d once more from the latest verdicts and scores. ", cur.N) + panelRefineRewrite + wish},
+			store.PanelStage{Name: fmt.Sprintf("Scores on version %d", cur.N+1), Who: "all", Sees: "revision", Prompt: panelRefineAgain + wish})
+		rewrites := 0
+		for _, st := range p.Spec.Stages {
+			if st.Who == "chair" {
+				rewrites++
+			}
+		}
+		p.Spec.MaxRounds, p.Spec.ScoreNote = max(p.Spec.MaxRounds, rewrites), ""
+	} else {
+		p.Spec.Stages = append(p.Spec.Stages,
+			store.PanelStage{Name: fmt.Sprintf("Verdicts on version %d", cur.N), Who: "all", Sees: "revision", Prompt: panelRefineAgain + wish},
+			store.PanelStage{Name: fmt.Sprintf("Version %d", cur.N+1), Who: "chair", Sees: "all", Prompt: fmt.Sprintf("These are the verdicts on version %d. ", cur.N) + panelRefineRewrite + wish})
+	}
 	p.Stage = len(p.Spec.Stages) - 2
 	p.Status, p.Error, p.FinishedAt, p.StageAt = "running", "", "", store.Now()
 	p.Spec.ChairSwap = false

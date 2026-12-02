@@ -6,7 +6,7 @@ import { openInParent, parentTabs } from '../lib/embed'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
-import { ACCESS, againDraft, forgetPanelTab, KIND_ICON, nextPhase, openPanelSheet, PANEL_EVENT, panelTab, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
+import { ACCESS, WORKTREE_KINDS, againDraft, forgetPanelTab, KIND_ICON, nextPhase, openPanelSheet, PANEL_EVENT, panelTab, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
 import { pathAfterDelete } from '../components/TabBar'
 import { setFocusMode } from '../lib/sidebar'
 import type { ProviderId, Thread } from '../lib/types'
@@ -88,6 +88,9 @@ export default function PanelsPage({ onMenu }: { onMenu?: () => void }) {
     { id: 'review', name: 'Second opinion', text: 'Other models check an answer' },
     { id: 'build', name: 'Best of N', text: 'Same coding task, best result wins' },
     { id: 'debug', name: 'Debug', text: 'Chase a bug, prove the cause and fix' },
+    { id: 'tdd', name: 'Test first', text: 'Failing test first, then the change' },
+    { id: 'security', name: 'Security audit', text: 'Blue team defends, red team attacks' },
+    { id: 'research', name: 'Research', text: 'Web research with sources, checked' },
   ]
   return (
     <div className="page">
@@ -498,7 +501,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
     { label: 'Run it again', icon: 'refresh', onSelect: () => void again(), disabled: running },
     { label: 'Change and run again…', icon: 'edit', onSelect: () => openPanelSheet(againDraft(p)) },
     { label: 'Add participants…', icon: 'user-plus', hint: 'They catch up, then it is written again', onSelect: () => setJoin(true), disabled: running && versioned },
-    ...(p.kind !== 'build' && p.kind !== 'debug' ? [p.spec.draw
+    ...(!WORKTREE_KINDS.has(p.kind) ? [p.spec.draw
       ? { label: 'Run it again without drawings', icon: 'refresh', onSelect: () => void again(false), disabled: running } as MenuItem
       : { label: 'Run it again with drawings', icon: 'image', hint: 'Each model also sketches its ideas', onSelect: () => void again(true), disabled: running } as MenuItem] : []),
     ...(p.from_thread_id && p.from_title ? [{ label: 'Back to the conversation', icon: 'message', hint: p.from_title, onSelect: () => openThread(p.from_thread_id) } as MenuItem] : []),
@@ -581,7 +584,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                 {p.question && <div className="pn-q">{p.question}</div>}
                 {!!p.spec.images?.length && <div className="pn-question-pics">{p.spec.images.map(im => <a key={im.id} href={`${V1}/uploads/${im.id}`} target="_blank" rel="noreferrer" title={im.name}><img src={`${V1}/uploads/${im.id}`} alt={im.name} loading="lazy" /></a>)}</div>}
                 {p.material && <><div className="label muted xsmall">The material</div><Markdown text={p.material} /></>}
-                <div className="muted xsmall">{p.depth[0].toUpperCase() + p.depth.slice(1)}{p.kind !== 'build' && p.kind !== 'debug' ? ` · ${ACCESS.find(a => a.value === (p.spec.access || ''))?.label.toLowerCase()}` : ''}{p.spec.draw ? ' · with drawings' : ''} · {ago(p.created_at)}{p.spec.cwd ? ` · ${p.spec.cwd}` : ''}
+                <div className="muted xsmall">{p.depth[0].toUpperCase() + p.depth.slice(1)}{!WORKTREE_KINDS.has(p.kind) ? ` · ${ACCESS.find(a => a.value === (p.spec.access || ''))?.label.toLowerCase()}` : ''}{p.spec.draw ? ' · with drawings' : ''} · {ago(p.created_at)}{p.spec.cwd ? ` · ${p.spec.cwd}` : ''}
                   {p.from_thread_id && p.from_title && <> · from <button type="button" className="link-btn" onClick={() => openThread(p.from_thread_id)}>{p.from_title}</button></>}</div>
                 <div className="row wrap"><button type="button" className="btn sm" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={13} />Change and run again</button>
                   <button type="button" className="btn sm" disabled={running && versioned} onClick={() => setJoin(true)}><Icon name="user-plus" size={13} />Add participants</button></div>

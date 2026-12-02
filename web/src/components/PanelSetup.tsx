@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, uploadWithProgress, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { planName, providerName, resetsIn, shortProviderName } from '../lib/format'
-import { ACCESS, DEPTHS, KIND_ICON, loginQuota, panelRuns, sameLogin, type Access, type Depth, type Lineup, type OwnKind, type Panel, type PanelDraft, type PanelLogin, type PanelOptions, type PanelStage, type SeatSpec } from '../lib/panels'
+import { ACCESS, DEPTHS, WORKTREE_KINDS, KIND_ICON, loginQuota, panelRuns, sameLogin, type Access, type Depth, type Lineup, type OwnKind, type Panel, type PanelDraft, type PanelLogin, type PanelOptions, type PanelStage, type SeatSpec } from '../lib/panels'
 import type { Provider, ProviderId, Upload } from '../lib/types'
 import { shrink } from './Composer'
 import { effortLabel, effortOptions } from './AgentPicker'
@@ -93,7 +93,7 @@ export function SeatRow({ seat, label, onChange, onRemove, opts, providers, role
           renderValue={o => <span className="ellipsis"><Icon name="brain" size={12} className="inline-ico" />{seat.effort ? effortLabel(seat.effort) : (o?.label ?? 'Effort')}</span>} />}
         {loginOpts.length > 1 && <Select size="sm" className="inline" label="Login" value={login ? loginKey(login) : loginKey(seat)} options={loginOpts} onChange={pickLogin} width={320}
           renderValue={() => <span className="ellipsis"><Icon name={seat.host_id ? 'server' : 'user'} size={12} className="inline-ico" />{login ? (login.host_id ? `${login.where} · ${login.label}` : login.label) : 'Login'}</span>} />}
-        {fixedRole ? <span className={`pn-side ${fixedRole === 'For' ? 'for' : 'against'}`}>{fixedRole}</span>
+        {fixedRole ? <span className={`pn-side ${fixedRole === 'For' ? 'for' : fixedRole === 'Blue team' ? 'blue' : 'against'}`}>{fixedRole}</span>
           : roles.length > 0 && <Select size="sm" className="inline" label="Point of view" value={seat.role} options={roleOpts} onChange={v => onChange({ ...seat, role: v })} width={220}
             renderValue={o => <span className="ellipsis"><Icon name="eye" size={12} className="inline-ico" />{seat.role || o?.label || 'Point of view'}</span>} />}
         {login && !login.signed_in && <span className="pn-warn"><Icon name="alert" size={12} />not signed in</span>}
@@ -275,8 +275,11 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   // what moving the participants there changed, said under the picker
   const [moved, setMoved] = useState('')
   const [report, setReport] = useState(again ? !!draft.fromThreadId && again.report : !!draft.fromThreadId)
-  const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>(again?.kind === 'build' || again?.kind === 'debug' ? (again.spec.mode || '') as '' | 'edit' | 'auto' | 'full' : kind === 'debug' ? 'auto' : 'edit')
+  const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>(again && WORKTREE_KINDS.has(again.kind) ? (again.spec.mode || '') as '' | 'edit' | 'auto' | 'full' : kind === 'debug' || kind === 'tdd' ? 'auto' : 'edit')
   const [access, setAccess] = useState<Access>('')
+  // Refine: keep going until the judges' score reaches this (0 = rounds by depth), on this rubric
+  const [target, setTarget] = useState(String(again?.spec.target || 0))
+  const [rubric, setRubric] = useState(again?.spec.rubric || '')
   // Draw it: the models also sketch their ideas. Remembered; it comes on by itself when the question
   // sounds visual, until the person sets it
   const [drawSet, setDrawSet] = useState<boolean | null>(again ? !!again.spec.draw : null)
@@ -329,8 +332,13 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   const draw = drawSet ?? (localStorage.getItem('pai-panel-draw') === '1' || VISUAL.test(question + ' ' + material.slice(0, 2000)))
   const roles = ownKind ? (opts?.roles || []) : (k?.roles || [])
   // Best of N and Debug: every participant in its own git worktree of the project
-  const building = !ownKind && (kind === 'build' || kind === 'debug')
+  const building = !ownKind && WORKTREE_KINDS.has(kind)
+  const sides = !ownKind ? k?.sides || [] : []
   const debugging = !ownKind && kind === 'debug'
+  const scoring = !ownKind && kind === 'refine' && target !== '0'
+  // Research reads the web: without asking each time, unless the person picks otherwise
+  const webSet = useRef(false)
+  useEffect(() => { if (opts && !ownKind && kind === 'research' && !again && !webSet.current) { webSet.current = true; setAccess(a => a || 'auto') } }, [opts, kind]) // eslint-disable-line react-hooks/exhaustive-deps
   const debate = !ownKind && kind === 'debate'
   const fromHost = from?.host_id ?? 0
   const where = hostSet ?? fromHost
@@ -354,7 +362,8 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   }
   const pickKind = (id: string, ownId = 0) => {
     setKind(id); setOwn(ownId)
-    if (id === 'debug') setMode(m => m === 'edit' ? 'auto' : m) // reproducing a bug means running things
+    if (id === 'debug' || id === 'tdd') setMode(m => m === 'edit' ? 'auto' : m) // reproducing a bug or a red test means running things
+    if (id === 'research') setAccess(a => a || 'auto') // reading the web without asking each time
     if (!ownId) { localStorage.setItem('pai-panel-kind', id); setDepth(lastDepth(id)) }
   }
   // a chair for kinds that have a summary: the suggested one
@@ -407,6 +416,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
         mode: building ? mode : undefined, access: building ? undefined : access,
         items: picks.length ? picks : undefined,
         draw: !building && draw ? true : undefined,
+        target: scoring ? Number(target) : undefined, rubric: scoring && rubric.trim() ? rubric : undefined,
         upload_ids: pics.some(p => p.upload) ? pics.flatMap(p => p.upload ? [p.upload.id] : []) : undefined,
         draft_id: draft.draftId || undefined, title: draft.title || undefined,
       })
@@ -503,7 +513,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
           </div>
 
           <Field label={ownKind ? 'What do you want to ask?' : (k?.ask || 'The question')}>
-            <textarea {...noGrammarly} autoFocus rows={3} value={question} onChange={e => typed('question', e.target.value, e.target)} onPaste={pasted} placeholder={debugging ? 'Saving a note with a picture fails with “upload too large” since yesterday…' : building ? 'Add a dark mode switch to the settings page…' : 'Write it so that someone without the background understands it'} />
+            <textarea {...noGrammarly} autoFocus rows={3} value={question} onChange={e => typed('question', e.target.value, e.target)} onPaste={pasted} placeholder={kind === 'tdd' && !ownKind ? 'Dates in the export should be in the person’s time zone…' : debugging ? 'Saving a note with a picture fails with “upload too large” since yesterday…' : building ? 'Add a dark mode switch to the settings page…' : 'Write it so that someone without the background understands it'} />
           </Field>
           {(ownKind || k?.material || material) && <Field label={ownKind ? 'Background or material (optional)' : (k?.material || 'Material')} help={from ? 'They do not see the conversation you came from: put what they need here. They can read files in its folder.' : undefined}>
             <textarea {...noGrammarly} rows={material.length > 400 ? 8 : 3} value={material} onChange={e => typed('material', e.target.value, e.target)} onPaste={pasted} />
@@ -539,7 +549,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
               <MenuButton label="Line-up" className="btn ghost sm" align="right" width={270} items={lineupMenu}><Icon name="users" size={13} />{current ? current.name : 'Line-up'}<Icon name="chevron-down" size={12} /></MenuButton>
             </div>
             <div className="pn-seats">
-              {seats.map((s, i) => <SeatRow key={i} seat={s} label={String.fromCharCode(65 + i)} opts={opts} providers={providers} roles={debate || building ? [] : roles} fixedRole={debate ? (i % 2 ? 'Against' : 'For') : undefined}
+              {seats.map((s, i) => <SeatRow key={i} seat={s} label={String.fromCharCode(65 + i)} opts={opts} providers={providers} roles={sides.length || building ? [] : roles} fixedRole={sides.length ? sides[i % sides.length] : undefined}
                 only={building ? where : undefined} onChange={ns => setSeats(l => l.map((x, j) => j === i ? ns : x))} onRemove={seats.length > 1 ? () => setSeats(l => l.filter((_, j) => j !== i)) : undefined} />)}
               {seats.length === 0 && <div className="callout warn"><Icon name="alert" size={15} /><span>No agent is signed in that could take part. Sign in under Settings → Machines.</span></div>}
             </div>
@@ -558,6 +568,13 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
           {(!building || debugging) && <Field label="How deep" group>
             <Segmented value={depth} onChange={setDepth} label="How deep" options={opts.depths.map(d => ({ value: d.id, label: d.name, title: d.description }))} />
             <span className="help">{opts.depths.find(d => d.id === depth)?.description}</span>
+          </Field>}
+
+          {!ownKind && kind === 'refine' && <Field label="Keep going until" group help={scoring
+            ? `The judges score every version 0–100 on a fixed rubric. It stops at ${target}, after two rounds without a better score, or after ${[2, 3, 5][DEPTHS.indexOf(depth)]} rewrites — and then the best-scored version is the outcome.`
+            : 'The usual rounds for the depth: verdicts and rewrites, no scores.'}>
+            <Segmented value={target} onChange={setTarget} label="Keep going until" options={[{ value: '0', label: 'Rounds by depth' }, { value: '80', label: 'Score 80' }, { value: '90', label: 'Score 90' }, { value: '95', label: 'Score 95' }]} />
+            {scoring && <textarea {...noGrammarly} rows={3} value={rubric} onChange={e => setRubric(e.target.value)} placeholder={'Rubric (optional). Without one: Correct, Complete, Workable, Clear, Risks — 20 points each.'} />}
           </Field>}
 
           <Field label={building ? 'Project folder' : 'Folder they can look at (optional)'} group help={debugging ? 'A git repository: each participant reproduces and fixes the bug in its own worktree of it, on a branch of its own.' : building ? 'A git repository: each participant works in its own worktree of it, on a branch of its own.' : from ? `Default: the folder of “${from.title || 'the conversation'}”.` : 'For questions about a project. Without one they answer from what they know.'}>

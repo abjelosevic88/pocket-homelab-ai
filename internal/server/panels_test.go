@@ -54,6 +54,8 @@ for line in sys.stdin:
     else:
         step = text.split('# What to do now: ')[-1].split('\n')[0]
         answer = 'ANSWER %d [%s]' % (n, step)
+        if '\x60Score: 73/100\x60' in text:  # a scored Refine panel's judge (panel_scores.go)
+            answer += '\n**Score: %d/100**' % (95 if 'SCORE-HIGH' in text else 60)
     print(json.dumps({'type':'assistant','message':{'id':'a%d' % n,'content':[{'type':'text','text':answer}]}}), flush=True)
     print(json.dumps({'type':'result','subtype':'success','is_error':False,'usage':{'input_tokens':1,'output_tokens':1}}), flush=True)
 `

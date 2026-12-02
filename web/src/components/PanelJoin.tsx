@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { shortProviderName } from '../lib/format'
-import { loginQuota, sameLogin, type Panel, type PanelOptions, type SeatSpec } from '../lib/panels'
+import { WORKTREE_KINDS, loginQuota, sameLogin, type Panel, type PanelOptions, type SeatSpec } from '../lib/panels'
 import { Icon } from './icons'
 import { SeatRow } from './PanelSetup'
 import { errMsg, Loading, Modal, Spinner, Switch, useToast, noGrammarly } from './ui'
@@ -26,12 +26,13 @@ export function PanelJoin({ p, onClose, onDone }: { p: Panel; onClose: () => voi
   const members = p.seats.filter(s => !s.chair)
   const current = p.seats.filter(s => s.chair).find(s => s.state !== 'failed' && s.state !== 'replaced')
   const debate = p.kind === 'debate'
-  const building = p.kind === 'build' || p.kind === 'debug' // each in its own worktree
+  const building = WORKTREE_KINDS.has(p.kind) // each in its own worktree
   const versioned = p.kind === 'refine'
   const hasChair = p.spec.stages.some(s => s.who === 'chair')
   const next = members.length // letters go on from the last one
   const room = Math.max(0, (opts?.max_seats || 8) - next)
   const roles = opts?.kinds.find(k => k.id === p.kind)?.roles || []
+  const sides = opts?.kinds.find(k => k.id === p.kind)?.sides || []
   const chairStep = [...p.spec.stages].reverse().find(s => s.who === 'chair')?.name.replace(/ · .*$/, '') || 'The summary'
 
   // a first newcomer: an agent (or model) not in the panel yet
@@ -108,8 +109,8 @@ export function PanelJoin({ p, onClose, onDone }: { p: Panel; onClose: () => voi
           <div className="stack tight">
             <span className="label">Who joins</span>
             <div className="pn-seats">
-              {seats.map((s, i) => <SeatRow key={i} seat={s} label={String.fromCharCode(65 + next + i)} opts={opts} providers={providers} roles={debate || building ? [] : roles}
-                fixedRole={debate ? ((next + i) % 2 ? 'Against' : 'For') : undefined} only={building ? p.spec.host_id : undefined}
+              {seats.map((s, i) => <SeatRow key={i} seat={s} label={String.fromCharCode(65 + next + i)} opts={opts} providers={providers} roles={sides.length || building ? [] : roles}
+                fixedRole={sides.length ? sides[(next + i) % sides.length] : undefined} only={building ? p.spec.host_id : undefined}
                 onChange={ns => setSeats(l => l.map((x, j) => j === i ? ns : x))} onRemove={() => setSeats(l => debate ? l.filter((_, j) => j - (j % 2) !== i - (i % 2)) : l.filter((_, j) => j !== i))} />)}
             </div>
             {seats.length + (debate ? 2 : 1) <= room && <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={add}><Icon name="plus" size={13} />{debate ? 'Add a pair' : 'Add a participant'}</button>}

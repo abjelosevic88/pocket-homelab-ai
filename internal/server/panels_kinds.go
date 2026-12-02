@@ -20,6 +20,7 @@ type panelKind struct {
 	Ask         string             `json:"ask"`      // what the question box says
 	Material    string             `json:"material"` // what the second box is for ("" = none)
 	Roles       []string           `json:"roles"`    // roles on offer ("" = none to pick)
+	Sides       []string           `json:"sides"`    // roles handed out in turn, not picked (debate: For, Against)
 	Quorum      int                `json:"quorum"`
 	Stages      []store.PanelStage `json:"stages"`
 	Command     string             `json:"command"` // its "/" command
@@ -77,7 +78,7 @@ var panelKinds = []panelKind{
 			{Name: "Verdicts on the second rewrite", Who: "all", Sees: "revision", Depth: panelDeep, Prompt: panelRefineAgain},
 			{Name: "Third rewrite", Who: "chair", Sees: "all", Depth: panelDeep, Prompt: "These are the verdicts on your second rewrite. " + panelRefineRewrite},
 		}},
-	{ID: "debate", Name: "Debate", Command: "debate", Quorum: 2,
+	{ID: "debate", Name: "Debate", Command: "debate", Quorum: 2, Sides: []string{"For", "Against"},
 		Description: "Two sides are assigned, argue over a few rounds, and a third model rules.",
 		Ask:         "What is the question? (one that can be argued for and against)",
 		Material:    "Background (optional)",
@@ -112,6 +113,72 @@ var panelKinds = []panelKind{
 			{Name: "Cross-check", Who: "all", Sees: "others", Depth: panelStandard, Prompt: panelDebugCrossCheck},
 			{Name: "Diagnosis", Who: "chair", Sees: "everything", Prompt: panelDebugDiagnosis + panelPlanTail("Turn the diagnosis into the plan to fix it for good, in this order: the regression test from the minimal reproduction (it must fail before the fix), the fix itself (from the branch you would keep, with what to take over from the others), then checking the minimal reproduction and the original scenario and removing any temporary instrumentation. When the diagnosis is inconclusive, the plan is how to get the missing evidence first.")},
 		}},
+	{ID: "security", Name: "Security audit", Command: "security-panel", Quorum: 2, Sides: []string{"Blue team", "Red team"},
+		Description: "A blue team maps what can be attacked and how it is defended, a red team tries to break it. They check each other's findings, and a judge sorts them into confirmed, disputed and needs a person, with the plan to fix them.",
+		Ask:         "What should be audited? (a service, an API, a change, a design)",
+		Material:    "Scope, threat model or the design to audit (optional when the folder says it all)",
+		Stages: []store.PanelStage{
+			{Name: "Audit", Who: "all", Prompt: panelSecurityAudit},
+			{Name: "Cross-examination", Who: "all", Sees: "others", Prompt: panelSecurityCross},
+			{Name: "Second attack", Who: "all", Sees: "others", Depth: panelDeep, Prompt: panelSecurityAgain},
+			{Name: "Findings", Who: "chair", Sees: "everything", Prompt: panelSecurityFindings + panelPlanTail("Turn the confirmed findings into a remediation plan: the most serious first, related fixes together; then a validation phase that re-tests every fixed finding the way it was found (its proof of concept must now fail); then what the person has to decide about the findings that need a person. Leave disputed findings out of the fixes but list how to settle them.")},
+		}},
+	{ID: "research", Name: "Research", Command: "research-panel", Quorum: 1,
+		Roles:       []string{"Facts and data", "Practitioners' experience", "Critics and risks", "Alternatives", "Latest developments", "Costs"},
+		Description: "Several models research the same question on the web, each on its own, with sources for every claim. They check each other's claims against the sources, and one writes the report with citations and how sure it is of each finding.",
+		Ask:         "What do you want researched?",
+		Material:    "What you know already, what it is for, sources to start from (optional)",
+		Stages: []store.PanelStage{
+			{Name: "Research", Who: "all", Prompt: panelResearch},
+			{Name: "Fact-check", Who: "all", Sees: "others", Depth: panelStandard, Prompt: panelResearchCheck},
+			{Name: "Report", Who: "chair", Sees: "everything", Prompt: panelResearchReport + panelPlanTail("If the research serves a decision or something to do, turn its findings into the plan to act on them, starting with settling the open questions that block it.")},
+		}},
+	{ID: "tdd", Name: "Test first", Command: "tdd-panel", Quorum: 1,
+		Description: "Several models build the same change test first, each in its own copy of the project (git worktree): a failing test they saw fail, the smallest change that passes it, the suite green. A judge checks the evidence and picks the best.",
+		Ask:         "What behaviour should be added or changed?",
+		Material:    "Where it lives, examples, edge cases, how it is tested now (optional)",
+		Stages: []store.PanelStage{
+			{Name: "Red, green", Who: "all", Prompt: panelTDDBuild},
+			{Name: "The pick", Who: "chair", Sees: "everything", Prompt: panelTDDPick + panelPlanTail("Turn your pick into the plan to finish: taking the kept branch over, the tests or cases to bring in from the others, what is still missing, and the final run of the whole suite.")},
+		}},
+}
+
+// What the participants and the judges of a Security audit, Research and Test
+// first panel are told — after claude-octopus's /octo:security (blue and red
+// team, findings confirmed, disputed or needing a person), /octo:research
+// (several sources, synthesis with how sure it is) and /octo:tdd (observed
+// red before any production change, minimal green).
+const (
+	panelSecurityAudit = `Audit it for security from your side of the panel.
+- Blue team: map the attack surface (entry points, trust boundaries, who can reach what, secrets and where they live), the defences in place, and where they are weak. Go through STRIDE (spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege) and the OWASP Top 10 where they apply.
+- Red team: try to break it. Look for vulnerabilities you can actually exploit: injection, broken access control, authentication and session flaws, secrets in code or logs, unsafe deserialisation, path traversal, SSRF, missing rate limits, vulnerable dependencies. For each, write a proof of concept: the exact request, input or steps.
+Check against the files in this folder instead of guessing. Never run anything destructive, never attack a live system or anything outside this machine, and do not change files: a proof of concept is a description or a harmless local check.
+Number your findings. For each: title; severity (critical, high, medium, low) with why; category (OWASP or STRIDE); where (file:line, endpoint or component); the evidence or proof of concept; the fix. Then what you could not check. If you find nothing real, say so plainly — do not invent findings.`
+	panelSecurityCross    = `These are the other team members' findings; you do not know who wrote which. Cross-examine them: for each finding say confirmed (you checked it and it holds — say how), disputed (it does not hold, or the severity is wrong — say why, with the evidence), or needs a person (it depends on something only the person knows: deployment, data, intent). Blue team: say which red team attacks your defences really stop. Red team: attack the defences the blue team relies on. Then add anything everyone missed.`
+	panelSecurityAgain    = `These are the cross-examinations. Make a second pass: go after what is still open — the disputed findings and the defences nobody tested — and check the most serious findings once more. Give your final list: each finding with confirmed, disputed or needs a person, and its severity.`
+	panelSecurityFindings = `Write the audit's findings. You are neutral: report the panel, do not add findings of your own.
+1) The overall risk in one line. 2) **Confirmed**: one list, the most serious first, duplicates merged; for each: severity, category, where, the proof of concept, the fix, and who found and who confirmed it ("Participant A" …). 3) **Disputed**: each with both sides and the evidence that would settle it. 4) **Needs a person**: what they have to decide or tell, and why. 5) What was out of scope or could not be checked.`
+	panelResearch = `Research the question yourself. Search the web and read the sources themselves, not just the search results; use several independent sources and prefer primary ones (official documentation, data, the original study or announcement) over summaries. If you cannot search the web here, say so at the top and answer from what you know, marking every claim as unverified.
+Write your findings as numbered claims, each with its source in brackets [1], [2] … and how sure you are (high, medium, low). Say where sources disagree, and how recent they are when it matters. End with a list of the sources: [n] title, publisher or author, date, URL. Do not invent sources or URLs; a claim you cannot source is marked "no source".`
+	panelResearchCheck  = `These are the other researchers' findings. Fact-check them: open their sources and say for each important claim whether it is verified (the source says it), wrong (and what the source does say), unsupported (no source or the source does not say it), or outdated. Then add what all of them missed, with sources.`
+	panelResearchReport = `Write the research report from the participants' findings and fact-checks; add no claims of your own. 1) The answer in a few lines. 2) The findings, grouped by theme, each with its citations [n] and how sure the panel is (high: several independent sources, confirmed in the fact-check; medium; low: one source or disputed). 3) Where sources or participants disagree, with both sides. 4) Open questions: what could not be found or verified. 5) The sources, numbered once for the whole report: title, publisher or author, date, URL. Leave out claims the fact-check found wrong, and say so under a heading "Dropped".`
+	panelTDDBuild       = `Make the change test first, in this folder. It is your own git worktree: other participants do the same task in theirs, and a judge compares the results afterwards.
+Do not change production behaviour until a focused test fails for the expected reason:
+1. Name the observable behaviour and the smallest public boundary that proves it.
+2. Write one focused test there. Run it and record the command, the exit status and the failure. A test that passes before the change is not red evidence; one that errors on a fixture or syntax problem is not either — repair it until it fails on the missing behaviour.
+3. Make the smallest change that passes it. Run the focused test, then the affected suite.
+4. Refactor only while the tests stay green. Repeat for the next behaviour.
+If the same test stays red after two attempts, stop and recheck the test boundary, the fixture and the expected behaviour before trying a different approach. Leave existing behaviour outside the task alone. Commit on your branch when you are done.
+End with: each behaviour with its test, the red evidence (command, exit status, failure) and the green evidence; the affected suite's result; the files you changed; and what is missing or uncertain.`
+	panelTDDPick = `Compare the participants' work by reading their changes yourself: each participant's worktree folder and branch are listed below, so use ` + "`git -C <folder> log --oneline -5`" + ` and ` + "`git -C <folder> diff <base>...HEAD`" + `, read the tests, and rerun the tests when that only runs them. Judge: was red really observed before the change (and for the right reason), is the change the smallest that passes, do the tests prove the behaviour at the right boundary, is the suite green, is anything outside the task changed. Then: the one you would keep and why; tests worth taking over from the others; what none of them covered. You are read-only: change nothing.`
+)
+
+// panelSides: the roles a kind hands out in turn (nil = the person picks).
+func panelSides(kind string) []string {
+	if k, ok := panelKindByID(kind); ok {
+		return k.Sides
+	}
+	return nil
 }
 
 // What the participants and the judge of a Debug panel are told: the
@@ -136,7 +203,7 @@ End with these parts: **Root cause**: one line, and how sure you are (low, mediu
 
 // panelWorktreeKind: the kinds whose participants each work in their own
 // git worktree of the project (and so change things there).
-func panelWorktreeKind(kind string) bool { return kind == "build" || kind == "debug" }
+func panelWorktreeKind(kind string) bool { return kind == "build" || kind == "debug" || kind == "tdd" }
 
 // panelPlanTail ends a kind's last summary with a plan of work in phases, so
 // every panel's outcome can be tracked on the Phases tab and implemented a
@@ -453,6 +520,9 @@ func panelMessage(p *store.Panel, seats []*store.PanelSeat, answers []*store.Pan
 		b.WriteString("\n" + extra + "\n")
 	}
 	fmt.Fprintf(&b, "\n# What to do now: %s\n\n%s\n", sg.Name, sg.Prompt)
+	if scored(p) {
+		b.WriteString(panelScoreNote(p, sg.Who == "chair"))
+	}
 	if p.Spec.Draw {
 		b.WriteString(panelDrawNote(sg.Who == "chair"))
 	}

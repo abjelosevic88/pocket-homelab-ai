@@ -4,7 +4,7 @@ import { api, V1 } from './api'
 import type { LimitWindow, ProviderId } from './types'
 
 export interface PanelStage { name: string; who: 'all' | 'chair'; sees: '' | 'others' | 'all' | 'everything'; prompt: string; depth?: number }
-export interface PanelKind { id: string; name: string; description: string; ask: string; material: string; roles: string[] | null; quorum: number; stages: PanelStage[]; command: string }
+export interface PanelKind { id: string; name: string; description: string; ask: string; material: string; roles: string[] | null; quorum: number; stages: PanelStage[]; command: string; /** roles handed out in turn (debate: For, Against) */ sides?: string[] | null }
 export interface OwnKind { id: number; name: string; description: string; stages: PanelStage[] }
 export interface SeatSpec { provider: ProviderId; model: string; effort: string; account_id: number; host_id: number; host_home: string; role: string }
 export interface PanelLogin { provider: ProviderId; account_id: number; host_id: number; host_home: string; label: string; where: string; signed_in: boolean; email?: string; plan?: string; used: number; resets_at?: string; windows?: LimitWindow[]; error?: string }
@@ -41,7 +41,8 @@ export interface PanelSeat extends SeatSpec {
 export interface PanelAnswer { id: number; seat_id: number; stage: number; text: string; created_at: string }
 export interface Panel {
   id: string; kind: string; title: string; question: string; material: string
-  spec: { depth: number; stages: PanelStage[]; kind_name: string; recipe_id?: number; cwd: string; host_id: number; limit_min: number; quorum: number; mode?: string; access?: Access; images?: { id: string; name: string }[]; draw?: boolean }
+  spec: { depth: number; stages: PanelStage[]; kind_name: string; recipe_id?: number; cwd: string; host_id: number; limit_min: number; quorum: number; mode?: string; access?: Access; images?: { id: string; name: string }[]; draw?: boolean
+    target?: number; rubric?: string; max_rounds?: number; scores?: PanelScore[]; score_note?: string }
   status: 'running' | 'done' | 'failed' | 'stopped'
   stage: number; stage_at: string; result: string; error: string
   from_thread_id: string; report: boolean; from_title?: string
@@ -98,9 +99,15 @@ export const openPanelSheet = (d: PanelDraft = {}) => window.dispatchEvent(new C
 export const PANEL_EVENT = 'pai:panel'
 
 /** The "/" commands that start a panel → its kind. */
-export const PANEL_COMMANDS: Record<string, string> = { 'ask-all': 'ask', brainstorm: 'brainstorm', council: 'council', 'refine-panel': 'refine', debate: 'debate', 'second-opinion': 'review', 'best-of': 'build', 'debug-panel': 'debug', committee: 'ask', advisor: 'review', panel: '' }
+export const PANEL_COMMANDS: Record<string, string> = { 'ask-all': 'ask', brainstorm: 'brainstorm', council: 'council', 'refine-panel': 'refine', debate: 'debate', 'second-opinion': 'review', 'best-of': 'build', 'debug-panel': 'debug', 'tdd-panel': 'tdd', 'research-panel': 'research', 'security-panel': 'security', committee: 'ask', advisor: 'review', panel: '' }
 
-export const KIND_ICON: Record<string, string> = { refine: 'refresh', ask: 'message', brainstorm: 'sparkles', council: 'users', debate: 'repeat', review: 'eye', build: 'fork', debug: 'bug', recipe: 'list-checks' }
+export const KIND_ICON: Record<string, string> = { refine: 'refresh', ask: 'message', brainstorm: 'sparkles', council: 'users', debate: 'repeat', review: 'eye', build: 'fork', debug: 'bug', tdd: 'check-square', research: 'globe', security: 'shield', recipe: 'list-checks' }
+
+/** Kinds whose participants each work in their own git worktree of the project. */
+export const WORKTREE_KINDS = new Set(['build', 'debug', 'tdd'])
+
+/** A scored Refine panel: the judges' scores per version, the target, and why it stopped. */
+export interface PanelScore { version: number; stage: number; avg: number; each: { label: string; score: number }[] }
 
 export const sameLogin = (a: Pick<SeatSpec, 'provider' | 'account_id' | 'host_id' | 'host_home'>, b: Pick<SeatSpec, 'provider' | 'account_id' | 'host_id' | 'host_home'>) =>
   a.provider === b.provider && (a.account_id || 0) === (b.account_id || 0) && (a.host_id || 0) === (b.host_id || 0) && (a.host_home || '') === (b.host_home || '')

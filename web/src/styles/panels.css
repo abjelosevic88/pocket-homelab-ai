@@ -44,6 +44,7 @@
 .pn-side { font-size: 11.5px; font-weight: 650; padding: 2px 9px; border-radius: 999px; }
 .pn-side.for { background: var(--success-soft); color: var(--success); }
 .pn-side.against { background: var(--danger-soft); color: var(--danger); }
+.pn-side.blue { background: var(--accent-soft); color: var(--accent); }
 .pn-quota { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11px; color: var(--muted); }
 .pn-quota-bar { width: 44px; height: 4px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .pn-quota-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--success); }
@@ -241,6 +242,9 @@ body.pn-dragging { cursor: col-resize; user-select: none; }
 .pv-v b { font-weight: 700; }
 .pv-v span { color: var(--muted); }
 .pv-v.cur span { color: var(--accent-ink); font-weight: 600; }
+.pv-v .pv-score { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--text-2); background: var(--surface); border-radius: 999px; padding: 0 6px; }
+.pv-v .pv-score.hit { color: var(--success); background: var(--success-soft); }
+.pv-target { display: flex; align-items: center; gap: 6px; margin: 2px 0 10px; }
 .pv-v.on { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); color: var(--text); }
 .pv-v.pv-next { cursor: default; background: none; border: 1px dashed var(--border); }
 .pv-top { display: grid; gap: 8px; }
