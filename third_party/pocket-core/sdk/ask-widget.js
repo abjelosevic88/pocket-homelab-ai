@@ -116,7 +116,8 @@ if (!window.pocketApp) {
  });
  window.dispatchEvent(new Event('pocket-app-ready'));
 }
-if (document.querySelector('pocket-ask-launcher')) return;
+if (window.__pocketAskLoaded || document.querySelector('pocket-ask-launcher')) return;
+window.__pocketAskLoaded = true;
 const host = document.createElement('pocket-ask-launcher');
 const root = host.attachShadow({mode:'open'});
 const style = document.createElement('style');
@@ -127,7 +128,30 @@ launch.innerHTML='<button class="open" type="button" aria-label="Ask AI about th
 const panel=document.createElement('section');panel.className='panel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Pocket Ask');
 const close=document.createElement('button');close.className='close';close.type='button';close.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';close.setAttribute('aria-label','Close Pocket Ask');
 const hint=document.createElement('button');hint.className='hint';hint.hidden=true;hint.type='button';hint.textContent='Choose an item on the page · Esc to cancel';
-root.append(launch,panel,hint);document.body.append(host);
+root.append(launch,panel,hint);
+// The person can hide Ask (the header button and the ⌖ target) in Core → Settings → Profile.
+// Without the launcher element every app's Ask buttons stay away (they look for it on
+// pocket-ask-available). Shown by default; the last answer is kept per app so a hidden
+// button doesn't flash in while Core is asked again.
+const HIDDEN_KEY='pocket-ask-hidden';
+let askHidden=false;try{askHidden=localStorage.getItem(HIDDEN_KEY)==='1'}catch{}
+if(!askHidden)document.body.append(host);
+function setShown(shown){
+ askHidden=!shown;try{shown?localStorage.removeItem(HIDDEN_KEY):localStorage.setItem(HIDDEN_KEY,'1')}catch{}
+ if(shown===host.isConnected)return;
+ if(shown)document.body.append(host);
+ else{if(picking)pick(false);if(panelOpen){panelMotion?.cancel();panelMotion=null;panelOpen=false;panel.hidden=true;host.removeAttribute('open')}host.remove()}
+ window.dispatchEvent(new Event('pocket-ask-available'));
+}
+let checkedAt=0;
+function checkShown(force){
+ if(!force&&Date.now()-checkedAt<30000)return;checkedAt=Date.now();
+ fetch(config.core+'/api/v1/ask/button',{credentials:'include',cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&typeof d.shown==='boolean')setShown(d.shown)}).catch(()=>{});
+}
+checkShown(true);
+// Changed in another tab or app: look again when the person comes back (at most every 30 s).
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkShown()});
+window.addEventListener('pocket-ask-refresh',()=>checkShown(true));
 let frame, source, prompt, picking=false, lastFocus, panelMotion, panelOpen=false;
 const reducedMotion=window.matchMedia('(prefers-reduced-motion:reduce)');
 const coreOrigin=new URL(config.core).origin;
@@ -145,6 +169,7 @@ function pageContext(node) {
 }
 function sendContext(){if(frame?.contentWindow)frame.contentWindow.postMessage({type:'pocket-ask-context',source,prompt,navigate:true,dark:document.documentElement.dataset.theme==='dark'||document.documentElement.classList.contains('dark')},coreOrigin)}
 function open(node,detail){
+ if(askHidden)return;
  source=pageContext(node);prompt='';
  if(detail?.source){
   const input=detail.source;
@@ -184,7 +209,7 @@ function showPanel(show){
 }
 function hide(){if(!panelOpen)return;showPanel(false)}
 reducedMotion.addEventListener('change',e=>{if(e.matches)panelMotion?.finish()});
-function pick(on){picking=on;hint.hidden=!on;launch.hidden=on;document.documentElement.style.cursor=on?'crosshair':''}
+function pick(on){if(on&&askHidden)return;picking=on;hint.hidden=!on;launch.hidden=on;document.documentElement.style.cursor=on?'crosshair':''}
 launch.querySelector('.open').onclick=()=>open();launch.querySelector('.pick').onclick=()=>pick(true);close.onclick=hide;hint.onclick=()=>pick(false);
 document.addEventListener('click',e=>{if(!picking||e.composedPath().includes(host))return;e.preventDefault();e.stopImmediatePropagation();pick(false);open(e.target)},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(picking){e.stopPropagation();pick(false)}else if(!panel.hidden){e.stopPropagation();hide()}}});
