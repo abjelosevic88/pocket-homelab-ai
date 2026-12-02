@@ -6,7 +6,7 @@ import { openInParent, parentTabs } from '../lib/embed'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
-import { ACCESS, againDraft, forgetPanelTab, KIND_ICON, openPanelSheet, PANEL_EVENT, panelTab, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
+import { ACCESS, againDraft, forgetPanelTab, KIND_ICON, nextPhase, openPanelSheet, PANEL_EVENT, panelTab, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
 import { pathAfterDelete } from '../components/TabBar'
 import { setFocusMode } from '../lib/sidebar'
 import type { ProviderId, Thread } from '../lib/types'
@@ -19,7 +19,7 @@ import { Select } from '../components/Select'
 import { PanelDefaults } from '../components/PanelSetup'
 import { PanelJoin } from '../components/PanelJoin'
 import { EditorChat, PanelPlan } from '../components/PanelPlan'
-import { PanelPhasesPane } from '../components/PanelPhases'
+import { ImplementSheet, PanelPhasesPane } from '../components/PanelPhases'
 import { SendToPanel } from '../components/PanelChips'
 import { Confirm, copyText, download, Empty, errMsg, Loading, MenuButton, Modal, Spinner, useContextMenu, useIsMobile, useMediaQuery, useToast, type MenuItem, noGrammarly } from '../components/ui'
 
@@ -87,6 +87,7 @@ export default function PanelsPage({ onMenu }: { onMenu?: () => void }) {
     { id: 'debate', name: 'Debate', text: 'For and against, then a ruling' },
     { id: 'review', name: 'Second opinion', text: 'Other models check an answer' },
     { id: 'build', name: 'Best of N', text: 'Same coding task, best result wins' },
+    { id: 'debug', name: 'Debug', text: 'Chase a bug, prove the cause and fix' },
   ]
   return (
     <div className="page">
@@ -394,6 +395,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const [ren, setRen] = useState(false)
   const [join, setJoin] = useState(false)
   const [cont, setCont] = useState<{ text: string; provider: ProviderId | '' } | null>(null)
+  const [impl, setImpl] = useState<number | null>(null)
   const [busy, setBusy] = useState('')
   const load = useCallback(() => api.get<Panel>(`${V1}/panels/${id}`).then(x => { setP(x); setErr('') }).catch(e => setErr(errMsg(e))), [id])
   const [params, setParams] = useSearchParams()
@@ -457,7 +459,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
   const drawn = drawingGroups(p, stages, answers, finalStage, p.result || '')
   // a remembered tab the panel no longer has (other steps after Run again, no drawings) falls back to the default
   const has = (t: PanelPane) => typeof t === 'number' ? rounds.some(r => r.i === t) && (t <= p.stage || answers.some(a => a.stage === t))
-    : t === 'out' ? hasOut && outReady : t === 'chat' ? versioned : t === 'phases' ? versioned && p.kind === 'refine' : t === 'draw' ? drawn.length > 0 : true
+    : t === 'out' ? hasOut && outReady : t === 'chat' ? versioned : t === 'phases' ? !!p.phases : t === 'draw' ? drawn.length > 0 : true
   const kept = tab !== null && has(tab) ? tab : null
   const picked = kept === 'chat' && wide ? 'out' : kept
   const pane = picked ?? (hasOut && outReady ? 'out' : auto)
@@ -496,7 +498,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
     { label: 'Run it again', icon: 'refresh', onSelect: () => void again(), disabled: running },
     { label: 'Change and run again…', icon: 'edit', onSelect: () => openPanelSheet(againDraft(p)) },
     { label: 'Add participants…', icon: 'user-plus', hint: 'They catch up, then it is written again', onSelect: () => setJoin(true), disabled: running && versioned },
-    ...(p.kind !== 'build' ? [p.spec.draw
+    ...(p.kind !== 'build' && p.kind !== 'debug' ? [p.spec.draw
       ? { label: 'Run it again without drawings', icon: 'refresh', onSelect: () => void again(false), disabled: running } as MenuItem
       : { label: 'Run it again with drawings', icon: 'image', hint: 'Each model also sketches its ideas', onSelect: () => void again(true), disabled: running } as MenuItem] : []),
     ...(p.from_thread_id && p.from_title ? [{ label: 'Back to the conversation', icon: 'message', hint: p.from_title, onSelect: () => openThread(p.from_thread_id) } as MenuItem] : []),
@@ -532,7 +534,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
             {versioned && !wide && <button type="button" role="tab" aria-selected={pane === 'chat'} className={`pn-tab ${pane === 'chat' ? 'on' : ''}`} onClick={() => setPane('chat')}>
               <Icon name="message" size={13} />Editor{chatting ? <Spinner size={9} /> : !!p.chat?.length && <span className="pn-tab-n tnum">{p.chat.length}</span>}
             </button>}
-            {versioned && p.kind === 'refine' && (() => {
+            {!!p.phases && (() => {
               const list = (p.phases?.list || []).filter(x => !x.gone)
               const done = list.filter(x => x.status === 'done' || x.status === 'skipped').length
               const report = list.some(x => x.report?.state)
@@ -579,7 +581,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                 {p.question && <div className="pn-q">{p.question}</div>}
                 {!!p.spec.images?.length && <div className="pn-question-pics">{p.spec.images.map(im => <a key={im.id} href={`${V1}/uploads/${im.id}`} target="_blank" rel="noreferrer" title={im.name}><img src={`${V1}/uploads/${im.id}`} alt={im.name} loading="lazy" /></a>)}</div>}
                 {p.material && <><div className="label muted xsmall">The material</div><Markdown text={p.material} /></>}
-                <div className="muted xsmall">{p.depth[0].toUpperCase() + p.depth.slice(1)}{p.kind !== 'build' ? ` · ${ACCESS.find(a => a.value === (p.spec.access || ''))?.label.toLowerCase()}` : ''}{p.spec.draw ? ' · with drawings' : ''} · {ago(p.created_at)}{p.spec.cwd ? ` · ${p.spec.cwd}` : ''}
+                <div className="muted xsmall">{p.depth[0].toUpperCase() + p.depth.slice(1)}{p.kind !== 'build' && p.kind !== 'debug' ? ` · ${ACCESS.find(a => a.value === (p.spec.access || ''))?.label.toLowerCase()}` : ''}{p.spec.draw ? ' · with drawings' : ''} · {ago(p.created_at)}{p.spec.cwd ? ` · ${p.spec.cwd}` : ''}
                   {p.from_thread_id && p.from_title && <> · from <button type="button" className="link-btn" onClick={() => openThread(p.from_thread_id)}>{p.from_title}</button></>}</div>
                 <div className="row wrap"><button type="button" className="btn sm" onClick={() => openPanelSheet(againDraft(p))}><Icon name="edit" size={13} />Change and run again</button>
                   <button type="button" className="btn sm" disabled={running && versioned} onClick={() => setJoin(true)}><Icon name="user-plus" size={13} />Add participants</button></div>
@@ -600,6 +602,8 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                   {chair?.thread_id && <button type="button" className="btn ghost icon-only xs" title="Open the summary writer’s conversation" aria-label="Open the summary writer’s conversation" onClick={() => openThread(chair.thread_id)}><Icon name="external" size={14} /></button>}
                   {/* a plan the panel wrote or ideas it found: on to another panel (Refine it, a council on it…) */}
                   {p.result && !running && p.kind !== 'refine' && <SendToPanel size="xs" material={() => withoutDrawings(p.result)} name={(p.title || 'this').replace(/^[^:]{1,24}: /, '')} />}
+                  {/* its plan, a phase at a time: the Phases tab reads them, Implement… starts the next */}
+                  {p.result && !running && p.phases && <button type="button" className="btn sm" title="Start a conversation that works on this plan (on its next phase)" onClick={() => { const nx = nextPhase(p.phases?.list); if (nx) setImpl(nx.id); else setPane('phases') }}><Icon name="play" size={12} />Implement…</button>}
                   {p.result && !running && <button type="button" className="btn primary sm" onClick={() => setCont({ text: '', provider: '' })}><Icon name="arrow-right" size={13} />Continue with this</button>}
                 </header>
                 {writing && chair && <div className="pn-doing flat"><Spinner size={11} /><span className="pn-doing-what ellipsis">{chair.doing || (outcome ? 'Writing…' : 'Reading the answers…')}</span><span className="pn-doing-meta">{!!chair.steps && <span>{chair.steps} {chair.steps === 1 ? 'step' : 'steps'}</span>}<Elapsed since={chair.since} /></span></div>}
@@ -652,6 +656,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
       {ren && <RenamePanel panel={p} onClose={() => setRen(false)} onDone={np => { setRen(false); setP(np) }} />}
       {del && <Confirm title="Delete this panel?" message="The participants’ conversations are deleted with it." onCancel={() => setDel(false)}
         onConfirm={async () => { setDel(false); try { await api.del(`${V1}/panels/${p.id}`); const to = pathAfterDelete(panelTab(p.id)); forgetPanelTab(p.id); panelSpots.forget(p.id); navigate(to === '/' ? '/panels' : to); toast('Panel deleted') } catch (e) { toast(errMsg(e), 'err') } }} />}
+      {impl !== null && <ImplementSheet p={p} phaseId={impl} onClose={() => setImpl(null)} />}
       {cont && <Modal title="Continue with this" onClose={() => setCont(null)} footer={<>
         <button type="button" className="btn" onClick={() => setCont(null)}>Cancel</button>
         <button type="button" className="btn primary" disabled={busy === 'cont'} onClick={goOn}>{busy === 'cont' && <Spinner />}Start the conversation</button>

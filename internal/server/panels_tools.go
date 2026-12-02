@@ -17,7 +17,7 @@ import (
 // (panels.go) the way the person does from the Panels page. Starting one
 // asks the person first, like starting another agent.
 
-const panelToolsInstructions = ` Panels: with pocket_panel_start you put one question to several AI models at once (the person's other agents and models), run by Pocket AI in rounds: "ask" (same question, answers compared and merged), "brainstorm", "council" (they judge a plan or idea and criticise each other blind), "refine" (judge, rewrite and judge again; keeps versions), "debate" (two sides, a judge) and "review" (a second opinion on an answer, plan or change). Use it when the person asks for other models' views, a council, a debate or a second opinion, or on their "/council"-style commands; not on your own for ordinary work, since it uses several models' quota. The participants do not see this conversation: write the question and the material out in full. It asks the person first unless they always allow it; then wait for the outcome with pocket_panel_wait. A plan the person refined in a panel lives there with its versions: when they refer to it by name ("implement phase 1 of the machine link plan"), read its current version with pocket_panel_read (query = words from its name); a link to a panel in their message already comes with that text. Such a plan has phases the person tracks: when you work on one, report on it with pocket_panel_phase_report when it is finished or you stop.`
+const panelToolsInstructions = ` Panels: with pocket_panel_start you put one question to several AI models at once (the person's other agents and models), run by Pocket AI in rounds: "ask" (same question, answers compared and merged), "brainstorm", "council" (they judge a plan or idea and criticise each other blind), "refine" (judge, rewrite and judge again; keeps versions), "debate" (two sides, a judge) and "review" (a second opinion on an answer, plan or change). Every panel's outcome ends with a plan of work in phases. Use it when the person asks for other models' views, a council, a debate or a second opinion, or on their "/council"-style commands; not on your own for ordinary work, since it uses several models' quota. The participants do not see this conversation: write the question and the material out in full. It asks the person first unless they always allow it; then wait for the outcome with pocket_panel_wait. A plan the person refined in a panel lives there with its versions: when they refer to it by name ("implement phase 1 of the machine link plan"), read its current version with pocket_panel_read (query = words from its name); a link to a panel in their message already comes with that text. Such a plan has phases the person tracks: when you work on one, report on it with pocket_panel_phase_report when it is finished or you stop.`
 
 func panelToolDefs() []struct {
 	name, description, schema string
@@ -301,6 +301,9 @@ func (s *Server) callPanelTool(ctx, session context.Context, owner *store.User, 
 			if v.Note != "" {
 				out["what_changed"] = tailHead(v.Note, 6000)
 			}
+		} else if phases := s.phasesForAgent(ctx, p); len(phases) > 0 { // an outcome that ends with a plan
+			out["phases"] = phases
+			out["phases_note"] = "The person tracks the plan at the end of this outcome by these phases. When you work on one, report on it with pocket_panel_phase_report (its phase_id) when it is finished or you stop."
 		}
 		return toolResult(out, false)
 	}

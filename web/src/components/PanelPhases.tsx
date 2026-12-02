@@ -1,4 +1,5 @@
-// The phases of a plan a Refine panel keeps: read from the current version by
+// The phases of a plan a panel keeps (a Refine panel's plan, or the plan any
+// other panel's outcome ends with): read from the current version by
 // a model, each started as its own conversation, reported on by the agent
 // there, and ticked off by the person — so it is plain what is done and what
 // to start next.
@@ -79,7 +80,9 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
   const navigate = useNavigate()
   const ph = p.phases
   const versions = p.versions || []
-  const cur = versions[versions.length - 1]
+  // the version the plan is at: a Refine panel's newest one; any other panel's outcome (a checksum of it)
+  const cur = versions.length ? versions[versions.length - 1] : ph?.plan_n ? { n: ph.plan_n } : undefined
+  const numbered = versions.length > 0
   const list = ph?.list || []
   const inPlan = list.filter(x => !x.gone)
   const done = inPlan.filter(x => x.status === 'done' || x.status === 'skipped').length
@@ -117,7 +120,7 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
 
   if (!cur) return <div className="muted small ph-empty">There is no plan yet.</div>
   if (!ph || (ph.state === '' && !list.length) || (reading && !list.length)) return (
-    <div className="ph-empty"><Spinner size={14} /><span>Reading the phases of version {cur.n}…</span></div>
+    <div className="ph-empty"><Spinner size={14} /><span>{numbered ? `Reading the phases of version ${cur.n}…` : 'Reading the phases of the plan…'}</span></div>
   )
   if (ph.state === 'failed' && !list.length) return (
     <div className="ph-empty stack tight"><div className="callout danger"><Icon name="alert" size={15} /><span>{ph.error || 'The phases could not be read.'}</span></div>
@@ -133,10 +136,11 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
             {inPlan.map(x => <span key={x.id} className={STATUS[x.status].cls} title={`${x.n}. ${x.title}: ${STATUS[x.status].label}`} />)}
           </div>
           <span className="grow" />
-          <span className="faint xsmall" title={`Read from version ${ph.version_n} of the plan`}>{reading ? <><Spinner size={9} /> reading v{cur.n}…</> : `from v${ph.version_n}`}</span>
-          <MenuButton label="More" align="right" items={[{ label: 'Read the phases again', icon: 'refresh', hint: `from version ${cur.n}; what was done is kept`, disabled: reading, onSelect: () => void read(true) }]}><Icon name="more" size={16} /></MenuButton>
+          {numbered ? <span className="faint xsmall" title={`Read from version ${ph.version_n} of the plan`}>{reading ? <><Spinner size={9} /> reading v{cur.n}…</> : `from v${ph.version_n}`}</span>
+            : reading && <span className="faint xsmall"><Spinner size={9} /> reading…</span>}
+          <MenuButton label="More" align="right" items={[{ label: 'Read the phases again', icon: 'refresh', hint: `${numbered ? `from version ${cur.n}` : 'from the outcome'}; what was done is kept`, disabled: reading, onSelect: () => void read(true) }]}><Icon name="more" size={16} /></MenuButton>
         </div>
-        {stale && <div className="callout warn small"><Icon name="alert" size={14} /><span>These are from version {ph.version_n}; the plan is at version {cur.n} now.</span>
+        {stale && <div className="callout warn small"><Icon name="alert" size={14} /><span>{numbered ? `These are from version ${ph.version_n}; the plan is at version ${cur.n} now.` : 'The outcome was written again since these were read.'}</span>
           <button type="button" className="btn sm" onClick={() => void read(true)}>Read again</button></div>}
         {ph.state === 'failed' && <div className="callout danger small"><Icon name="alert" size={14} /><span>{ph.error}</span></div>}
         {next ? <div className="ph-next">
@@ -150,7 +154,7 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
               : <button type="button" className="btn primary sm" onClick={() => setImpl(next.id)}><Icon name="play" size={12} />{next.threads.length ? 'Start another' : 'Start'}</button>
           })()}
         </div> : inPlan.length > 0 && <div className="ph-next all"><Icon name="check-circle" size={15} /><span>Every phase is done.</span></div>}
-        {!inPlan.length && <div className="muted small">This version has no phases to track.</div>}
+        {!inPlan.length && <div className="muted small">{numbered ? 'This version has no phases to track.' : 'This outcome has no plan of work to track.'}</div>}
       </div>
 
       <ol className="ph-list">

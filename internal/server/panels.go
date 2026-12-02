@@ -381,7 +381,7 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	if draft != nil { // the app that prepared it finds it by the draft's id
 		p.ID, p.Spec.App, p.Spec.Link = draft.ID, draft.App, draft.Link
 	}
-	p.Spec.Draw = in.Draw && in.Kind != "build"
+	p.Spec.Draw = in.Draw && !panelWorktreeKind(in.Kind)
 	var all []store.PanelStage
 	quorum := 2
 	if in.RecipeID != 0 {
@@ -417,7 +417,7 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		p.FromThreadID = from.ID
 		if in.Cwd == "" && in.HostID == nil {
 			p.Spec.Cwd, p.Spec.HostID = from.Cwd, from.HostID
-			if from.WorktreeID != 0 && p.Kind == "build" {
+			if from.WorktreeID != 0 && panelWorktreeKind(p.Kind) {
 				// a worktree of a worktree: build from the repository it belongs to
 				if wt, err := s.store.GetWorktree(ctx, u.ID, from.WorktreeID); err == nil && wt.Repo != "" {
 					p.Spec.Cwd = wt.Repo
@@ -440,7 +440,7 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		}
 		p.Spec.Cwd = clean
 	}
-	if p.Kind == "build" && p.Spec.Cwd == "" {
+	if panelWorktreeKind(p.Kind) && p.Spec.Cwd == "" {
 		return nil, badRequest("Pick the project folder: every participant gets its own git worktree of it")
 	}
 
@@ -471,8 +471,8 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	if in.Access != nil {
 		access = panelAccess(*in.Access)
 	}
-	if in.App != "" || p.Kind == "build" {
-		access = "" // Best of N has its own setting (Mode)
+	if in.App != "" || panelWorktreeKind(p.Kind) {
+		access = "" // Best of N and Debug have their own setting (Mode)
 	}
 	if in.accessCap != nil && panelAccessLevel[access] > *in.accessCap {
 		access = map[bool]string{true: "auto", false: ""}[*in.accessCap >= panelAccessLevel["auto"]]
@@ -504,8 +504,8 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		if p.Kind == "debate" {
 			sp.Role = []string{"For", "Against"}[i%2]
 		}
-		if p.Kind == "build" && sp.HostID != p.Spec.HostID {
-			return nil, badRequest("For Best of N every participant has to run on the machine the project folder is on")
+		if panelWorktreeKind(p.Kind) && sp.HostID != p.Spec.HostID {
+			return nil, badRequest("For " + p.Spec.KindName + " every participant has to run on the machine the project folder is on")
 		}
 		if err := s.checkSeat(ctx, u, sp); err != nil {
 			return nil, badRequest(providerName(sp.Provider) + ": " + err.Error())
@@ -531,7 +531,7 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		}
 		c := *chair
 		c.Role = ""
-		if p.Kind == "build" && c.HostID != p.Spec.HostID {
+		if panelWorktreeKind(p.Kind) && c.HostID != p.Spec.HostID {
 			return nil, badRequest("The judge has to run on the machine the project folder is on, to read the results")
 		}
 		if err := s.checkSeat(ctx, u, c); err != nil {
@@ -542,14 +542,14 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	p.Spec.LimitMin = in.LimitMin
 	if p.Spec.LimitMin <= 0 {
 		p.Spec.LimitMin = []int{8, 12, 20}[depth]
-		if p.Kind == "build" {
+		if panelWorktreeKind(p.Kind) {
 			p.Spec.LimitMin = 60
 		}
 	}
 	if p.Spec.LimitMin > 240 {
 		p.Spec.LimitMin = 240
 	}
-	if p.Kind == "build" {
+	if panelWorktreeKind(p.Kind) {
 		if p.Spec.Mode = strings.TrimSpace(in.Mode); p.Spec.Mode != "edit" && p.Spec.Mode != "auto" && p.Spec.Mode != "full" {
 			p.Spec.Mode = "" // as the person normally runs each agent
 		}
@@ -1014,7 +1014,9 @@ func panelFailures(seats []*store.PanelSeat) string {
 // askSeat sends a participant the step: its first one starts its thread.
 func (s *Server) askSeat(ctx context.Context, owner *store.User, p *store.Panel, seats []*store.PanelSeat, answers []*store.PanelAnswer, st *store.PanelSeat) {
 	extra := ""
-	if p.Kind == "build" && st.Chair {
+	// the judge reads every result; in a Debug panel the participants check
+	// each other's evidence after their first step too
+	if panelWorktreeKind(p.Kind) && (st.Chair || p.Kind == "debug" && p.Stage > 0) {
 		extra = s.panelWorktrees(ctx, p, seats)
 	}
 	current := ""
@@ -1028,7 +1030,7 @@ func (s *Server) askSeat(ctx context.Context, owner *store.User, p *store.Panel,
 	msg := panelMessage(p, seats, answers, st, p.Stage, extra, current)
 	bg := context.WithValue(context.WithoutCancel(ctx), startInBackground{}, true)
 	if st.ThreadID == "" {
-		building := p.Kind == "build" && !st.Chair
+		building := panelWorktreeKind(p.Kind) && !st.Chair
 		nt := newThread{Provider: st.Provider, HostID: st.HostID, HostHome: st.HostHome, Model: st.Model, Effort: st.Effort, Text: msg, Title: panelSeatTitle(p, st)}
 		if st.HostID == 0 {
 			acct := st.AccountID
@@ -1041,7 +1043,7 @@ func (s *Server) askSeat(ctx context.Context, owner *store.User, p *store.Panel,
 		if building {
 			nt.Mode = panelBuildMode(st.Provider, p.Spec.Mode)
 			nt.Worktree = &newWorktree{Mode: "new", Name: "panel-" + p.ID[:6] + "-" + strings.ToLower(st.Label)}
-		} else if p.Spec.Access != "" && p.Kind != "build" {
+		} else if p.Spec.Access != "" && !panelWorktreeKind(p.Kind) {
 			nt.Mode = panelBuildMode(st.Provider, p.Spec.Access) // on its own, as far as the person allowed
 		} else {
 			nt.Mode = panelReadOnlyMode(st.Provider)
@@ -1123,7 +1125,8 @@ func panelSeatTitle(p *store.Panel, st *store.PanelSeat) string {
 	return oneLine(p.Spec.KindName+" · "+who+": "+p.Title, 140)
 }
 
-// panelWorktrees tells the judge of a Best of N where each result is.
+// panelWorktrees tells the judge of a Best of N or a Debug panel (and the
+// debuggers, when they check each other) where each result is.
 func (s *Server) panelWorktrees(ctx context.Context, p *store.Panel, seats []*store.PanelSeat) string {
 	var b strings.Builder
 	b.WriteString("Where each participant's result is:\n")
@@ -1154,6 +1157,9 @@ func (s *Server) finishPanel(ctx context.Context, p *store.Panel, status, why st
 	}
 	s.log.Info("panel ended", "panel", p.ID, "kind", p.Kind, "status", status, "why", why)
 	s.panelChanged(p)
+	if status == "done" && !hasVersions(p) {
+		s.phasesFollow(p.ID) // its outcome was rewritten (participants added): phases tracked before follow it
+	}
 	if status == "stopped" {
 		return
 	}

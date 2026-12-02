@@ -274,3 +274,117 @@ func TestPhasesModelSettings(t *testing.T) {
 		t.Fatalf("back to the defaults: %q %q", st.PhasesModel, st.PhasesEffort)
 	}
 }
+
+// Every kind's last summary ends with a plan in phases (Refine's outcome is
+// the plan itself), so any finished panel can be implemented a phase at a time.
+func TestEveryKindEndsWithAPlan(t *testing.T) {
+	for _, k := range panelKinds {
+		if k.ID == "refine" {
+			continue
+		}
+		last := k.Stages[len(k.Stages)-1]
+		if last.Who != "chair" || !strings.Contains(last.Prompt, "## Plan") || !strings.Contains(last.Prompt, "### Phase N") {
+			t.Errorf("%s: its last step does not end with a plan in phases", k.ID)
+		}
+	}
+	if k, ok := panelKindByID("debug-panel"); !ok || k.ID != "debug" || !panelWorktreeKind(k.ID) || panelWorktreeKind("council") {
+		t.Fatalf("debug kind: %+v %v", k, ok)
+	}
+}
+
+// A council's outcome has phases too: read from the outcome once it is done,
+// and a phase started from it carries the outcome and the phase's brief.
+func TestOutcomePhases(t *testing.T) {
+	fastPanels(t)
+	s, h, root := testServer(t)
+	c, _ := person(t, s, h, "outcome@example.test", "admin", true)
+	fakeClaude(t, s, root)
+	if err := os.WriteFile(s.cfg.ClaudeBin, []byte(panelClaude), 0700); err != nil {
+		t.Fatal(err)
+	}
+	type view struct {
+		ID     string `json:"id"`
+		Phases *struct {
+			VersionN int    `json:"version_n"`
+			PlanN    int    `json:"plan_n"`
+			State    string `json:"state"`
+			Error    string `json:"error"`
+			List     []struct {
+				ID    int64  `json:"id"`
+				Title string `json:"title"`
+			} `json:"list"`
+		} `json:"phases"`
+	}
+	var v view
+	c.want("POST", "/api/v1/panels", map[string]any{"kind": "council", "question": "Should we rewrite it?", "depth": "quick", "cwd": root,
+		"seats": []map[string]any{{"provider": "claude", "model": "default"}, {"provider": "claude", "model": "default"}},
+		"chair": map[string]any{"provider": "claude", "model": "default"}}, 201, &v)
+	id := v.ID
+	if v.Phases != nil {
+		t.Fatalf("phases while running: %+v", v.Phases)
+	}
+	p := panelDone(t, s, id)
+	// the summary writer was asked for the plan
+	seats, _ := s.store.PanelSeats(context.Background(), id)
+	for _, st := range seats {
+		if !st.Chair {
+			continue
+		}
+		items, _ := s.store.ListItems(context.Background(), st.ThreadID)
+		asked := ""
+		for _, it := range items {
+			if it.Kind == "user" {
+				asked += it.Body
+			}
+		}
+		if !strings.Contains(asked, "## Plan") {
+			t.Fatalf("the summary writer was not asked for a plan:\n%s", asked)
+		}
+	}
+	get := func() view {
+		var x view
+		c.want("GET", "/api/v1/panels/"+id, nil, 200, &x)
+		return x
+	}
+	if v = get(); v.Phases == nil || v.Phases.State != "" || v.Phases.PlanN == 0 {
+		t.Fatalf("done, before reading: %+v (result %q)", v.Phases, p.Result)
+	}
+	c.want("POST", "/api/v1/panels/"+id+"/phases/read", nil, 200, nil)
+	deadline := time.Now().Add(20 * time.Second)
+	for v = get(); v.Phases.State != "ready"; v = get() {
+		if v.Phases.State == "failed" || time.Now().After(deadline) {
+			t.Fatalf("reading: %+v", v.Phases)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if v.Phases.VersionN != v.Phases.PlanN || len(v.Phases.List) != 2 || v.Phases.List[0].Title != "Build" {
+		t.Fatalf("phases: %+v", v.Phases)
+	}
+	ship := v.Phases.List[1].ID
+	var th struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	}
+	c.want("POST", "/api/v1/panels/"+id+"/continue", map[string]any{"phase_id": ship}, 201, &th)
+	if !strings.HasPrefix(th.Title, "Ship · ") {
+		t.Fatalf("title %q", th.Title)
+	}
+	items, _ := s.store.ListItems(context.Background(), th.ID)
+	first := ""
+	for _, it := range items {
+		if it.Kind == "user" {
+			first = it.Body
+			break
+		}
+	}
+	for _, want := range []string{"<pocket-panel-report", "Implement this phase of the plan.", "phase 2 of 2", "phase_id " + itoa(ship), "pocket_panel_phase_report"} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("the first message lacks %q:\n%s", want, first)
+		}
+	}
+	if ph, _ := s.store.PanelPhase(context.Background(), id, ship); ph.Status != "started" {
+		t.Fatalf("phase not started: %+v", ph)
+	}
+	// a Debug panel needs the project folder (each participant gets a worktree of it)
+	c.want("POST", "/api/v1/panels", map[string]any{"kind": "debug", "question": "It crashes", "seats": []map[string]any{{"provider": "claude", "model": "default"}}}, 400, nil)
+}

@@ -53,7 +53,7 @@ export interface Panel {
   chat?: PanelChatMessage[]; chat_live?: string; chat_activity?: string
   /** there is an editor to talk to */
   editor?: boolean
-  /** the plan's phases (Refine), read from version version_n */
+  /** the plan's phases (a Refine panel's plan, or the plan any finished panel's outcome ends with), read from version version_n */
   phases?: PanelPhases
   url?: string
 }
@@ -67,7 +67,7 @@ export interface PanelPhase {
   /** its number among the plan's phases (0 = no longer in the plan) */
   n: number; threads: PhaseThread[]
 }
-export interface PanelPhases { version_n: number; state: '' | 'reading' | 'ready' | 'failed'; error?: string; list: PanelPhase[] }
+export interface PanelPhases { version_n: number; /** the version the plan is at now (any panel: its outcome) */ plan_n: number; state: '' | 'reading' | 'ready' | 'failed'; error?: string; list: PanelPhase[] }
 /** the phase to start next: the first in the plan not done or skipped */
 export const nextPhase = (list: PanelPhase[] = []) => list.find(x => !x.gone && x.status !== 'done' && x.status !== 'skipped')
 export interface PanelVersion { id: number; n: number; text: string; source: 'original' | 'rewrite' | 'chat' | 'edit' | 'restore'; note: string; stage: number; created_at: string }
@@ -98,9 +98,9 @@ export const openPanelSheet = (d: PanelDraft = {}) => window.dispatchEvent(new C
 export const PANEL_EVENT = 'pai:panel'
 
 /** The "/" commands that start a panel → its kind. */
-export const PANEL_COMMANDS: Record<string, string> = { 'ask-all': 'ask', brainstorm: 'brainstorm', council: 'council', 'refine-panel': 'refine', debate: 'debate', 'second-opinion': 'review', 'best-of': 'build', committee: 'ask', advisor: 'review', panel: '' }
+export const PANEL_COMMANDS: Record<string, string> = { 'ask-all': 'ask', brainstorm: 'brainstorm', council: 'council', 'refine-panel': 'refine', debate: 'debate', 'second-opinion': 'review', 'best-of': 'build', 'debug-panel': 'debug', committee: 'ask', advisor: 'review', panel: '' }
 
-export const KIND_ICON: Record<string, string> = { refine: 'refresh', ask: 'message', brainstorm: 'sparkles', council: 'users', debate: 'repeat', review: 'eye', build: 'fork', recipe: 'list-checks' }
+export const KIND_ICON: Record<string, string> = { refine: 'refresh', ask: 'message', brainstorm: 'sparkles', council: 'users', debate: 'repeat', review: 'eye', build: 'fork', debug: 'bug', recipe: 'list-checks' }
 
 export const sameLogin = (a: Pick<SeatSpec, 'provider' | 'account_id' | 'host_id' | 'host_home'>, b: Pick<SeatSpec, 'provider' | 'account_id' | 'host_id' | 'host_home'>) =>
   a.provider === b.provider && (a.account_id || 0) === (b.account_id || 0) && (a.host_id || 0) === (b.host_id || 0) && (a.host_home || '') === (b.host_home || '')

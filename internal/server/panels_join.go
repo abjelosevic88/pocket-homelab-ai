@@ -70,8 +70,8 @@ func (s *Server) joinPanel(ctx context.Context, u *store.User, id string, in pan
 		if len(sp.Role) > 80 {
 			sp.Role = sp.Role[:80]
 		}
-		if p.Kind == "build" && sp.HostID != p.Spec.HostID {
-			return nil, badRequest("For Best of N every participant has to run on the machine the project folder is on")
+		if panelWorktreeKind(p.Kind) && sp.HostID != p.Spec.HostID {
+			return nil, badRequest("For " + p.Spec.KindName + " every participant has to run on the machine the project folder is on")
 		}
 		if err := s.checkSeat(ctx, u, *sp); err != nil {
 			return nil, badRequest(providerName(sp.Provider) + ": " + err.Error())
@@ -82,7 +82,7 @@ func (s *Server) joinPanel(ctx context.Context, u *store.User, id string, in pan
 	}
 	if in.Chair != nil {
 		in.Chair.Role = ""
-		if p.Kind == "build" && in.Chair.HostID != p.Spec.HostID {
+		if panelWorktreeKind(p.Kind) && in.Chair.HostID != p.Spec.HostID {
 			return nil, badRequest("The judge has to run on the machine the project folder is on, to read the results")
 		}
 		if err := s.checkSeat(ctx, u, *in.Chair); err != nil {

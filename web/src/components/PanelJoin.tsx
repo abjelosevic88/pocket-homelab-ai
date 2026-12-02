@@ -26,7 +26,7 @@ export function PanelJoin({ p, onClose, onDone }: { p: Panel; onClose: () => voi
   const members = p.seats.filter(s => !s.chair)
   const current = p.seats.filter(s => s.chair).find(s => s.state !== 'failed' && s.state !== 'replaced')
   const debate = p.kind === 'debate'
-  const building = p.kind === 'build'
+  const building = p.kind === 'build' || p.kind === 'debug' // each in its own worktree
   const versioned = p.kind === 'refine'
   const hasChair = p.spec.stages.some(s => s.who === 'chair')
   const next = members.length // letters go on from the last one

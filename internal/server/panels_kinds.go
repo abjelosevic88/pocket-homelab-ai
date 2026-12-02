@@ -43,7 +43,7 @@ var panelKinds = []panelKind{
 		Stages: []store.PanelStage{
 			{Name: "Answers", Who: "all", Prompt: "Answer the question as well as you can. Say what you are unsure about."},
 			{Name: "Second look", Who: "all", Sees: "others", Depth: panelDeep, Prompt: "Compare the other answers with yours. Say what you would now change in your own answer and why, and what you think is wrong or missing in theirs. Then give your corrected answer in full."},
-			{Name: "Merged answer", Who: "chair", Sees: "everything", Depth: panelStandard, Prompt: "Write the single best answer to the question, using the participants' answers as your material: correct where they are wrong, keep what is right. Then, under a heading \"How they compared\", say in a few lines where they agreed, where they differed and whom you followed there and why. Do not hide a real disagreement."},
+			{Name: "Merged answer", Who: "chair", Sees: "everything", Depth: panelStandard, Prompt: "Write the single best answer to the question, using the participants' answers as your material: correct where they are wrong, keep what is right. Then, under a heading \"How they compared\", say in a few lines where they agreed, where they differed and whom you followed there and why. Do not hide a real disagreement." + panelPlanTail("If the question is about something to do, build, change or decide, turn the answer into the plan to carry it out.")},
 		}},
 	{ID: "brainstorm", Name: "Brainstorm", Command: "brainstorm", Quorum: 2,
 		Description: "Each model comes up with ideas alone, then builds on the others'. The result is grouped, with who proposed what.",
@@ -53,7 +53,7 @@ var panelKinds = []panelKind{
 			{Name: "Ideas", Who: "all", Prompt: "Come up with as many distinct, concrete ideas as you can, at least eight. For each: a short title and one or two sentences. Include a few bold or unusual ones. Do not rank or filter yet, and do not write an introduction."},
 			{Name: "Build on each other", Who: "all", Sees: "others", Depth: panelStandard, Prompt: "These are the other participants' ideas. Do not repeat them. Add: new ideas theirs sparked, and combinations of two ideas (yours or theirs) into a stronger one. Then name your top three of all ideas so far, whoever had them, with one reason each."},
 			{Name: "Stress test", Who: "all", Sees: "others", Depth: panelDeep, Prompt: "Take the five ideas that now look strongest overall. For each: the biggest risk or reason it could fail, and the cheapest way to find out whether it works."},
-			{Name: "Summary", Who: "chair", Sees: "everything", Prompt: "Bring the brainstorm together. 1) Group all ideas into themes, merge duplicates, and after each idea say who proposed it and who built on it (\"Participant A\", \"Participant B\" …). 2) A shortlist of the five most promising, with why, and say which were picked by several participants. 3) \"Wild cards\": two or three unusual ideas worth a second look. Keep every distinct idea; add none of your own."},
+			{Name: "Summary", Who: "chair", Sees: "everything", Prompt: "Bring the brainstorm together. 1) Group all ideas into themes, merge duplicates, and after each idea say who proposed it and who built on it (\"Participant A\", \"Participant B\" …). 2) A shortlist of the five most promising, with why, and say which were picked by several participants. 3) \"Wild cards\": two or three unusual ideas worth a second look. Keep every distinct idea; add none of your own." + panelPlanTail("Turn the shortlist into a plan to try it: cheap checks first (take them from the stress test when there is one), then building what survives, the most promising first.")},
 		}},
 	{ID: "council", Name: "Council", Command: "council", Quorum: 2, Roles: panelRoles,
 		Description: "Several models judge a plan or an idea, each from its own point of view, criticise each other without seeing who said what, and one writes the verdict.",
@@ -63,7 +63,7 @@ var panelKinds = []panelKind{
 			{Name: "Verdicts", Who: "all", Prompt: "Judge it from your point of view. Give: your verdict in one line (Go / Go with changes / Don't), the three to five reasons that decide it, the risks with how serious each is, what you would change, what you could not judge, and how sure you are (low, medium, high)."},
 			{Name: "Critique", Who: "all", Sees: "others", Depth: panelStandard, Prompt: "These are the other members' verdicts; you do not know who wrote which. Criticise them: the weakest assumptions, the risks they missed, where you disagree and why. Say also where one of them changed your mind."},
 			{Name: "Final positions", Who: "all", Sees: "others", Depth: panelDeep, Prompt: "These are the other members' critiques. Give your final position: your verdict (Go / Go with changes / Don't), what changed since your first one and why, and what would still change your mind."},
-			{Name: "The verdict", Who: "chair", Sees: "everything", Prompt: "Write the council's verdict. 1) The recommendation in one line, and the vote (how many said Go, Go with changes, Don't). 2) What they agree on. 3) Where they disagree — keep it visible, do not smooth it over, and name who holds which view (\"Participant A\" …). 4) The minority view, if there is one, in its own words. 5) Risks, most serious first, with who raised each. 6) What would change the recommendation. 7) Next steps. You are neutral: report the council, do not replace it with your own opinion."},
+			{Name: "The verdict", Who: "chair", Sees: "everything", Prompt: "Write the council's verdict. 1) The recommendation in one line, and the vote (how many said Go, Go with changes, Don't). 2) What they agree on. 3) Where they disagree — keep it visible, do not smooth it over, and name who holds which view (\"Participant A\" …). 4) The minority view, if there is one, in its own words. 5) Risks, most serious first, with who raised each. 6) What would change the recommendation. 7) Next steps. You are neutral: report the council, do not replace it with your own opinion." + panelPlanTail("Turn the recommendation into the plan to carry it out, with the changes the council asked for built in and the serious risks dealt with in the phase they belong to. If the recommendation is Don't, the plan is what to do instead, or what would have to be true first.")},
 		}},
 	{ID: "refine", Name: "Refine", Command: "refine-panel", Quorum: 2, Roles: panelRoles,
 		Description: "A council judges a plan or a text, an editor model rewrites it from their verdicts, and they judge the new version again. The outcome is the improved version in full.",
@@ -85,7 +85,7 @@ var panelKinds = []panelKind{
 			{Name: "Opening", Who: "all", Prompt: "Argue your side as strongly and honestly as you can: the three to five best arguments, each with its evidence or reasoning. You argue the side you were given whether or not you would choose it yourself."},
 			{Name: "Rebuttal", Who: "all", Sees: "others", Depth: panelStandard, Prompt: "This is what the other side said. Answer its arguments point by point. Concede what is right, and say what that changes. Then strengthen your own case."},
 			{Name: "Closing", Who: "all", Sees: "others", Depth: panelDeep, Prompt: "This is the other side's rebuttal. Give your closing statement: what still stands of your case, what you concede, and the one thing the judge should weigh most."},
-			{Name: "The ruling", Who: "chair", Sees: "everything", Prompt: "You are the judge, and neutral. Rule: which side made the stronger case and why; the arguments that decided it; what each side conceded; what stays open. Then, separately, your recommendation to the person who asked — it may differ from who argued better."},
+			{Name: "The ruling", Who: "chair", Sees: "everything", Prompt: "You are the judge, and neutral. Rule: which side made the stronger case and why; the arguments that decided it; what each side conceded; what stays open. Then, separately, your recommendation to the person who asked — it may differ from who argued better." + panelPlanTail("Turn your recommendation into the plan to carry it out.")},
 		}},
 	{ID: "review", Name: "Second opinion", Command: "second-opinion", Quorum: 1,
 		Description: "Other models review an answer, a plan or a change. Findings that several of them raise or confirm are marked.",
@@ -94,15 +94,55 @@ var panelKinds = []panelKind{
 		Stages: []store.PanelStage{
 			{Name: "Reviews", Who: "all", Prompt: "Review the material critically: mistakes, wrong assumptions, risks, missing cases, better ways. If it is about files in this folder, check it against them instead of taking it on trust. Number your findings; for each: how serious (high, medium, low), where, why it is a problem, and what to do instead. One line on what is good. If you find nothing wrong, say so plainly — do not invent problems."},
 			{Name: "Checking each other", Who: "all", Sees: "others", Depth: panelStandard, Prompt: "These are the other reviewers' findings. For each one say: confirmed (you checked and it is right), rejected (and why), or cannot tell. Add anything all of you missed."},
-			{Name: "Summary", Who: "chair", Sees: "everything", Prompt: "Make one list of the findings, most serious first, duplicates merged. Mark each \"Confirmed by N\" when several reviewers raised or confirmed it, or \"Raised by one\" otherwise, and name them (\"Participant A\" …). Put findings another reviewer rejected under \"Rejected\", with the reason. End with the overall opinion in one line: fine as it is / fine with these fixes / needs rework."},
+			{Name: "Summary", Who: "chair", Sees: "everything", Prompt: "Make one list of the findings, most serious first, duplicates merged. Mark each \"Confirmed by N\" when several reviewers raised or confirmed it, or \"Raised by one\" otherwise, and name them (\"Participant A\" …). Put findings another reviewer rejected under \"Rejected\", with the reason. End with the overall opinion in one line: fine as it is / fine with these fixes / needs rework." + panelPlanTail("Turn the confirmed findings into a plan of fixes: the most serious first, related fixes in the same phase, and a last phase that checks the whole again. Leave out what was rejected.")},
 		}},
 	{ID: "build", Name: "Best of N", Command: "best-of", Quorum: 1,
 		Description: "Several models do the same coding task, each in its own copy of the project (git worktree). A judge compares the results and picks the best.",
 		Ask:         "What should be built or changed?",
 		Stages: []store.PanelStage{
 			{Name: "Building", Who: "all", Prompt: "Do the task in this folder. It is your own git worktree: other participants are doing the same task separately in theirs, and a judge compares the results afterwards. Check your work (build it, run the tests that exist). Commit it on your branch when you are done. End with a short summary: what you did, the files you changed, how you checked it, and what is missing or uncertain."},
-			{Name: "The pick", Who: "chair", Sees: "everything", Prompt: "Compare the participants' implementations by reading their changes yourself: each participant's worktree folder and branch are listed below, so use `git -C <folder> log --oneline -5` and `git -C <folder> diff <base>...HEAD` (and read files there) rather than trusting the summaries. Judge: does it do the task, is it correct, how simple is it, was it checked. Then: the one you would keep and why; what is worth taking over from the others; what none of them did well. You are read-only: change nothing."},
+			{Name: "The pick", Who: "chair", Sees: "everything", Prompt: "Compare the participants' implementations by reading their changes yourself: each participant's worktree folder and branch are listed below, so use `git -C <folder> log --oneline -5` and `git -C <folder> diff <base>...HEAD` (and read files there) rather than trusting the summaries. Judge: does it do the task, is it correct, how simple is it, was it checked. Then: the one you would keep and why; what is worth taking over from the others; what none of them did well. You are read-only: change nothing." + panelPlanTail("Turn your pick into the plan to finish the task: taking the kept branch over, what to bring in from the others, what is still missing, and how to check the whole.")},
 		}},
+	{ID: "debug", Name: "Debug", Command: "debug-panel", Quorum: 1,
+		Description: "Several models chase the same bug, each in its own copy of the project (git worktree): reproduce it, test one named cause at a time, prove the fix. They check each other's evidence, and a judge writes the diagnosis and the plan to fix it.",
+		Ask:         "What goes wrong? What you did, what you expected, what happened instead",
+		Material:    "Error messages, logs, the failing test or command (optional)",
+		Stages: []store.PanelStage{
+			{Name: "Investigation", Who: "all", Prompt: panelDebugInvestigate},
+			{Name: "Cross-check", Who: "all", Sees: "others", Depth: panelStandard, Prompt: panelDebugCrossCheck},
+			{Name: "Diagnosis", Who: "chair", Sees: "everything", Prompt: panelDebugDiagnosis + panelPlanTail("Turn the diagnosis into the plan to fix it for good, in this order: the regression test from the minimal reproduction (it must fail before the fix), the fix itself (from the branch you would keep, with what to take over from the others), then checking the minimal reproduction and the original scenario and removing any temporary instrumentation. When the diagnosis is inconclusive, the plan is how to get the missing evidence first.")},
+		}},
+}
+
+// What the participants and the judge of a Debug panel are told: the
+// method of claude-octopus's /octo:debug (reproduce first, one named
+// hypothesis at a time, at most three fix attempts, verify the original
+// scenario, a reproduction record as evidence), spread over several models.
+const (
+	panelDebugInvestigate = `Debug the symptom in this folder. It is your own git worktree: other participants chase the same bug separately in theirs, so you may run, instrument and change things here; nothing you do reaches the person's copy. Work like this:
+1. Reproduce it first. Find the smallest command that still shows the same failure, and write down that command and the failure signature (the exact error, wrong output or failing assertion). Do not change production code before you have reproduced the symptom and named the cause you are testing.
+2. Name your hypotheses and test one at a time, with the cheapest check that tells them apart. Add temporary instrumentation (logging, prints) only to separate hypotheses, mark it with the comment DEBUG-PANEL, and remove it before you finish.
+3. Fix the root cause, not the symptom. Make one change, rerun the minimal reproduction, then the original larger scenario. A nearby passing test is not proof, and "should work now" is not verification: run it.
+4. At most three fix attempts. After a failed one go back to the evidence and test a materially different hypothesis; after two failures in a row reconsider the cause, the reproduction, and whether the test encodes the intended behaviour. Do not make a fourth attempt: stop and report what you have.
+5. For an intermittent failure use a fixed number of runs or a time limit and count the failures before and after; for a race use a synchronisation barrier, not sleeps.
+6. Keep a stable reproduction as a regression test. Commit your work on your branch when you are done.
+If what you need (a service, data, a device, credentials) is not available here, do not guess: stop, call it inconclusive and say exactly which evidence is missing.
+
+End with these parts: **Root cause**: one line, and how sure you are (low, medium, high). **Evidence**: the commands you ran and what they showed. **Ruled out**: the hypotheses you tested and dropped, and how. **Fix**: the files you changed and why; how you verified it, on the minimal reproduction and on the original scenario. **Reproduction record**: a ` + "```json" + ` block with schema_version (1), status ("complete", "partial" or "inconclusive"; complete only when the original scenario passes and the temporary instrumentation is removed), symptom, command_argv (the reproduction command as a list of arguments, never one shell string), failure_signature, runs, failures_before, failures_after, seed (or null), original_scenario_verified, instrumentation_removed. The record is evidence for the others, not something to execute.`
+	panelDebugCrossCheck = `These are the other investigators' findings. You do not know who wrote which. Check them instead of taking them on trust: where it is safe, rerun their reproduction command in your own worktree (their worktree folders are listed above; read their changes there with git, but change nothing in their folders). For each root cause they name say: confirmed (you reproduced it or the evidence holds), refuted (and what showed it), or cannot tell (and why). Say whether their fix treats the cause or only the symptom, and whether it was verified on the original scenario. Then give your final root cause and the fix you would keep — yours or another's — with your updated reproduction record if it changed.`
+	panelDebugDiagnosis  = `Write the diagnosis. Check the evidence yourself rather than trusting the write-ups: each participant's worktree folder and branch are listed below, so use ` + "`git -C <folder> log --oneline -5`" + ` and ` + "`git -C <folder> diff <base>...HEAD`" + `, read files there, and rerun a reproduction command when it only reads or runs tests. You are read-only: change nothing.
+1) **Root cause**, in one line, and the status: complete (the original scenario passes with the fix), partial, or inconclusive (say which evidence is missing). 2) **Evidence**: the minimal reproduction and the failure signature, who found the cause and who confirmed or refuted it ("Participant A" …). 3) **Ruled out**: the hypotheses that were tested and dropped. 4) **Disagreements**: where participants named different causes, keep it visible and say which evidence decides it. 5) **The fix to keep**: whose branch, why, what to take over from the others, and anything none of them handled (a missing regression test, instrumentation left behind, a fix that only hides the symptom). 6) **Reproduction record**: one ` + "```json" + ` block in the same shape the participants used, for the fix you would keep.`
+)
+
+// panelWorktreeKind: the kinds whose participants each work in their own
+// git worktree of the project (and so change things there).
+func panelWorktreeKind(kind string) bool { return kind == "build" || kind == "debug" }
+
+// panelPlanTail ends a kind's last summary with a plan of work in phases, so
+// every panel's outcome can be tracked on the Phases tab and implemented a
+// phase at a time; lead says what the plan is made of for that kind.
+func panelPlanTail(lead string) string {
+	return "\n\nFinally, under the heading `## Plan`, the plan of work. " + lead + " Split it into phases in the order to do them, each headed `### Phase N: <name>`, with one line on what it delivers, its concrete steps as a short list, and a line `Done when:` saying how to tell it is finished. Usually 2 to 6 phases; only work that follows from the outcome above, nothing new of your own. If the outcome calls for no work (a plain factual answer, or a decision not to do anything), write one line under the heading saying so instead. The plan does not count against the length you were given."
 }
 
 // What the participants and the editor of a Refine panel are told.
@@ -273,7 +313,7 @@ func panelIntro(p *store.Panel, st *store.PanelSeat, readOnly bool) string {
 	} else {
 		fmt.Fprintf(&b, "You take part in a panel of AI models (\"%s\" in Pocket AI): several models are given the same thing separately and their answers are compared. You are Participant %s. Work alone and give your own honest view — do not try to guess or match what the others will say.\n", p.Spec.KindName, st.Label)
 	}
-	if readOnly && p.Spec.Access != "" && p.Kind != "build" {
+	if readOnly && p.Spec.Access != "" && !panelWorktreeKind(p.Kind) {
 		b.WriteString("You may read files, search and run commands here without asking, so do not stop to ask for permission. Nobody is at the keyboard: do not ask the person questions; decide yourself and say what you assumed. There is no implementation plan to approve.\n")
 		b.WriteString("This panel is about answering, not about changing things: do not edit files and do not change the person's data, unless the question explicitly asks for it. Use tools when the question is about this folder's files or needs facts you can check; otherwise answer from what you know and what is given here.\n")
 	} else if readOnly {
@@ -390,7 +430,7 @@ func panelMessage(p *store.Panel, seats []*store.PanelSeat, answers []*store.Pan
 	first := st.Asked < 0
 	var b strings.Builder
 	if first {
-		b.WriteString(panelIntro(p, st, p.Kind != "build" || st.Chair))
+		b.WriteString(panelIntro(p, st, !panelWorktreeKind(p.Kind) || st.Chair))
 		if n := len(p.Spec.Images); n == 1 {
 			b.WriteString("\nA picture comes with this message: the person attached it to the question. Look at it closely.\n")
 		} else if n > 1 {

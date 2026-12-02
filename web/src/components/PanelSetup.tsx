@@ -275,7 +275,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   // what moving the participants there changed, said under the picker
   const [moved, setMoved] = useState('')
   const [report, setReport] = useState(again ? !!draft.fromThreadId && again.report : !!draft.fromThreadId)
-  const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>(again?.kind === 'build' ? (again.spec.mode || '') as '' | 'edit' | 'auto' | 'full' : 'edit')
+  const [mode, setMode] = useState<'' | 'edit' | 'auto' | 'full'>(again?.kind === 'build' || again?.kind === 'debug' ? (again.spec.mode || '') as '' | 'edit' | 'auto' | 'full' : kind === 'debug' ? 'auto' : 'edit')
   const [access, setAccess] = useState<Access>('')
   // Draw it: the models also sketch their ideas. Remembered; it comes on by itself when the question
   // sounds visual, until the person sets it
@@ -328,7 +328,9 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   const needsChair = running.some(s => s.who === 'chair')
   const draw = drawSet ?? (localStorage.getItem('pai-panel-draw') === '1' || VISUAL.test(question + ' ' + material.slice(0, 2000)))
   const roles = ownKind ? (opts?.roles || []) : (k?.roles || [])
-  const building = !ownKind && kind === 'build'
+  // Best of N and Debug: every participant in its own git worktree of the project
+  const building = !ownKind && (kind === 'build' || kind === 'debug')
+  const debugging = !ownKind && kind === 'debug'
   const debate = !ownKind && kind === 'debate'
   const fromHost = from?.host_id ?? 0
   const where = hostSet ?? fromHost
@@ -352,6 +354,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
   }
   const pickKind = (id: string, ownId = 0) => {
     setKind(id); setOwn(ownId)
+    if (id === 'debug') setMode(m => m === 'edit' ? 'auto' : m) // reproducing a bug means running things
     if (!ownId) { localStorage.setItem('pai-panel-kind', id); setDepth(lastDepth(id)) }
   }
   // a chair for kinds that have a summary: the suggested one
@@ -500,7 +503,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
           </div>
 
           <Field label={ownKind ? 'What do you want to ask?' : (k?.ask || 'The question')}>
-            <textarea {...noGrammarly} autoFocus rows={3} value={question} onChange={e => typed('question', e.target.value, e.target)} onPaste={pasted} placeholder={building ? 'Add a dark mode switch to the settings page…' : 'Write it so that someone without the background understands it'} />
+            <textarea {...noGrammarly} autoFocus rows={3} value={question} onChange={e => typed('question', e.target.value, e.target)} onPaste={pasted} placeholder={debugging ? 'Saving a note with a picture fails with “upload too large” since yesterday…' : building ? 'Add a dark mode switch to the settings page…' : 'Write it so that someone without the background understands it'} />
           </Field>
           {(ownKind || k?.material || material) && <Field label={ownKind ? 'Background or material (optional)' : (k?.material || 'Material')} help={from ? 'They do not see the conversation you came from: put what they need here. They can read files in its folder.' : undefined}>
             <textarea {...noGrammarly} rows={material.length > 400 ? 8 : 3} value={material} onChange={e => typed('material', e.target.value, e.target)} onPaste={pasted} />
@@ -552,12 +555,12 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
             <span className="help muted xsmall">It gets the answers by letter (A, B, C…), not by model, so it cannot favour one.</span>
           </div>}
 
-          {!building && <Field label="How deep" group>
+          {(!building || debugging) && <Field label="How deep" group>
             <Segmented value={depth} onChange={setDepth} label="How deep" options={opts.depths.map(d => ({ value: d.id, label: d.name, title: d.description }))} />
             <span className="help">{opts.depths.find(d => d.id === depth)?.description}</span>
           </Field>}
 
-          <Field label={building ? 'Project folder' : 'Folder they can look at (optional)'} group help={building ? 'A git repository: each participant works in its own worktree of it, on a branch of its own.' : from ? `Default: the folder of “${from.title || 'the conversation'}”.` : 'For questions about a project. Without one they answer from what they know.'}>
+          <Field label={building ? 'Project folder' : 'Folder they can look at (optional)'} group help={debugging ? 'A git repository: each participant reproduces and fixes the bug in its own worktree of it, on a branch of its own.' : building ? 'A git repository: each participant works in its own worktree of it, on a branch of its own.' : from ? `Default: the folder of “${from.title || 'the conversation'}”.` : 'For questions about a project. Without one they answer from what they know.'}>
             <div className="row wrap pn-where">
               {hosts.length > 0 && <HostPicker value={where} onChange={pickMachine} className="btn" />}
               <FolderButton value={cwd || (where === fromHost ? from?.cwd || '' : '')} host={where} onChange={setCwd} className="btn" />
@@ -566,7 +569,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
             {moved && <span className="help pn-moved"><Icon name="server" size={12} className="inline-ico" />{moved}</span>}
           </Field>
 
-          {building ? <Field label="What they may do without asking" group help="They work in their own copies, so nothing touches your folder. One that still has to ask shows up in the panel as waiting for you.">
+          {building ? <Field label="What they may do without asking" group help={`They work in their own copies, so nothing touches your folder. One that still has to ask shows up in the panel as waiting for you.${debugging ? ' To reproduce the bug they need to run commands.' : ''}`}>
             <Segmented value={mode} onChange={setMode} label="Permissions" options={[{ value: 'edit', label: 'Change files' }, { value: 'auto', label: 'And run commands' }, { value: 'full', label: 'Full access' }, { value: '', label: 'As I normally run them' }]} />
           </Field> : <Field label="What they may do without asking" group>
             <Segmented value={access} onChange={setAccess} label="What they may do without asking" options={ACCESS.map(a => ({ value: a.value, label: a.label, title: a.help }))} />

@@ -119,6 +119,9 @@ func (s *Server) viewPanel(ctx context.Context, p *store.Panel, full bool) panel
 		if v.Answers == nil {
 			v.Answers = []*store.PanelAnswer{}
 		}
+		if !hasVersions(p) && p.Status == "done" && p.Result != "" {
+			v.Phases = s.viewPhases(ctx, p) // its outcome ends with a plan in phases
+		}
 		if hasVersions(p) {
 			v.Versions = s.panelVersions(ctx, p)
 			v.Phases = s.viewPhases(ctx, p)
@@ -493,13 +496,33 @@ func (s *Server) handlePanelContinue(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "The material it was given:\n\n%s\n\n", tailHead(m, 30000))
 	}
 	fmt.Fprintf(&b, "The outcome:\n\n%s\n</pocket-panel-report>\n\n", out)
-	b.WriteString(firstNonEmpty(strings.TrimSpace(in.Text), "Let's continue from this outcome. Tell me briefly how you read it and what you would do next."))
-	nt := newThread{Provider: in.Provider, Model: in.Model, Text: b.String(), Title: oneLine("After "+strings.ToLower(p.Spec.KindName)+": "+p.Title, 140)}
+	title := oneLine("After "+strings.ToLower(p.Spec.KindName)+": "+p.Title, 140)
+	if in.PhaseID != 0 { // one phase of the plan the outcome ends with
+		list, _ := s.store.PanelPhases(r.Context(), p.ID)
+		var ph *store.PanelPhase
+		for _, x := range list {
+			if x.ID == in.PhaseID {
+				ph = x
+			}
+		}
+		if ph == nil {
+			writeErr(w, http.StatusBadRequest, "That phase is not in the plan any more")
+			return
+		}
+		title = oneLine(ph.Title+" · "+p.Title, 140)
+		b.WriteString(firstNonEmpty(strings.TrimSpace(in.Text), "Implement this phase of the plan.") + "\n\n" + phaseBrief(list, ph))
+	} else {
+		b.WriteString(firstNonEmpty(strings.TrimSpace(in.Text), "Let's continue from this outcome. Tell me briefly how you read it and what you would do next."))
+	}
+	nt := newThread{Provider: in.Provider, Model: in.Model, Text: b.String(), Title: title}
 	applyPlace(&nt)
 	t, err := s.createThread(r.Context(), userFrom(r.Context()), nt, "web", "")
 	if err != nil && t == nil {
 		s.fail(w, err, "continue from panel")
 		return
+	}
+	if in.PhaseID != 0 {
+		s.startPhaseThread(context.WithoutCancel(r.Context()), p, in.PhaseID, t.ID)
 	}
 	writeJSON(w, http.StatusCreated, t)
 }
