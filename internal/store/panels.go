@@ -244,6 +244,11 @@ func (s *Store) RunningPanels(ctx context.Context) ([]*Panel, error) {
 	return s.panels(ctx, `SELECT `+panelCols+` FROM panels WHERE status = 'running' ORDER BY created_at`)
 }
 
+// RunningPanelsOf are one person's panels at work now.
+func (s *Store) RunningPanelsOf(ctx context.Context, userID int64) ([]*Panel, error) {
+	return s.panels(ctx, `SELECT `+panelCols+` FROM panels WHERE user_id = ? AND status = 'running' ORDER BY created_at`, userID)
+}
+
 // PanelsFrom lists the panels started from a conversation, newest first.
 func (s *Store) PanelsFrom(ctx context.Context, threadID string) ([]*Panel, error) {
 	return s.panels(ctx, `SELECT `+panelCols+` FROM panels WHERE from_thread_id = ? ORDER BY created_at DESC LIMIT 50`, threadID)

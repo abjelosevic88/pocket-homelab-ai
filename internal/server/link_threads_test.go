@@ -740,3 +740,34 @@ func TestLinkDraftStartOutlivesRequest(t *testing.T) {
 		t.Fatalf("leftover claim kept: %+v", during)
 	}
 }
+
+// link/active: a running panel about an issue marks it as worked on too, for
+// its owner and its app only, and not once it is done.
+func TestLinkActivePanels(t *testing.T) {
+	s, h, _ := testServer(t)
+	_, u := person(t, s, h, "link@example.test", "member", true)
+	_, o := person(t, s, h, "other@example.test", "admin", true)
+	linkCore(t, s, map[string]string{"pcx_valid": "link@example.test"})
+	app := &client{t: t, h: h, token: "pcx_valid"}
+	ctx := t.Context()
+	mk := func(id string, uid int64, status string, link *store.PanelLink) {
+		p := &store.Panel{ID: id, UserID: uid, Kind: "ask", Title: id, Question: "q", Status: status}
+		p.Spec.Link = link
+		if err := s.store.CreatePanel(ctx, p, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("p-run", u.ID, "running", &store.PanelLink{Source: "projects", Ref: "AS-7"})
+	mk("p-done", u.ID, "done", &store.PanelLink{Source: "projects", Ref: "AS-8"})
+	mk("p-other", o.ID, "running", &store.PanelLink{Source: "projects", Ref: "AS-9"})
+	mk("p-app", u.ID, "running", &store.PanelLink{Source: "notes", Ref: "N-1"})
+	mk("p-none", u.ID, "running", nil)
+	var active []struct {
+		Ref, Status, URL string
+		ThreadID         string `json:"thread_id"`
+	}
+	app.want("GET", "/api/v1/link/active?source=projects", nil, 200, &active)
+	if len(active) != 1 || active[0].Ref != "AS-7" || active[0].Status != "running" || active[0].ThreadID != "panel:p-run" || !strings.HasSuffix(active[0].URL, "/panels/p-run") {
+		t.Fatalf("active: %+v", active)
+	}
+}

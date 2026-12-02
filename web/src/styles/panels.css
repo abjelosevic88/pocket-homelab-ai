@@ -216,15 +216,16 @@ body.pn-dragging { cursor: col-resize; user-select: none; }
   .pn-seat > .pn-seat-picks { order: 1; flex: 1 1 0; }
   .pn-seat > .btn { order: 2; }
   .pn-seat > .pn-quota { order: 3; flex: 0 0 100%; padding-left: 32px; }
-  /* the small cards scroll sideways; the answer below has the whole width */
-  .pn-tiles { display: flex; overflow-x: auto; scroll-snap-type: x proximity; gap: 8px; margin: 0 -12px; padding: 3px 12px 6px; scrollbar-width: none; }
+  /* the small cards scroll sideways; the answer below has the whole width (scroll-padding: snapping
+     keeps the page's 12px inset instead of putting the first card against the edge) */
+  .pn-tiles { display: flex; overflow-x: auto; scroll-snap-type: x proximity; gap: 8px; margin: 0 -12px; padding: 3px 12px 6px; scrollbar-width: none; scroll-padding-inline: 12px; }
   .pn-tiles::-webkit-scrollbar { display: none; }
   .pn-tile { flex: 0 0 62%; scroll-snap-align: start; }
   .pn-tile-gist { -webkit-line-clamp: 2; min-height: 2.6em; }
   .pn-answer.wide .pn-answer-body { padding: 14px 14px 18px; }
   .pn-answer.wide .pn-answer-body > .md, .pn-outcome > .md { font-size: 15px; }
   /* the participants side by side become cards to swipe through */
-  .pn-cols, .pn-cols.n1 { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; margin: 0 -12px; padding: 0 12px 6px; scrollbar-width: none; }
+  .pn-cols, .pn-cols.n1 { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; margin: 0 -12px; padding: 0 12px 6px; scrollbar-width: none; scroll-padding-inline: 12px; }
   .pn-cols::-webkit-scrollbar { display: none; }
   .pn-cols > .pn-answer { flex: 0 0 88%; scroll-snap-align: center; }
   .pn-cols.n1 > .pn-answer { flex-basis: 100%; }

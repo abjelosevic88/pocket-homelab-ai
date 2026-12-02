@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -705,6 +706,19 @@ func (s *Server) handleLinkActive(w http.ResponseWriter, r *http.Request) {
 		st := linkStatus(s.rt.decorate(t))
 		if st == "running" || st == "waiting" {
 			out = append(out, active{Ref: d.Ref, Status: st, ThreadID: t.ID, URL: s.threadURL(t.ID)})
+		}
+	}
+	// a running panel about an item counts too (a conversation that waits for
+	// the person stays first: that one needs them)
+	source := strings.ToLower(r.URL.Query().Get("source"))
+	if panels, err := s.store.RunningPanelsOf(ctx, u.ID); err == nil {
+		for _, p := range panels {
+			l := p.Spec.Link
+			if l == nil || l.Ref == "" || !strings.EqualFold(l.Source, source) || slices.ContainsFunc(out, func(a active) bool { return a.Ref == l.Ref }) {
+				continue
+			}
+			out = append(out, active{Ref: l.Ref, Status: "running", ThreadID: "panel:" + p.ID,
+				URL: firstNonEmpty(s.publicURL("/panels/"+p.ID), "/panels/"+p.ID)})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
