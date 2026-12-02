@@ -105,7 +105,7 @@ type panelStart struct {
 	App  string `json:"-"` // the Pocket app that starts it over a Core link (link_panels.go)
 	// DraftID: started from a panel another app prepared (link_panels.go): the
 	// panel takes its id and stays that app's to follow; the person chose the rest
-	DraftID string `json:"draft_id"`
+	DraftID string           `json:"draft_id"`
 	link    *store.PanelLink // started directly by an app, about one of its items
 }
 
