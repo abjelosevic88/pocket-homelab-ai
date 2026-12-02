@@ -111,7 +111,7 @@ export default function PanelsPage({ onMenu }: { onMenu?: () => void }) {
             </div>
             {!list ? (!err && <Loading />) : list.length === 0 ? (
               <Empty title="No panels yet" icon="panel">
-                Pick a kind above. In any conversation you can also type <code>/council</code>, <code>/brainstorm</code>, <code>/debate</code>, <code>/ask-all</code> or <code>/second-opinion</code>.
+                Pick a kind above. In any conversation you can also type <code>/council</code>, <code>/brainstorm</code>, <code>/debate</code>, <code>/ask-all</code>, <code>/second-opinion</code>, <code>/research-panel</code>, <code>/security-panel</code>, <code>/debug-panel</code> or <code>/tdd-panel</code>.
               </Empty>
             ) : (
               <div className="list-cards">

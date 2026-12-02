@@ -21,6 +21,41 @@ type PanelPhase struct {
 	Gone     bool        `json:"gone"`   // no longer in the plan; kept for what was done on it
 	Report   PhaseReport `json:"report"`
 	Updated  string      `json:"updated_at"`
+	PhaseExtra
+}
+
+// PhaseExtra is what else a phase carries (the column extra).
+type PhaseExtra struct {
+	// BlockedBy: the phases (ids) that have to be done before this one starts.
+	BlockedBy []int64 `json:"blocked_by"`
+	// Issue: the issue it was filed as in Pocket Projects.
+	Issue *PhaseIssue `json:"issue,omitempty"`
+	// Check: the automatic run's check that the phase is really done.
+	Check *PhaseCheck `json:"check,omitempty"`
+	// Run: the conversation the automatic run started on it.
+	Run *PhaseRunState `json:"run,omitempty"`
+}
+
+// PhaseRunState is the automatic run's conversation on a phase.
+type PhaseRunState struct {
+	ThreadID string `json:"thread_id"`
+	Asked    bool   `json:"asked,omitempty"` // it ended without a report and was asked for one
+	Worktree bool   `json:"worktree,omitempty"`
+}
+
+// PhaseIssue is a phase filed in Pocket Projects.
+type PhaseIssue struct {
+	Ref       string `json:"ref"` // WEB-12
+	URL       string `json:"url,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+}
+
+// PhaseCheck is a check conversation on a phase an agent reported done.
+type PhaseCheck struct {
+	ThreadID string `json:"thread_id"`
+	State    string `json:"state"` // working | pass | fail
+	Note     string `json:"note,omitempty"`
+	At       string `json:"at,omitempty"`
 }
 
 // PhaseStep is one piece of work in a phase. Added: the person or a report
@@ -54,13 +89,17 @@ type PhaseRead struct {
 	Updated  string `json:"updated_at"`
 }
 
-const phaseCols = `id, panel_id, idx, title, goal, done_when, steps, status, gone, report, updated_at`
+const phaseCols = `id, panel_id, idx, title, goal, done_when, steps, status, gone, report, updated_at, extra`
 
 func scanPhase(sc interface{ Scan(...any) error }) (*PanelPhase, error) {
 	var ph PanelPhase
-	var steps, report string
-	if err := sc.Scan(&ph.ID, &ph.PanelID, &ph.Idx, &ph.Title, &ph.Goal, &ph.DoneWhen, &steps, &ph.Status, &ph.Gone, &report, &ph.Updated); err != nil {
+	var steps, report, extra string
+	if err := sc.Scan(&ph.ID, &ph.PanelID, &ph.Idx, &ph.Title, &ph.Goal, &ph.DoneWhen, &steps, &ph.Status, &ph.Gone, &report, &ph.Updated, &extra); err != nil {
 		return nil, err
+	}
+	_ = json.Unmarshal([]byte(extra), &ph.PhaseExtra)
+	if ph.BlockedBy == nil {
+		ph.BlockedBy = []int64{}
 	}
 	_ = json.Unmarshal([]byte(steps), &ph.Steps)
 	if ph.Steps == nil {
@@ -112,21 +151,25 @@ func savePhase(ctx context.Context, db execer, ph *PanelPhase) error {
 	}
 	steps, _ := json.Marshal(ph.Steps)
 	report, _ := json.Marshal(ph.Report)
+	if ph.BlockedBy == nil {
+		ph.BlockedBy = []int64{}
+	}
+	extra, _ := json.Marshal(ph.PhaseExtra)
 	ph.Updated = Now()
 	if ph.Status == "" {
 		ph.Status = "todo"
 	}
 	if ph.ID == 0 {
-		res, err := db.ExecContext(ctx, `INSERT INTO panel_phases (panel_id, idx, title, goal, done_when, steps, status, gone, report, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-			ph.PanelID, ph.Idx, ph.Title, ph.Goal, ph.DoneWhen, string(steps), ph.Status, ph.Gone, string(report), ph.Updated)
+		res, err := db.ExecContext(ctx, `INSERT INTO panel_phases (panel_id, idx, title, goal, done_when, steps, status, gone, report, updated_at, extra) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			ph.PanelID, ph.Idx, ph.Title, ph.Goal, ph.DoneWhen, string(steps), ph.Status, ph.Gone, string(report), ph.Updated, string(extra))
 		if err != nil {
 			return err
 		}
 		ph.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := db.ExecContext(ctx, `UPDATE panel_phases SET idx = ?, title = ?, goal = ?, done_when = ?, steps = ?, status = ?, gone = ?, report = ?, updated_at = ? WHERE id = ? AND panel_id = ?`,
-		ph.Idx, ph.Title, ph.Goal, ph.DoneWhen, string(steps), ph.Status, ph.Gone, string(report), ph.Updated, ph.ID, ph.PanelID)
+	_, err := db.ExecContext(ctx, `UPDATE panel_phases SET idx = ?, title = ?, goal = ?, done_when = ?, steps = ?, status = ?, gone = ?, report = ?, updated_at = ?, extra = ? WHERE id = ? AND panel_id = ?`,
+		ph.Idx, ph.Title, ph.Goal, ph.DoneWhen, string(steps), ph.Status, ph.Gone, string(report), ph.Updated, string(extra), ph.ID, ph.PanelID)
 	return err
 }
 

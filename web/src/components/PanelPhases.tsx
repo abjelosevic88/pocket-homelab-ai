@@ -9,13 +9,13 @@ import { openInParent, parentTabs } from '../lib/embed'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
-import { nextPhase, rememberTab, type Panel, type PanelPhase, type PhaseStatus } from '../lib/panels'
+import { ACCESS, nextPhase, rememberTab, type Access, type Panel, type PanelPhase, type PhaseStatus } from '../lib/panels'
 import type { ProviderId, Thread } from '../lib/types'
 import { offeredProviders } from './AgentPicker'
 import { FolderButton } from './FolderPicker'
 import { Icon } from './icons'
 import { Select } from './Select'
-import { errMsg, MenuButton, Modal, Spinner, useToast, type MenuItem, noGrammarly } from './ui'
+import { errMsg, Field, MenuButton, Modal, Segmented, Spinner, Switch, useToast, type MenuItem, noGrammarly } from './ui'
 
 const STATUS: Record<PhaseStatus, { label: string; icon: string; cls: string }> = {
   todo: { label: 'Not started', icon: 'circle', cls: '' },
@@ -91,6 +91,10 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
   const stale = !!cur && !!ph && ph.state !== 'reading' && ph.version_n !== cur.n
   const [impl, setImpl] = useState<number | null>(null)
   const [busy, setBusy] = useState('')
+  const [runSheet, setRunSheet] = useState(false)
+  const [fileSheet, setFileSheet] = useState(false)
+  const run = p.spec.run
+  const num = new Map(inPlan.map(x => [x.id, x.n]))
   const asked = useRef(0)
 
   const read = async (force = false) => {
@@ -117,6 +121,8 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
   })
   const askReport = (x: PanelPhase) => act(`a${x.id}`, async () => { await api.post(`${V1}/panels/${p.id}/phases/${x.id}/ask-report`); toast('Asked its conversation where it stands') })
   const openThread = (tid: string, title: string) => { if (parentTabs) { openInParent(tid, title); return } rememberTab(tid, { title }); navigate(`/t/${tid}`) }
+  const setRun = (body: object) => act('run', async () => { onChange(await api.put<Panel>(`${V1}/panels/${p.id}/phases/run`, body)) })
+  const resume = () => run && setRun({ ...run, on: true })
 
   if (!cur) return <div className="muted small ph-empty">There is no plan yet.</div>
   if (!ph || (ph.state === '' && !list.length) || (reading && !list.length)) return (
@@ -138,11 +144,22 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
           <span className="grow" />
           {numbered ? <span className="faint xsmall" title={`Read from version ${ph.version_n} of the plan`}>{reading ? <><Spinner size={9} /> reading v{cur.n}…</> : `from v${ph.version_n}`}</span>
             : reading && <span className="faint xsmall"><Spinner size={9} /> reading…</span>}
-          <MenuButton label="More" align="right" items={[{ label: 'Read the phases again', icon: 'refresh', hint: `${numbered ? `from version ${cur.n}` : 'from the outcome'}; what was done is kept`, disabled: reading, onSelect: () => void read(true) }]}><Icon name="more" size={16} /></MenuButton>
+          <MenuButton label="More" align="right" width={290} items={[
+            { label: 'Run the plan by itself…', icon: 'play', hint: 'Each phase starts when the one before is done', disabled: reading || !!run?.on || done === inPlan.length, onSelect: () => setRunSheet(true) },
+            { label: 'File as Pocket Projects issues…', icon: 'list-checks', hint: p.spec.link?.source === 'projects' ? `As sub-issues of ${p.spec.link.ref}` : 'One issue per phase, with what blocks what', disabled: reading || !inPlan.length, onSelect: () => setFileSheet(true) },
+            'sep',
+            { label: 'Read the phases again', icon: 'refresh', hint: `${numbered ? `from version ${cur.n}` : 'from the outcome'}; what was done is kept`, disabled: reading, onSelect: () => void read(true) }]}><Icon name="more" size={16} /></MenuButton>
         </div>
         {stale && <div className="callout warn small"><Icon name="alert" size={14} /><span>{numbered ? `These are from version ${ph.version_n}; the plan is at version ${cur.n} now.` : 'The outcome was written again since these were read.'}</span>
           <button type="button" className="btn sm" onClick={() => void read(true)}>Read again</button></div>}
         {ph.state === 'failed' && <div className="callout danger small"><Icon name="alert" size={14} /><span>{ph.error}</span></div>}
+        {run?.on && (run.paused
+          ? <div className="callout warn small ph-run"><Icon name="alert" size={14} /><span className="grow"><b>The run is paused.</b> {run.paused}</span>
+            <button type="button" className="btn sm" disabled={busy === 'run'} onClick={resume}>{busy === 'run' ? <Spinner size={10} /> : <Icon name="play" size={12} />}Resume</button>
+            <button type="button" className="btn ghost sm" disabled={busy === 'run'} onClick={() => setRun({ on: false })}>Stop</button></div>
+          : <div className="callout small ph-run"><Spinner size={11} /><span className="grow"><b>Runs by itself</b> · {run.parallel ? `side by side, up to ${run.max || 2} at once` : 'one phase after another'}{run.check ? ' · each checked before the next' : ''}</span>
+            <button type="button" className="btn ghost sm" disabled={busy === 'run'} onClick={() => setRun({ on: false })} title="Start no more phases; the ones at work go on">Stop</button></div>)}
+        {!run?.on && run?.finished_at && <div className="muted small ph-run"><Icon name="check-circle" size={14} />The plan ran by itself and finished {ago(run.finished_at)}.</div>}
         {next ? <div className="ph-next">
           <span className="ph-next-l">Next</span>
           <span className="ph-next-t ellipsis"><b>{next.n}. {next.title}</b>{next.status === 'started' && <span className="muted"> · started</span>}</span>
@@ -158,16 +175,18 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
       </div>
 
       <ol className="ph-list">
-        {list.map(x => <PhaseCard key={x.id} x={x} busy={busy} onPatch={b => void patch(x, b)} onReport={take => void report(x, take)} onAsk={() => void askReport(x)}
+        {list.map(x => <PhaseCard key={x.id} x={x} waits={(x.blocked_by || []).map(id => num.get(id) || 0).filter(Boolean)} busy={busy} onPatch={b => void patch(x, b)} onReport={take => void report(x, take)} onAsk={() => void askReport(x)}
           onStart={() => setImpl(x.id)} onOpen={openThread} />)}
       </ol>
       {impl !== null && <ImplementSheet p={p} phaseId={impl} onClose={() => setImpl(null)} />}
+      {runSheet && <RunSheet p={p} onClose={() => setRunSheet(false)} onStart={body => { setRunSheet(false); void setRun(body) }} />}
+      {fileSheet && <FileSheet p={p} onClose={() => setFileSheet(false)} onOpen={openThread} />}
     </section>
   )
 }
 
-function PhaseCard({ x, busy, onPatch, onReport, onAsk, onStart, onOpen }: {
-  x: PanelPhase; busy: string
+function PhaseCard({ x, waits, busy, onPatch, onReport, onAsk, onStart, onOpen }: {
+  x: PanelPhase; waits: number[]; busy: string
   onPatch: (b: object) => void; onReport: (take: boolean) => void; onAsk: () => void; onStart: () => void; onOpen: (tid: string, title: string) => void
 }) {
   const [open, setOpen] = useState(x.status !== 'done' && x.status !== 'skipped')
@@ -190,6 +209,13 @@ function PhaseCard({ x, busy, onPatch, onReport, onAsk, onStart, onOpen }: {
             {x.steps.length > 0 && <span className="muted tnum">{stepsDone}/{x.steps.length} steps</span>}
             {working && <span className="ph-working"><Spinner size={9} />Working</span>}
             {x.report.state && <span className="badge accent-soft">New report</span>}
+            {x.check?.state === 'working' && <span className="ph-working"><Spinner size={9} />Being checked</span>}
+            {x.check?.state === 'pass' && <span className="badge ok" title={x.check.note || ''}><Icon name="shield-check" size={11} />Checked</span>}
+            {x.check?.state === 'fail' && <span className="badge danger" title={x.check.note || ''}><Icon name="alert" size={11} />Check failed</span>}
+            {waits.length > 0 && x.status !== 'done' && <span className="muted xsmall">After {waits.length === 1 ? 'phase' : 'phases'} {waits.join(', ')}</span>}
+            {x.issue?.ref && (x.issue.url
+              ? <a className="ph-issue" href={x.issue.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} title="Open the issue in Pocket Projects">{x.issue.ref}</a>
+              : <span className="ph-issue">{x.issue.ref}</span>)}
           </span>
         </button>
         {x.status !== 'done' && x.status !== 'skipped' && !x.gone && <button type="button" className="btn sm" onClick={onStart} title="Start a conversation on this phase"><Icon name="play" size={12} />{x.threads.length ? 'Another' : 'Start'}</button>}
@@ -200,6 +226,8 @@ function PhaseCard({ x, busy, onPatch, onReport, onAsk, onStart, onOpen }: {
           {x.goal && <p>{x.goal}</p>}
           {x.done_when && <p className="muted"><b>Done when:</b> {x.done_when}</p>}
         </div>}
+        {x.check?.state === 'fail' && x.check.note && <div className="callout danger small"><Icon name="alert" size={14} /><span>The check says: {x.check.note}</span>
+          <button type="button" className="link-btn xsmall" onClick={() => onOpen(x.check!.thread_id, 'Check · ' + x.title)}>Open the check</button></div>}
         {x.report.state && <div className={`ph-report ${x.report.state}`}>
           <div className="ph-report-h"><Icon name={x.report.state === 'done' ? 'check-circle' : x.report.state === 'blocked' ? 'alert' : 'clock'} size={14} /><b>{REPORT[x.report.state]}</b>
             {x.report.at && <span className="faint xsmall">{ago(x.report.at)}</span>}
@@ -238,5 +266,72 @@ function PhaseCard({ x, busy, onPatch, onReport, onAsk, onStart, onOpen }: {
         </div>}
       </div>}
     </li>
+  )
+}
+
+/** Run the plan by itself: how, with which agent, where. */
+function RunSheet({ p, onClose, onStart }: { p: Panel; onClose: () => void; onStart: (body: object) => void }) {
+  const { providers, settings } = useApp()
+  const was = p.spec.run
+  const [parallel, setParallel] = useState(was?.parallel ?? false)
+  const [check, setCheck] = useState(was?.check ?? true)
+  const [provider, setProvider] = useState<ProviderId | ''>((was?.provider || '') as ProviderId | '')
+  const [access, setAccess] = useState<Access>(was?.access ?? 'auto')
+  const [cwd, setCwd] = useState(was?.cwd || p.spec.cwd)
+  const [max, setMax] = useState(was?.max || 2)
+  const provOpts = [{ value: '' as ProviderId | '', label: 'My default agent' }, ...offeredProviders(providers, settings?.default_provider).map(x => ({ value: x as ProviderId | '', label: providerName(x), disabled: !providers.find(q => q.id === x)?.available }))]
+  const problem = parallel && !cwd ? 'Side by side needs the project folder: each phase gets its own git worktree of it' : ''
+  return (
+    <Modal title="Run the plan by itself" onClose={onClose} footer={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={!!problem} onClick={() => onStart({ on: true, parallel, check, provider: provider || undefined, access, cwd: cwd || undefined, host_id: p.spec.host_id || undefined, max })}><Icon name="play" size={13} />Start the run</button>
+    </>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>Each phase gets its own conversation. When its agent reports it done, the next phase starts by itself. A phase reported partly done or stuck, a failed check, or a conversation that stops without saying where it stands pauses the run until you look.</p>
+        <Field label="Order" group help={parallel ? 'Phases that do not wait for each other run at the same time, each in its own git worktree; each merges its branch back when it is done.' : 'One phase at a time, in the plan’s order.'}>
+          <Segmented value={parallel ? 'side' : 'one'} onChange={v => setParallel(v === 'side')} label="Order" options={[{ value: 'one', label: 'One after another' }, { value: 'side', label: 'Side by side' }]} />
+          {parallel && <Segmented size="sm" value={max} onChange={setMax} label="At the same time" options={[2, 3, 4].map(n => ({ value: n, label: `${n} at once` }))} />}
+        </Field>
+        <label className="inline-switch"><Switch checked={check} onChange={setCheck} label="Check each phase" /><span><b>Check each phase</b> <span className="muted">— another conversation verifies a phase reported done (reads the changes, runs the tests) before the next one starts.</span></span></label>
+        <Field label="What the agents may do without asking" group help={ACCESS.find(a => a.value === access)?.help}>
+          <Segmented value={access} onChange={setAccess} label="What they may do without asking" options={ACCESS.map(a => ({ value: a.value, label: a.label }))} />
+        </Field>
+        <div className="row wrap">
+          <Select label="Agent" value={provider} options={provOpts} onChange={setProvider} searchable={false} width={240} />
+          <FolderButton value={cwd} host={p.spec.host_id || 0} onChange={setCwd} className="btn" />
+        </div>
+        {problem && <div className="muted small">{problem}</div>}
+      </div>
+    </Modal>
+  )
+}
+
+/** File the phases as Pocket Projects issues: a conversation does it with the Projects tools. */
+function FileSheet({ p, onClose, onOpen }: { p: Panel; onClose: () => void; onOpen: (tid: string, title: string) => void }) {
+  const { toast } = useToast()
+  const { providers, settings, upsertThread } = useApp()
+  const sub = p.spec.link?.source === 'projects' ? p.spec.link.ref : ''
+  const [team, setTeam] = useState('')
+  const [provider, setProvider] = useState<ProviderId | ''>('')
+  const [busy, setBusy] = useState(false)
+  const provOpts = [{ value: '' as ProviderId | '', label: 'My default agent' }, ...offeredProviders(providers, settings?.default_provider).map(x => ({ value: x as ProviderId | '', label: providerName(x), disabled: !providers.find(q => q.id === x)?.available }))]
+  const start = async () => {
+    setBusy(true)
+    try {
+      const t = await api.post<Thread>(`${V1}/panels/${p.id}/phases/file`, { team: team.trim() || undefined, provider: provider || undefined })
+      upsertThread(t); onClose(); onOpen(t.id, t.title)
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="File as Pocket Projects issues" onClose={onClose} footer={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={busy} onClick={start}>{busy && <Spinner />}File them</button>
+    </>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>A conversation files one issue per phase that is still to do — goal, steps as a checklist, done when, a link to this plan — marks which issue blocks which, and links each issue back here. You approve the changes as usual.{sub ? ` They become sub-issues of ${sub}.` : ''}</p>
+        {!sub && <Field label="Team (optional)" help="Its key, like WEB. Left empty, the agent uses your only team or asks you."><input {...noGrammarly} value={team} maxLength={20} onChange={e => setTeam(e.target.value.toUpperCase())} placeholder="WEB" /></Field>}
+        <Select label="Agent" value={provider} options={provOpts} onChange={setProvider} searchable={false} width={240} />
+      </div>
+    </Modal>
   )
 }

@@ -42,7 +42,8 @@ export interface PanelAnswer { id: number; seat_id: number; stage: number; text:
 export interface Panel {
   id: string; kind: string; title: string; question: string; material: string
   spec: { depth: number; stages: PanelStage[]; kind_name: string; recipe_id?: number; cwd: string; host_id: number; limit_min: number; quorum: number; mode?: string; access?: Access; images?: { id: string; name: string }[]; draw?: boolean
-    target?: number; rubric?: string; max_rounds?: number; scores?: PanelScore[]; score_note?: string }
+    target?: number; rubric?: string; max_rounds?: number; scores?: PanelScore[]; score_note?: string; run?: PlanRun
+    link?: { source: string; ref: string; ref_url?: string; ref_label?: string } }
   status: 'running' | 'done' | 'failed' | 'stopped'
   stage: number; stage_at: string; result: string; error: string
   from_thread_id: string; report: boolean; from_title?: string
@@ -67,7 +68,17 @@ export interface PanelPhase {
   status: PhaseStatus; gone: boolean; report: PhaseReport; updated_at: string
   /** its number among the plan's phases (0 = no longer in the plan) */
   n: number; threads: PhaseThread[]
+  /** the phases (ids) it waits for */
+  blocked_by?: number[]
+  /** the issue it was filed as in Pocket Projects */
+  issue?: { ref: string; url?: string; workspace?: string }
+  /** a running plan's check that it is really done */
+  check?: { thread_id: string; state: 'working' | 'pass' | 'fail'; note?: string; at?: string }
+  /** the conversation a running plan started on it */
+  run?: { thread_id: string; asked?: boolean; worktree?: boolean }
 }
+/** A plan that runs by itself (panel_plan_run.go). */
+export interface PlanRun { on: boolean; parallel: boolean; check: boolean; provider?: string; model?: string; access?: Access; cwd?: string; host_id?: number; max?: number; paused?: string; started_at?: string; finished_at?: string }
 export interface PanelPhases { version_n: number; /** the version the plan is at now (any panel: its outcome) */ plan_n: number; state: '' | 'reading' | 'ready' | 'failed'; error?: string; list: PanelPhase[] }
 /** the phase to start next: the first in the plan not done or skipped */
 export const nextPhase = (list: PanelPhase[] = []) => list.find(x => !x.gone && x.status !== 'done' && x.status !== 'skipped')

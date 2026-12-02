@@ -44,6 +44,12 @@ func panelToolDefs() []struct {
 "steps_done":{"type":"array","items":{"type":"string","maxLength":300},"maxItems":40,"description":"The phase's steps that are now done, each copied word for word from the phase's step list."},
 "left":{"type":"array","items":{"type":"string","maxLength":300},"maxItems":20,"description":"What is still to do in this phase, one short line each (empty when done)."}
 },"required":["phase_id","state","summary"]}`, false},
+		{"pocket_panel_phase_issue", "Link a phase of a plan (its phase_id) to the issue you filed it as in Pocket Projects, so the plan's Phases tab shows and opens it.", `{"type":"object","properties":{
+"phase_id":{"type":"integer"},
+"ref":{"type":"string","maxLength":20,"description":"The issue's identifier, like WEB-12."},
+"url":{"type":"string","maxLength":600,"description":"The issue's item_url."},
+"workspace":{"type":"string","maxLength":253}
+},"required":["phase_id","ref"]}`, false},
 		{"pocket_panel_read", "Read one of the person's panels by its id or by words from its name: its state and outcome. For a plan or text they refined in a panel it returns the current version in full (or an earlier one with version), which is what they mean by \"the plan\" they worked on in Panels.", `{"type":"object","properties":{"panel_id":{"type":"string"},"query":{"type":"string","maxLength":120,"description":"Words from the panel's name, instead of its id."},"version":{"type":"integer","minimum":1,"description":"An earlier version instead of the current one."}}}`, true},
 	}
 }
@@ -115,6 +121,9 @@ func (s *Server) callPanelTool(ctx, session context.Context, owner *store.User, 
 	}
 	if name == "pocket_panel_phase_report" {
 		return s.phaseReportTool(ctx, owner, t, raw)
+	}
+	if name == "pocket_panel_phase_issue" {
+		return s.phaseIssueTool(ctx, owner, raw)
 	}
 	mine := func(id string) (*store.Panel, error) {
 		p, err := s.store.GetPanel(ctx, owner.ID, strings.TrimSpace(id))

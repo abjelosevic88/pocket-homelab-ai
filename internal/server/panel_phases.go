@@ -132,6 +132,9 @@ type readPhase struct {
 	// Done: the numbers (1 = first) of its steps that are the same work as a step
 	// ticked off before, however reworded; the ticks carry over.
 	Done []int `json:"done"`
+	// After: the numbers (1 = first) of earlier phases that must be finished
+	// before this one can start; none = it can start at once.
+	After []int `json:"after"`
 }
 
 // phaseReadPrompt asks for the phases of text; old are the phases tracked so
@@ -146,7 +149,7 @@ func phaseReadPrompt(text string, n int, old []*store.PanelPhase) string {
 	b.WriteString(`- If the plan names phases, stages, milestones, releases or steps of delivery, use those: in its order, one entry each, named as the plan names them. Do not add phases it does not have. Leave out anything it says is later, optional or not part of this work only if it says so.
 - If it names none, split the work it describes into 2 to 7 phases in the order they should be done, each one something that can be finished and checked on its own.
 - If it is not a plan of work at all, return {"phases": []}.
-- For each phase: "title": short, as the plan calls it, without its number ("Phase 2:"); "goal": one sentence, what it delivers; "done_when": one sentence, how the person can tell it is done (the plan's own check when it has one); "steps": the concrete pieces of work in it, 2 to 10 short lines in the plan's words, in order.
+- For each phase: "title": short, as the plan calls it, without its number ("Phase 2:"); "goal": one sentence, what it delivers; "done_when": one sentence, how the person can tell it is done (the plan's own check when it has one); "steps": the concrete pieces of work in it, 2 to 10 short lines in the plan's words, in order; "after": the numbers (1 = the first phase in your list) of the earlier phases that have to be finished before this one can start because it needs what they deliver. Only real dependencies: two phases that could be worked on at the same time do not wait for each other; the first phase has [].
 `)
 	if len(old) > 0 {
 		b.WriteString("\nThe person already tracks these phases, read from an earlier version (id: title, then the steps already done):\n")
@@ -168,7 +171,7 @@ func phaseReadPrompt(text string, n int, old []*store.PanelPhase) string {
 		}
 	}
 	b.WriteString(`
-Answer with: {"phases":[{"same_as":0,"title":"","goal":"","done_when":"","steps":[""],"done":[]}]}
+Answer with: {"phases":[{"same_as":0,"title":"","goal":"","done_when":"","steps":[""],"done":[],"after":[]}]}
 
 <plan>
 `)
@@ -351,7 +354,20 @@ func (s *Server) readPhases(ctx context.Context, p *store.Panel, force bool) err
 		unlock := s.lockPanel(p.ID)
 		old, _ = s.store.PanelPhases(bg, p.ID) // as they are now: the person may have ticked something meanwhile
 		threads, _ := s.store.PanelPhaseThreads(bg, p.ID)
-		err = s.store.ReplacePanelPhases(bg, p.ID, mergePhases(old, got, threads))
+		merged := mergePhases(old, got, threads)
+		if err = s.store.ReplacePanelPhases(bg, p.ID, merged); err == nil {
+			// what each waits for, now that every phase has its id
+			for i, r := range got {
+				dep := []int64{}
+				for _, n := range r.After {
+					if n >= 1 && n-1 < i && i < len(merged) {
+						dep = append(dep, merged[n-1].ID)
+					}
+				}
+				merged[i].BlockedBy = dep
+				_ = s.store.SavePanelPhase(bg, merged[i])
+			}
+		}
 		unlock()
 		if err != nil {
 			rd.State, rd.Error = "failed", "The phases could not be saved"
@@ -504,6 +520,8 @@ func (s *Server) startPhaseThread(ctx context.Context, p *store.Panel, phaseID i
 
 func (s *Server) panelPhaseRoutes(r chi.Router) {
 	r.Post("/panels/{id}/phases/read", s.handleReadPhases)
+	r.Post("/panels/{id}/phases/file", s.handleFilePhases) // as Pocket Projects issues: panel_phase_issues.go
+	r.Put("/panels/{id}/phases/run", s.handlePlanRun)      // the plan runs by itself: panel_plan_run.go
 	r.Patch("/panels/{id}/phases/{pid}", s.handlePatchPhase)
 	r.Post("/panels/{id}/phases/{pid}/report", s.handlePhaseReport)
 	r.Post("/panels/{id}/phases/{pid}/ask-report", s.handleAskPhaseReport)
@@ -609,6 +627,9 @@ func (s *Server) handlePatchPhase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.panelChanged(p)
+	if p.Spec.Run != nil && p.Spec.Run.On {
+		s.planKick(p.ID) // the person's change can let a running plan go on
+	}
 	writeJSON(w, http.StatusOK, s.viewPanel(r.Context(), p, true))
 }
 
@@ -639,6 +660,9 @@ func (s *Server) handlePhaseReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.panelChanged(p)
+	if p.Spec.Run != nil && p.Spec.Run.On {
+		s.planKick(p.ID) // the person's change can let a running plan go on
+	}
 	writeJSON(w, http.StatusOK, s.viewPanel(r.Context(), p, true))
 }
 
@@ -726,8 +750,7 @@ func (s *Server) handleAskPhaseReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "No conversation works on this phase")
 		return
 	}
-	text := fmt.Sprintf("Where does phase \"%s\" stand? Report on it with pocket_panel_phase_report (phase_id %d): state done, partly or blocked; a short summary; in steps_done the steps that are now done, copied word for word from the phase's list; what is still to do. If that tool is not among yours, call it through pocket_call_tool. Do not carry on with the work now unless only the report is missing.", ph.Title, ph.ID)
-	if _, err := s.postMessage(context.WithoutCancel(ctx), userFrom(ctx), th, text, nil); err != nil {
+	if _, err := s.postMessage(context.WithoutCancel(ctx), userFrom(ctx), th, phaseAskText(ph), nil); err != nil {
 		s.fail(w, err, "ask for the report")
 		return
 	}
@@ -844,6 +867,10 @@ func (s *Server) phaseReportTool(ctx context.Context, owner *store.User, t *stor
 	}
 	s.panelChanged(p)
 	s.log.Info("phase report", "panel", p.ID, "phase", ph.ID, "state", in.State, "thread", t.ID)
+	if p.Spec.Run != nil && p.Spec.Run.On {
+		s.planKick(p.ID) // a plan that runs by itself goes on from the report
+		return toolResult(map[string]any{"ok": true, "phase": ph.Title, "note": "Saved. The plan runs by itself: Pocket AI takes it from here (a done phase may be checked first). Tell the person briefly in your answer."}, false)
+	}
 	return toolResult(map[string]any{"ok": true, "phase": ph.Title, "note": "Saved. The person sees it on the plan's Phases tab and takes it or not; tell them briefly in your answer too."}, false)
 }
 

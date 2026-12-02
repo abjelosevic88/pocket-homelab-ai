@@ -179,6 +179,7 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	go s.deferredLoop(ctx)
 	go s.worktreeCleanupLoop(ctx)
 	go s.resumePanels(ctx)  // panels that were at work when the server stopped (panels.go)
+	go s.planSweeper(ctx)   // plans that run by themselves (panel_plan_run.go)
 	go s.autoTitleLoop(ctx) // short names for threads still called after their first message (autotitle.go)
 	_, _ = s.store.DB.ExecContext(ctx, `UPDATE app_calls SET status=CASE WHEN status='pending' THEN 'denied' WHEN is_write=1 THEN 'unknown' ELSE 'interrupted' END WHERE status IN ('running','pending')`)
 	go agent.WarmSessions(s.homes(ctx))    // first parse of every session file takes a while

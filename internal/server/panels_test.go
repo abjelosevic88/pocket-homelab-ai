@@ -43,7 +43,9 @@ for line in sys.stdin:
             done = [1] if 'done: Push c' in text else []  # reworded, but the same work as a ticked step
             answer = json.dumps({'phases': [{'same_as': int(m.group(1)), 'title': 'Ship it', 'goal': 'out', 'done_when': 'live', 'steps': ['Push the c change', 'Tag e'], 'done': done}]})
         else:
-            answer = 'Here you go: ' + json.dumps({'phases': [{'same_as': 0, 'title': 'Build', 'goal': 'make it', 'done_when': 'tests pass', 'steps': ['Write a', 'Write b']}, {'same_as': 0, 'title': 'Ship', 'steps': ['Push c']}]})
+            answer = 'Here you go: ' + json.dumps({'phases': [{'same_as': 0, 'title': 'Build', 'goal': 'make it', 'done_when': 'tests pass', 'steps': ['Write a', 'Write b']}, {'same_as': 0, 'title': 'Ship', 'steps': ['Push c'], 'after': [1]}]})
+    elif 'exactly "CHECK: pass"' in text:  # a plan run's check (panel_plan_run.go)
+        answer = 'Looked at it.\nCHECK: fail \u2014 no tests' if 'NO-TESTS' in text else 'Looked at it.\nCHECK: pass'
     elif 'PROPOSE' in text and 'in the panel\'s chat' in text:
         answer = 'I made it shorter.\n--- new version ---\nShort plan.\n--- end of the version ---'
     elif 'Write it again in full' in text:
@@ -78,9 +80,9 @@ func panelDone(t *testing.T, s *Server, id string) *store.Panel {
 }
 
 func fastPanels(t *testing.T) {
-	was := panelPollEvery
-	panelPollEvery = 15 * time.Millisecond
-	t.Cleanup(func() { panelPollEvery = was })
+	was, wasPlan := panelPollEvery, planEvery
+	panelPollEvery, planEvery = 15*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { panelPollEvery, planEvery = was, wasPlan })
 }
 
 // A council runs its steps in order: every participant answers alone, sees

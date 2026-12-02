@@ -71,6 +71,25 @@ type PanelSpec struct {
 	MaxRounds int          `json:"max_rounds,omitempty"`
 	Scores    []PanelScore `json:"scores,omitempty"`
 	ScoreNote string       `json:"score_note,omitempty"`
+	// Run: the plan's phases carried out by themselves, one after another or
+	// side by side (panel_plan_run.go).
+	Run *PlanRun `json:"run,omitempty"`
+}
+
+// PlanRun is how a plan's phases run by themselves.
+type PlanRun struct {
+	On       bool   `json:"on"`
+	Parallel bool   `json:"parallel"` // phases that do not wait for each other at the same time, each in its own worktree
+	Check    bool   `json:"check"`    // a check conversation confirms a phase before the ones after it start
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Access   string `json:"access,omitempty"` // "" ask as usual | auto | full
+	Cwd      string `json:"cwd,omitempty"`
+	HostID   int64  `json:"host_id,omitempty"`
+	Max      int    `json:"max,omitempty"`    // phases at the same time (side by side)
+	Paused   string `json:"paused,omitempty"` // why it waits for the person
+	Started  string `json:"started_at,omitempty"`
+	Finished string `json:"finished_at,omitempty"`
 }
 
 // PanelScore is one round of scores on a version of a scored Refine panel.
@@ -216,6 +235,11 @@ func (s *Store) ListPanels(ctx context.Context, userID int64, limit int) ([]*Pan
 }
 
 // RunningPanels are the panels that were at work when the server stopped.
+// RunningPlans lists the panels whose plan runs by itself.
+func (s *Store) RunningPlans(ctx context.Context) ([]*Panel, error) {
+	return s.panels(ctx, `SELECT `+panelCols+` FROM panels WHERE json_extract(spec, '$.run.on') = 1 ORDER BY created_at`)
+}
+
 func (s *Store) RunningPanels(ctx context.Context) ([]*Panel, error) {
 	return s.panels(ctx, `SELECT `+panelCols+` FROM panels WHERE status = 'running' ORDER BY created_at`)
 }
