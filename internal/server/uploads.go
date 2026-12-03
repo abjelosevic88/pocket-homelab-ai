@@ -209,8 +209,13 @@ func (s *Server) removeUploadFile(path string) {
 }
 
 // Extract only text: no embedded JavaScript, external resources or macros run.
-// pdftotext is a deployment dependency; output and execution time are bounded.
+// pdftotext (poppler-utils) is used when installed — it keeps the layout; a
+// server without it falls back to the built-in Go reader (pdf_text.go).
+// Output and execution time are bounded either way.
 func pdfText(ctx context.Context, data []byte) (string, error) {
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		return builtinPDFText(ctx, data)
+	}
 	f, err := os.CreateTemp("", "pocket-document-*.pdf")
 	if err != nil {
 		return "", err
@@ -228,20 +233,24 @@ func pdfText(ctx context.Context, data []byte) (string, error) {
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return "", errors.New("PDF extraction is unavailable on this server; attach images or plain text")
+			return builtinPDFText(ctx, data)
 		}
 		if !out.full {
 			return "", errors.New("PDF could not be read (it may be encrypted or damaged)")
 		}
 	}
-	text := strings.ToValidUTF8(out.b.String(), "")
+	return pdfTextResult(out.b.String(), out.full), nil
+}
+
+func pdfTextResult(text string, full bool) string {
+	text = strings.ToValidUTF8(text, "")
 	if strings.TrimSpace(text) == "" {
-		return "", nil
+		return ""
 	}
-	if out.full {
+	if full {
 		text += "\n[Text truncated at 180,000 bytes]"
 	}
-	return text + "\n[PDF text only; first 100 pages at most. Layout, images and signatures are not verified.]", nil
+	return text + "\n[PDF text only; first 100 pages at most. Layout, images and signatures are not verified.]"
 }
 
 type boundedOutput struct {
