@@ -768,7 +768,8 @@ button.privacy-badge:disabled { cursor: default; }
 .th-row.th-child { position: relative; min-height: 40px; padding-left: 26px; }
 .th-row.th-child::before { content: ''; position: absolute; left: 14px; top: 0; height: 50%; width: 7px; border-left: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); border-bottom-left-radius: 5px; pointer-events: none; }
 .th-agent { display: inline-flex; color: var(--muted); }
-.agent-parent-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 280px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: none; font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.agent-parent-chip { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 92px; max-width: 280px; overflow: hidden; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: none; font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.agent-parent-chip > svg { flex: none; }
 .agent-parent-chip:hover { border-color: var(--accent); color: var(--text); }
 .sub-dock { gap: 8px; flex-wrap: wrap; }
 .sub-chip.agents-chip.open svg:first-child { transform: none; }
