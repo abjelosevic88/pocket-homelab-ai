@@ -576,7 +576,8 @@ func (s *Server) handleHostLogout(w http.ResponseWriter, r *http.Request) {
 // hostRemoveLoginScript moves a login folder ($1) out of the way, to
 // ~/.pocket-ai/removed-logins/<name>-<time> where the login scan does not
 // look, and prints where it went: the sign-in, history and settings in it
-// are kept, and moving it back to ~ brings the login back.
+// are kept, and moving it back to ~ brings the login back. Its conversations
+// still resume: remoteEnsureSession looks there when no login has them.
 const hostRemoveLoginScript = `d=$1
 [ -d "$d" ] && [ ! -L "$d" ] || { echo "$d is not there" >&2; exit 3; }
 t="$HOME/.pocket-ai/removed-logins"

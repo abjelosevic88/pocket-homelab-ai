@@ -252,6 +252,9 @@ find1() {
 }
 [ -n "$(find1 "$to")" ] && exit 0
 found=$(homes "$kind" | while IFS= read -r d; do [ "$d" = "$to" ] && continue; f=$(find1 "$d"); [ -n "$f" ] && { printf '%s\n%s\n' "$d" "$f"; break; }; done)
+# a login removed and added again (Machines → ⋯ → Remove) left the history
+# of its conversations in the folder it was moved to: the newest one there
+[ -n "$found" ] || found=$(ls -1dt "$HOME"/.pocket-ai/removed-logins/*/ 2>/dev/null | while IFS= read -r d; do d=${d%/}; f=$(find1 "$d"); [ -n "$f" ] && { printf '%s\n%s\n' "$d" "$f"; break; }; done)
 [ -n "$found" ] || exit 0
 from=$(printf '%s\n' "$found" | sed -n 1p); src=$(printf '%s\n' "$found" | sed -n 2p)
 rel=${src#"$from"/}

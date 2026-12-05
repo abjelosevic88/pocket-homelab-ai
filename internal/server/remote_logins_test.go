@@ -62,6 +62,32 @@ func TestRemoteEnsureSession(t *testing.T) {
 	}
 }
 
+// A login removed and added again: its conversations' history is only in the
+// folder it was moved to, and still resumes on any login.
+func TestRemoteEnsureSessionFromRemovedLogin(t *testing.T) {
+	home := t.TempDir()
+	sid := "f16287b9-6c34-4057-8e30-4f2e19adb294"
+	old := filepath.Join(home, ".pocket-ai", "removed-logins", "claude-max-20261205-225409")
+	src := filepath.Join(old, "projects", "-Users-a-Projects-app", sid+".jsonl")
+	_ = os.MkdirAll(filepath.Dir(src), 0o755)
+	_ = os.WriteFile(src, []byte("{}\n"), 0o600)
+	max := filepath.Join(home, ".claude-max")
+	_ = os.MkdirAll(max, 0o755)
+	_ = os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+
+	runLoginSh(t, home, remoteEnsureSession, "claude", max, sid)
+	if _, err := os.Stat(filepath.Join(max, "projects", "-Users-a-Projects-app", sid+".jsonl")); err != nil {
+		t.Fatal("not brought back to the login added again:", err)
+	}
+	runLoginSh(t, home, remoteEnsureSession, "claude", "", sid)
+	if _, err := os.Stat(filepath.Join(home, ".claude", "projects", "-Users-a-Projects-app", sid+".jsonl")); err != nil {
+		t.Fatal("not found for the default login:", err)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Fatal("the removed folder's copy should stay:", err)
+	}
+}
+
 func TestInLoginPointsScriptsAtTheFolder(t *testing.T) {
 	home := t.TempDir()
 	if got := runLoginSh(t, home, inLogin("claude", "/home/arno/.claude-max", `printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"`)); got != "/home/arno/.claude-max" {
