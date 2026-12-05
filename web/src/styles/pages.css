@@ -114,14 +114,15 @@
 @media (max-width: 600px) { .run-at-m { display: inline; } }
 
 /* threads as tabs */
-.tabbar { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); background: var(--sidebar, var(--bg)); flex-shrink: 0; min-width: 0; }
-.tabbar-scroll { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 0 1 auto; }
+.tabbar { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 2px; border-bottom: 1px solid var(--border); background: var(--sidebar, var(--bg)); flex-shrink: 0; min-width: 0; }
+.tabbar-scroll { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 0 1 auto; padding: 6px 6px 0; } /* room for the selected tab's glow */
 .tabbar-scroll::-webkit-scrollbar { display: none; }
 .tab { position: relative; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 6px 0 10px; border-radius: 9px 9px 0 0; color: var(--muted); font-size: 13px;
   cursor: pointer; user-select: none; flex: 0 0 auto; width: 168px; min-width: 0; transition: background .12s, color .12s; outline: none; }
 .tab:hover { background: var(--surface-2); color: var(--text-2); }
 .tab:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-soft); }
-.tab.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 0 var(--bg); margin-bottom: -1px; border: 1px solid var(--border); border-bottom-color: transparent; padding-bottom: 1px; }
+.tab.on { background: var(--bg); color: var(--text); margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--accent) 65%, var(--border)); border-bottom-color: transparent; padding-bottom: 1px;
+  box-shadow: 0 1px 0 var(--bg), inset 0 1px 0 color-mix(in srgb, var(--accent) 35%, transparent), 0 -1px 10px -1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .tab.dragging { opacity: .45; }
 .tab.unread .tab-title { color: var(--text); font-weight: 600; }
 .tab-ico { position: relative; display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; color: var(--faint); }
