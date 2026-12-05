@@ -241,7 +241,7 @@ func inLogin(provider, home, script string) string {
 }
 
 // remoteEnsureSession copies a session into a login folder on the machine
-// when it is only in another one ($1 claude|codex, $2 folder or "" for the
+// when another one has a newer copy (or only another one has it) ($1 claude|codex, $2 folder or "" for the
 // default, $3 session id), like ensureSession does here.
 const remoteEnsureSession = agent.RemoteHomesSh + `kind=$1; to=$2; sid=$3
 if [ "$kind" = claude ]; then d0="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; else d0="${CODEX_HOME:-$HOME/.codex}"; fi
@@ -250,11 +250,17 @@ find1() {
   if [ "$kind" = claude ]; then ls -1t "$1"/projects/*/"$sid".jsonl 2>/dev/null | head -n 1
   else find "$1/sessions" -type f -name "*$sid.jsonl" 2>/dev/null | head -n 1; fi
 }
-[ -n "$(find1 "$to")" ] && exit 0
-found=$(homes "$kind" | while IFS= read -r d; do [ "$d" = "$to" ] && continue; f=$(find1 "$d"); [ -n "$f" ] && { printf '%s\n%s\n' "$d" "$f"; break; }; done)
+# the newest copy wins (the conversation may have gone A → B → A: A's copy is
+# then behind); copies keep their time (cp -p), so one already copied is not
+# newer than where it came from and nothing happens
+cur=$(find1 "$to")
+found=$(homes "$kind" | { best=$cur; bd=; bf=; while IFS= read -r d; do
+  [ "$d" = "$to" ] && continue; f=$(find1 "$d"); [ -n "$f" ] || continue
+  if [ -z "$best" ] || [ "$f" -nt "$best" ]; then best=$f; bd=$d; bf=$f; fi
+done; [ -n "$bd" ] && printf '%s\n%s\n' "$bd" "$bf"; })
 # a login removed and added again (Machines → ⋯ → Remove) left the history
 # of its conversations in the folder it was moved to: the newest one there
-[ -n "$found" ] || found=$(ls -1dt "$HOME"/.pocket-ai/removed-logins/*/ 2>/dev/null | while IFS= read -r d; do d=${d%/}; f=$(find1 "$d"); [ -n "$f" ] && { printf '%s\n%s\n' "$d" "$f"; break; }; done)
+[ -n "$found$cur" ] || found=$(ls -1dt "$HOME"/.pocket-ai/removed-logins/*/ 2>/dev/null | while IFS= read -r d; do d=${d%/}; f=$(find1 "$d"); [ -n "$f" ] && { printf '%s\n%s\n' "$d" "$f"; break; }; done)
 [ -n "$found" ] || exit 0
 from=$(printf '%s\n' "$found" | sed -n 1p); src=$(printf '%s\n' "$found" | sed -n 2p)
 rel=${src#"$from"/}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/store"
@@ -41,12 +42,27 @@ func TestRemoteEnsureSession(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(max, "projects", "-home-arno-Projects-athena", sid, "subagents")); err != nil {
 		t.Fatal("sub-agents not copied along")
 	}
-	// back to the default: there already, nothing to do; a new session id: nothing either
-	_ = os.WriteFile(dst, []byte("{}\n{}\n"), 0o600)
+	// unchanged since: back to the default is nothing to do
 	runLoginSh(t, home, remoteEnsureSession, "claude", "", sid)
-	if b, _ := os.ReadFile(src); string(b) != "{}\n" {
-		t.Fatal("the default copy was overwritten although it was there")
+	if fi, _ := os.Stat(src); fi.Size() != 3 {
+		t.Fatal("the default copy changed though nothing happened on the other login")
 	}
+	// turns on the other login, then back to the default: it gets them (A → B → A)
+	later := time.Now().Add(time.Minute)
+	_ = os.WriteFile(dst, []byte("{}\n{}\n"), 0o600)
+	_ = os.Chtimes(dst, later, later)
+	runLoginSh(t, home, remoteEnsureSession, "claude", "", sid)
+	if b, _ := os.ReadFile(src); string(b) != "{}\n{}\n" {
+		t.Fatalf("the default kept its older copy: %q", b)
+	}
+	// and the newer one stays where it is when the older is elsewhere
+	_ = os.WriteFile(src, []byte("{}\n"), 0o600)
+	_ = os.Chtimes(src, later.Add(-time.Hour), later.Add(-time.Hour))
+	runLoginSh(t, home, remoteEnsureSession, "claude", max, sid)
+	if b, _ := os.ReadFile(dst); string(b) != "{}\n{}\n" {
+		t.Fatalf("a newer copy was overwritten by an older one: %q", b)
+	}
+	// a new session id: nothing either
 	runLoginSh(t, home, remoteEnsureSession, "claude", max, "00000000-0000-0000-0000-000000000000")
 
 	// codex rollouts keep their dated path
