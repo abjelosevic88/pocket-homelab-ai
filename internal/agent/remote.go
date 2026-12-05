@@ -106,7 +106,10 @@ const remotePath = `PATH="$HOME/.local/bin:$HOME/bin:$HOME/.npm-global/bin:$HOME
 // session, where the keychain is unlocked (codesign, Xcode archives,
 // TestFlight uploads), not in the ssh one. Elsewhere $g is empty and the CLI
 // starts as always.
-const guiBridge = `g="$HOME/.pocket-ai/bin/pocket-gui"; { [ -S "$HOME/.pocket-ai/gui.sock" ] && [ -x "$g" ]; } || g=; `
+const guiBridge = GUIBridge
+
+// GUIBridge is guiBridge for scripts of other packages.
+const GUIBridge = `g="$HOME/.pocket-ai/bin/pocket-gui"; { [ -S "$HOME/.pocket-ai/gui.sock" ] && [ -x "$g" ]; } || g=; `
 
 // ShellQuote quotes s for a POSIX shell.
 func ShellQuote(s string) string { return shq(s) }

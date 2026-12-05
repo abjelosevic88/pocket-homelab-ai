@@ -68,7 +68,7 @@ func hostLoginKey(id int64, provider, dir string) string {
 // (agent.RemoteCodexSh). All of it in one ssh connection: the Codex folders
 // are asked while the Claude ones are.
 func hostStatusScript() string {
-	return agent.RemoteHomesSh + agent.RemoteCodexSh() + `echo "home=$HOME"
+	return agent.RemoteHomesSh + agent.RemoteCodexSh() + agent.GUIBridge + `echo "home=$HOME"
 codex=
 if command -v "$2" >/dev/null 2>&1; then codex=1; codex_ask "$2"; fi
 if p=$(command -v "$1" 2>/dev/null); then
@@ -78,7 +78,10 @@ if p=$(command -v "$1" 2>/dev/null); then
     printf 'claude_status='
     # the default as the CLI finds it (CLAUDE_CONFIG_DIR set to ~/.claude
     # would read ~/.claude/.claude.json instead of ~/.claude.json)
-    if [ $first = 1 ]; then "$p" auth status; else CLAUDE_CONFIG_DIR="$d" "$p" auth status; fi 2>/dev/null </dev/null | tr -d '\n'; echo
+    # another folder: its own sign-in, not a token the profile exports, read
+    # in the Mac's GUI session (pocket-gui) where its Keychain entry opens,
+    # as its conversations run
+    if [ $first = 1 ]; then "$p" auth status; else ${g:+"$g" run --} env CLAUDE_CODE_OAUTH_TOKEN= CLAUDE_CONFIG_DIR="$d" "$p" auth status; fi 2>/dev/null </dev/null | tr -d '\n'; echo
     first=0
   done
 else echo "claude_missing=1"; fi

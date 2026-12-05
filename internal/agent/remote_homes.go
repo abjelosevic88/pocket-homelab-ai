@@ -112,7 +112,11 @@ func HomeEnv(provider, dir string) []string {
 	case provider == "codex":
 		return []string{"CODEX_HOME=" + dir}
 	}
-	return []string{"CLAUDE_CONFIG_DIR=" + dir}
+	// A login folder signs in on its own: a CLAUDE_CODE_OAUTH_TOKEN the
+	// machine's profile exports (claude setup-token, for the default login
+	// over ssh on a Mac) would otherwise win over it, and every login there
+	// would run on that one account.
+	return []string{"CLAUDE_CODE_OAUTH_TOKEN=", "CLAUDE_CONFIG_DIR=" + dir}
 }
 
 // HomeLabel names a login folder: "claude-max" for ~/.claude-max.
