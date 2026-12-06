@@ -95,6 +95,25 @@ func (s *Server) viewPhases(ctx context.Context, p *store.Panel) *phasesView {
 	return out
 }
 
+// resumePhaseReads starts again the phase readings a restart cut off (the
+// reading runs in this process only, so the row would say "reading" for ever).
+func (s *Server) resumePhaseReads(ctx context.Context) {
+	ids, err := s.store.ReadingPhasePanels(ctx)
+	if err != nil {
+		return
+	}
+	for _, id := range ids {
+		p, err := s.store.GetPanelAny(ctx, id)
+		if err != nil {
+			continue
+		}
+		s.log.Info("phase reading resumed", "panel", id)
+		if err := s.readPhases(ctx, p, true); err != nil {
+			_ = s.store.SetPanelPhaseRead(ctx, &store.PhaseRead{PanelID: id, State: "failed", Error: "Reading the phases did not finish"})
+		}
+	}
+}
+
 func phaseReadLost(rd *store.PhaseRead) bool {
 	at, err := time.Parse(time.RFC3339Nano, rd.Updated)
 	return err == nil && time.Since(at) > phaseReadMax
@@ -303,7 +322,8 @@ func (s *Server) readPhases(ctx context.Context, p *store.Panel, force bool) err
 		phaseReadsMu.Unlock()
 		return nil
 	}
-	if rd, _ := s.store.PanelPhaseRead(ctx, p.ID); rd != nil && !force && rd.VersionN == cur.N && rd.State != "failed" {
+	// "reading" with no reader here is one a restart cut off: read it again
+	if rd, _ := s.store.PanelPhaseRead(ctx, p.ID); rd != nil && !force && rd.VersionN == cur.N && rd.State == "ready" {
 		phaseReadsMu.Unlock()
 		return nil
 	}

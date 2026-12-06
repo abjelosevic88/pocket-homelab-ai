@@ -106,7 +106,8 @@ export function PanelPhasesPane({ p, onChange }: { p: Panel; onChange: (p: Panel
     if ((ph.state === '' || ph.version_n !== cur.n) && asked.current !== cur.n) { asked.current = cur.n; void read() }
   }, [cur?.n, ph?.state, ph?.version_n, p.status]) // eslint-disable-line react-hooks/exhaustive-deps
   // while a phase's conversation works, its state is looked at again now and then
-  const live = list.some(x => x.threads.some(t => LIVE.has(t.state)))
+  // and while the phases are read (the news that it finished can be missed)
+  const live = reading || list.some(x => x.threads.some(t => LIVE.has(t.state)))
   useEffect(() => {
     if (!live) return
     const t = setInterval(() => { if (!document.hidden) api.get<Panel>(`${V1}/panels/${p.id}`).then(onChange).catch(() => {}) }, 5000)

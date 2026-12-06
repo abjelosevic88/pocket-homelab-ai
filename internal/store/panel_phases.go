@@ -227,6 +227,24 @@ func (s *Store) PanelPhaseRead(ctx context.Context, panelID string) (*PhaseRead,
 	return &r, nil
 }
 
+// ReadingPhasePanels lists the panels whose phases were being read.
+func (s *Store) ReadingPhasePanels(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT panel_id FROM panel_phase_reads WHERE state = 'reading'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SetPanelPhaseRead(ctx context.Context, r *PhaseRead) error {
 	r.Updated = Now()
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO panel_phase_reads (panel_id, version_n, state, error, updated_at) VALUES (?,?,?,?,?)

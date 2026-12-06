@@ -708,6 +708,7 @@ func (s *Server) goPanel(id string) {
 // resumePanels takes up the panels that were at work when the server stopped.
 func (s *Server) resumePanels(ctx context.Context) {
 	s.resumePanelChats(ctx)
+	s.resumePhaseReads(ctx) // phase readings cut off by the restart (panel_phases.go)
 	list, err := s.store.RunningPanels(ctx)
 	if err != nil {
 		return

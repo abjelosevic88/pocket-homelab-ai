@@ -385,6 +385,32 @@ func TestOutcomePhases(t *testing.T) {
 	if ph, _ := s.store.PanelPhase(context.Background(), id, ship); ph.Status != "started" {
 		t.Fatalf("phase not started: %+v", ph)
 	}
+	// a reading a restart cut off stays "reading" in the database with no reader:
+	// resuming after the restart reads it again
+	ctx := context.Background()
+	if err := s.store.SetPanelPhaseRead(ctx, &store.PhaseRead{PanelID: id, VersionN: v.Phases.PlanN, State: "reading"}); err != nil {
+		t.Fatal(err)
+	}
+	s.resumePhaseReads(ctx)
+	deadline = time.Now().Add(20 * time.Second)
+	for v = get(); v.Phases.State != "ready"; v = get() {
+		if v.Phases.State == "failed" || time.Now().After(deadline) {
+			t.Fatalf("resumed reading: %+v", v.Phases)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// and so does opening the tab (no force): "reading" with no reader is not taken as busy
+	if err := s.store.SetPanelPhaseRead(ctx, &store.PhaseRead{PanelID: id, VersionN: v.Phases.PlanN, State: "reading"}); err != nil {
+		t.Fatal(err)
+	}
+	c.want("POST", "/api/v1/panels/"+id+"/phases/read", nil, 200, nil)
+	deadline = time.Now().Add(20 * time.Second)
+	for v = get(); v.Phases.State != "ready"; v = get() {
+		if v.Phases.State == "failed" || time.Now().After(deadline) {
+			t.Fatalf("reading again: %+v", v.Phases)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	// a Debug panel needs the project folder (each participant gets a worktree of it)
 	c.want("POST", "/api/v1/panels", map[string]any{"kind": "debug", "question": "It crashes", "seats": []map[string]any{{"provider": "claude", "model": "default"}}}, 400, nil)
 }
