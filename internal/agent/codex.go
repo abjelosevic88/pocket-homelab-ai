@@ -350,6 +350,12 @@ func StartCodex(ctx context.Context, o Options, sink Sink) (Session, error) {
 			c.close()
 			return nil, err
 		}
+		if o.Restricted {
+			// Pocket Ask: the Pocket tools and nothing else
+			for k, v := range codexAskConfig(o.Env) {
+				config[k] = v
+			}
+		}
 		params["config"] = config
 	}
 	if o.Speed != "" {
@@ -578,6 +584,9 @@ func (s *codexSession) otherThread(params json.RawMessage) bool {
 
 // SetMode takes effect with the next turn (the policy is sent on turn/start).
 func (s *codexSession) SetMode(mode string) error {
+	if s.opts.Restricted {
+		return errors.New("Pocket Ask permissions cannot be changed")
+	}
 	s.mu.Lock()
 	s.opts.Mode = mode
 	s.mu.Unlock()
@@ -654,6 +663,19 @@ func (s *codexSession) Respond(id string, r Response) error {
 	return s.c.replyError(p.rpcID, "unsupported")
 }
 
+// refuse answers a waiting approval with no.
+func (s *codexSession) refuse(p codexPending) error {
+	switch p.method {
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+		return s.c.reply(p.rpcID, map[string]any{"decision": "decline"})
+	case "execCommandApproval", "applyPatchApproval":
+		return s.c.reply(p.rpcID, map[string]any{"decision": "denied"})
+	case "item/permissions/requestApproval":
+		return s.c.reply(p.rpcID, map[string]any{"permissions": map[string]any{}, "scope": "turn"})
+	}
+	return s.c.replyError(p.rpcID, "Pocket Ask only permits Pocket tools")
+}
+
 // request handles server→client requests: approvals and questions.
 func (s *codexSession) request(id json.RawMessage, method string, params json.RawMessage) {
 	key := "rq-" + strings.Trim(string(id), `"`)
@@ -665,6 +687,13 @@ func (s *codexSession) request(id json.RawMessage, method string, params json.Ra
 	}
 	r := Request{ID: key, Type: "permission", Status: "pending", CanAllowSession: true, Input: params}
 	pend := codexPending{rpcID: id, method: method, params: params}
+	if s.opts.Restricted && method != "item/tool/requestUserInput" && method != "mcpServer/elicitation/request" {
+		// Pocket Ask: no command, edit or wider sandbox, and no question to
+		// the person about one
+		pend.questions = nil
+		_ = s.refuse(pend)
+		return
+	}
 	switch method {
 	case "item/commandExecution/requestApproval", "execCommandApproval":
 		r.ToolName = "Shell"
@@ -1152,6 +1181,19 @@ func codexTextOnlyConfig(env []string) map[string]any {
 			config["mcp_servers."+name+".enabled"] = false
 		}
 	}
+	return config
+}
+
+// codexAskConfig locks a Pocket Ask session down to its Pocket tools: no
+// shell, web search, browser, image generation, connectors, plugins or the
+// login's own MCP servers (the sandbox is read-only on top of that).
+func codexAskConfig(env []string) map[string]any {
+	config := codexTextOnlyConfig(env)
+	for _, f := range []string{"shell_tool", "unified_exec", "browser_use", "browser_use_external", "in_app_browser", "image_generation", "plugins", "apps", "memories", "tool_suggest",
+		"code_mode_host", "multi_agent", "multi_agent_v2", "goals", "sleep_tool", "view_image"} {
+		config["features."+f] = false
+	}
+	delete(config, "mcp_servers.pocket.enabled") // a login's own "pocket" server is replaced, not turned off
 	return config
 }
 

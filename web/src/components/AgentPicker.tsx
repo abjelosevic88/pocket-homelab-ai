@@ -230,7 +230,7 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
   const accts = allowDefault || noAccount || host ? [] : accountOptions(accounts, pid, value.account_id || 0)
   const machineLogins = machineLoginOptions(useHostLogins(allowDefault || noAccount ? 0 : host, accounts), pid, value.host_home || '')
   const both = switchProvider && !ask && !allowDefault
-  const models = ask ? ASK_MODELS : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault)
+  const models = ask ? (pid === 'claude' ? ASK_MODELS : modelOptions(p, false)) : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault)
   const pickModel = (v: string) => {
     if (!both) return onChange({ model: v })
     const at = v.indexOf(':')

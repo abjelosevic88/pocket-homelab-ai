@@ -497,6 +497,9 @@ func (s *acpSession) Close() error {
 }
 
 func (s *acpSession) SetMode(mode string) error {
+	if s.opts.Restricted {
+		return errors.New("Pocket Ask permissions cannot be changed")
+	}
 	s.mu.Lock()
 	s.opts.Mode = mode
 	s.mu.Unlock()
@@ -700,7 +703,15 @@ func (s *acpSession) request(id json.RawMessage, method string, params json.RawM
 	// Pocket's own tools need no yes here: Pocket AI asks the person itself
 	// before one changes something, as with Claude Code (--allowedTools
 	// mcp__pocket__*). Antigravity asks about every MCP tool, even in Auto.
-	auto = auto || isPocketToolCall(tc)
+	pocket := isPocketToolCall(tc)
+	auto = auto || pocket
+	if s.opts.Restricted && !pocket {
+		// Pocket Ask: nothing but the Pocket tools, never a question to the
+		// person about a command, an edit or a fetch
+		s.mu.Unlock()
+		_ = s.c.reply(id, map[string]any{"outcome": acpRefusal(p.Options)})
+		return
+	}
 	if !auto {
 		s.pending[key] = acpPending{rpcID: id, options: p.Options}
 	}
@@ -1040,6 +1051,19 @@ func (s *acpSession) notify(method string, params json.RawMessage) {
 			ctxNow = &Context{Tokens: *u.Used, Window: u.Size}
 		}
 	}
+}
+
+// acpRefusal answers a permission request with its "reject" option, or
+// cancels it when the agent offers none.
+func acpRefusal(options []acpPermOption) map[string]any {
+	for _, k := range []string{"reject_once", "reject_always"} {
+		for _, o := range options {
+			if o.Kind == k {
+				return map[string]any{"outcome": "selected", "optionId": o.OptionID}
+			}
+		}
+	}
+	return map[string]any{"outcome": "cancelled"}
 }
 
 // isPocketToolCall: the tool is one of the Pocket tools Pocket AI hands the

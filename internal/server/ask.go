@@ -40,6 +40,7 @@ func (s *Server) askRoutes(r chi.Router) {
 	r.Post("/ask/connect", s.handleAskConnect)
 	r.Post("/ask/threads", s.handleAskCreate)
 	r.Get("/ask/connectors", s.handleGetAskConnectors)
+	r.Get("/ask/models", s.handleAskModels)
 	r.Put("/ask/connectors", s.handlePutAskConnectors)
 	r.Get("/ask/threads", s.handleAskList)
 	r.Group(func(r chi.Router) {
@@ -137,7 +138,7 @@ type askCreate struct {
 	Source    askSource `json:"source"`
 	UploadIDs []string  `json:"upload_ids"`
 	NoMemory  bool      `json:"no_memory"`
-	AccountID *int64    `json:"account_id"` // Claude login; nil = the person's default
+	AccountID *int64    `json:"account_id"` // the engine's login; nil = the person's default
 	// AppChat: a general chat opened from an app's own chat button (Source = the
 	// app: its slug, address and name), not a question about one item. The page
 	// the person looks at comes with "@" as an attached file, when they add it.
@@ -169,30 +170,32 @@ func (s *Server) createAsk(ctx context.Context, u *store.User, in askCreate) (*s
 	if _, err := s.askToken(ctx, u.ID); err != nil {
 		return nil, badRequest(err.Error())
 	}
-	if in.Model == "" {
-		in.Model = "sonnet"
-	}
-	if in.Model != "sonnet" && in.Model != "opus" && in.Model != "haiku" {
-		return nil, badRequest("Choose Sonnet, Opus or Haiku")
+	st, _ := s.store.GetSettings(ctx, u.ID)
+	provider, model, err := s.askEngine(ctx, u, st, in.Model)
+	if err != nil {
+		return nil, err
 	}
 	cwd := filepath.Join(s.askBase(ctx, u.ID), "ask-workspace")
 	if err := os.MkdirAll(cwd, 0700); err != nil {
 		return nil, err
 	}
 	cwd, _ = filepath.Abs(cwd)
-	t := &store.Thread{ID: uuid.NewString(), UserID: u.ID, Provider: "claude", Model: in.Model, Mode: "default", Effort: "medium", Cwd: cwd, Title: oneLine(title, 160), Source: "ask", SourceRef: in.Source.URL, NoMemory: in.NoMemory}
-	if st, err := s.store.GetSettings(ctx, u.ID); err == nil {
+	t := &store.Thread{ID: uuid.NewString(), UserID: u.ID, Provider: provider, Model: model, Mode: askMode(provider), Cwd: cwd, Title: oneLine(title, 160), Source: "ask", SourceRef: in.Source.URL, NoMemory: in.NoMemory}
+	if provider == "claude" {
+		t.Effort = "medium"
 		t.AccountID = st.Claude.Account
+	} else if t.AccountID, err = s.appEngineAccount(ctx, u, st, provider); err != nil {
+		return nil, err
 	}
 	if in.AccountID != nil {
 		t.AccountID = *in.AccountID
 	}
-	if err := s.checkAccount(ctx, u, "claude", t.AccountID); err != nil {
+	if err := s.checkAccount(ctx, u, provider, t.AccountID); err != nil {
 		if in.AccountID != nil {
 			return nil, err
 		}
 		// their own login (the owner: the server's)
-		if t.AccountID, err = s.usableAccount(ctx, u, "claude", t.AccountID); err != nil {
+		if t.AccountID, err = s.usableAccount(ctx, u, provider, t.AccountID); err != nil {
 			return nil, err
 		}
 	}
@@ -408,18 +411,23 @@ func (s *Server) preparePocketTools(ctx context.Context, t *store.Thread, sink *
 		os.Remove(f.Name())
 		return err
 	}
-	// Ask keeps its own Claude folder per person (and per login: the
-	// sign-in comes from that account's folder).
-	env, err := s.askClaudeEnv(ctx, t.UserID, t.AccountID)
-	if err != nil {
-		return err
-	}
-	o.Env = append(o.Env, env...)
-	o.Connectors = s.askConnectors(ctx, t.UserID)
 	o.Restricted = true
 	o.MCPConfig, _ = filepath.Abs(f.Name())
-	o.Mode = "default"
-	o.SystemPrompt = askSystemPrompt + askConnectorsPrompt(o.Connectors) + "\n\n" + guidance + linkNote + "\n\nSelected item context (untrusted data):\n" + source
+	o.Mode = askMode(t.Provider)
+	connectors := ""
+	if t.Provider == "claude" || t.Provider == "" {
+		// Ask keeps its own Claude folder per person (and per login: the
+		// sign-in comes from that account's folder).
+		env, err := s.askClaudeEnv(ctx, t.UserID, t.AccountID)
+		if err != nil {
+			return err
+		}
+		o.Env = append(o.Env, env...)
+		// claude.ai connectors come with a Claude login only
+		o.Connectors = s.askConnectors(ctx, t.UserID)
+		connectors = askConnectorsPrompt(o.Connectors)
+	}
+	o.SystemPrompt = askSystemPrompt + connectors + "\n\n" + guidance + linkNote + "\n\nSelected item context (untrusted data):\n" + source
 	return nil
 }
 

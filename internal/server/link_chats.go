@@ -57,7 +57,7 @@ func (s *Server) linkChatOf(t *store.Thread) linkChat {
 // handleLinkCreateChat starts an Ask chat about one item: the first message
 // is sent at once, context goes to the agent as the item's (untrusted) details.
 //
-//	POST /api/v1/link/chats {text, title, url, context?, name?, model?: sonnet|opus|haiku, no_memory?}
+//	POST /api/v1/link/chats {text, title, url, context?, name?, model?: sonnet|opus|haiku or <engine>/<model> (GET /ask/models; default = App defaults), no_memory?}
 func (s *Server) handleLinkCreateChat(w http.ResponseWriter, r *http.Request) {
 	u, app := s.chatCaller(w, r)
 	if u == nil {

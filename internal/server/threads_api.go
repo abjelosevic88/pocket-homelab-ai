@@ -652,6 +652,10 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	movedTo := ""
+	if in.Provider != nil && *in.Provider != t.Provider && t.Source == "ask" {
+		writeErr(w, 400, "An Ask chat keeps its engine: start a new one with the other model")
+		return
+	}
 	if in.Provider != nil && *in.Provider != t.Provider {
 		if !s.requireRun(w, r) {
 			return
@@ -668,8 +672,8 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Ask uses fixed permissions")
 		return
 	}
-	if t.Source == "ask" && in.Model != nil && *in.Model != "sonnet" && *in.Model != "opus" && *in.Model != "haiku" {
-		writeErr(w, 400, "Choose Sonnet, Opus or Haiku")
+	if t.Source == "ask" && in.Model != nil && !askModelOK(t.Provider, *in.Model) {
+		writeErr(w, 400, "Choose one of "+engineName(t.Provider)+"'s models")
 		return
 	}
 	switched := ""
