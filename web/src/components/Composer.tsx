@@ -143,22 +143,29 @@ export interface PocketItem { app: string; id: string; title: string; subtitle?:
 const itemCache = new Map<string, { at: number; items: PocketItem[] }>()
 
 /** Searches one app as the person types after "#" (debounced, cached a minute); null while looking. */
-function usePocketItems(app: string | null, q: string): PocketItem[] | null {
+function usePocketItems(app: string | null, q: string): { items: PocketItem[] | null; failed: string } {
   const key = app === null ? '' : app + '\n' + q.trim().toLowerCase()
   const cached = () => { const c = itemCache.get(key); return c && Date.now() - c.at < 60_000 ? c.items : null }
-  const [got, setGot] = useState<{ key: string; items: PocketItem[] } | null>(null)
+  const [got, setGot] = useState<{ key: string; items: PocketItem[]; failed: string } | null>(null)
   useEffect(() => {
     if (!app || cached()) return
     let live = true
     const timer = setTimeout(() => {
       api.get<{ items: PocketItem[] }>(`${V1}/pocket/items?app=${encodeURIComponent(app)}&q=${encodeURIComponent(q.trim())}`)
-        .then(r => r.items || []).catch(() => [] as PocketItem[])
-        .then(items => { itemCache.set(key, { at: Date.now(), items }); if (live) setGot({ key, items }) })
+        .then(r => {
+          const items = r.items || []
+          itemCache.set(key, { at: Date.now(), items })
+          if (live) setGot({ key, items, failed: '' })
+        })
+        // a failed search is not "nothing found", and is not kept: the next keystroke asks again
+        .catch((e: unknown) => { if (live) setGot({ key, items: [], failed: e instanceof Error && e.message ? e.message : 'Could not search it just now' }) })
     }, 250)
     return () => { live = false; clearTimeout(timer) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!app) return null
-  return cached() ?? (got?.key === key ? got.items : null)
+  if (!app) return { items: null, failed: '' }
+  const c = cached()
+  if (c) return { items: c, failed: '' }
+  return got?.key === key ? { items: got.items, failed: got.failed } : { items: null, failed: '' }
 }
 
 /** What a picked item becomes in the message: a link the agent can follow (ids are in it), else title + id. */
@@ -491,7 +498,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
   const atQ = atMatch && before !== atShut ? atMatch[2].toLowerCase() : null
   const { apps, off: appsOff } = useMentionApps(atQ !== null || hashMatch !== null)
   const hashApp = hashMatch && apps ? apps.find(a => a.slug === hashMatch[2].toLowerCase()) ?? null : null
-  const found = usePocketItems(hashApp?.slug ?? null, hashMatch?.[3] ?? '')
+  const { items: found, failed: foundFailed } = usePocketItems(hashApp?.slug ?? null, hashMatch?.[3] ?? '')
   useEffect(() => {
     if (atQ === null || !parentTabs) { setCtx(null); return } // asked again next time: the page's items change
     let live = true
@@ -735,7 +742,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
               {appsOff?.url && <a className="btn sm" href={appsOff.url} target="_blank" rel="noreferrer" onMouseDown={e => e.preventDefault()}>Turn on<Icon name="external" size={12} /></a>}
             </div>
           </>}
-          {hashApp && found?.length === 0 && <div className="slash-row muted">{hashMatch?.[3].trim() ? `Nothing in ${hashApp.name} matches “${hashMatch[3].trim()}”` : `Type to search ${hashApp.name}`}</div>}
+          {hashApp && found?.length === 0 && <div className="slash-row muted">{foundFailed ? foundFailed : hashMatch?.[3].trim() ? `Nothing in ${hashApp.name} matches “${hashMatch[3].trim()}”` : `Type to search ${hashApp.name}`}</div>}
         </div>
       )}
       <textarea {...noGrammarly} ref={ta} rows={big ? 3 : 1} value={text} disabled={disabled} placeholder={placeholder} aria-label="Message"

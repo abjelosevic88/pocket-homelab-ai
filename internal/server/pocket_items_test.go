@@ -74,3 +74,15 @@ func TestWithNewToolsKeepsSessionTools(t *testing.T) {
 		t.Fatal("no fresh list should keep the session's")
 	}
 }
+
+func TestAllFailedOnlyWhenEverySearchFailed(t *testing.T) {
+	if allFailed(nil) {
+		t.Fatal("no searches is not a failure")
+	}
+	if allFailed([]appSection{{Tool: "pocket_voice_memos", Error: "x"}, {Tool: "pocket_voice_search"}}) {
+		t.Fatal("one search read: not failed")
+	}
+	if !allFailed([]appSection{{Tool: "pocket_voice_memos", Error: "x"}, {Tool: "pocket_voice_search", Error: "x"}}) {
+		t.Fatal("every search failed")
+	}
+}

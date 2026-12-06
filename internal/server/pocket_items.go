@@ -80,7 +80,24 @@ func (s *Server) handlePocketItems(w http.ResponseWriter, r *http.Request) {
 	}
 	res, _ := s.appSearch(r.Context(), me(r), "", cat, searchInput{Query: q, Apps: apps}).(map[string]any)
 	sections, _ := res["sections"].([]appSection)
-	writeJSON(w, 200, map[string]any{"items": append(own, pocketItems(sections, apps, per)...)})
+	items := pocketItems(sections, apps, per)
+	// "@voice #daily": when the app's search could not be read at all, say so
+	// rather than "nothing matches" (a too-large answer used to look empty)
+	if app != "" && len(items) == 0 && allFailed(sections) {
+		writeErr(w, 502, "Could not search Pocket "+app+" just now")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": append(own, items...)})
+}
+
+// allFailed: there were searches and none of them could be read.
+func allFailed(sections []appSection) bool {
+	for _, sec := range sections {
+		if sec.Error == "" {
+			return false
+		}
+	}
+	return len(sections) > 0
 }
 
 func pocketItems(sections []appSection, order []string, per int) []pocketItem {
