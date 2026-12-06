@@ -56,6 +56,9 @@ func testServer(t *testing.T) (*Server, http.Handler, string) {
 	if err := s.Bootstrap(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// the provider warm-up must not land after a test sets s.provList, nor
+	// write into root while TempDir cleans it up
+	<-s.provWarm
 	return s, s.Router(), root
 }
 

@@ -58,7 +58,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		PhasesModel         *string                        `json:"phases_model"`
 		PhasesEffort        *string                        `json:"phases_effort"`
 		AppAccount          *int64                         `json:"app_account_id"`
-		AppModels           map[string]string              `json:"app_models"` // only the apps named change; "" = the default for all apps
+		AppModels           map[string]string              `json:"app_models"`   // only the apps named change; "" = the default for all apps
 		AppAccounts         map[string]int64               `json:"app_accounts"` // another engine's login for apps; -1 = its chat default
 		DefaultProvider     *string                        `json:"default_provider"`
 		DefaultCwd          *string                        `json:"default_cwd"`

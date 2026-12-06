@@ -74,7 +74,8 @@ type Server struct {
 	provMu   sync.Mutex
 	provList []agent.Provider
 	provAt   time.Time
-	provBins string // where the CLIs pointed when last asked (cliTargets)
+	provBins string        // where the CLIs pointed when last asked (cliTargets)
+	provWarm chan struct{} // closed when Bootstrap's first provider probe is done (tests wait for it)
 
 	inferenceSlots      chan struct{}
 	inferenceModelsMu   sync.Mutex
@@ -184,8 +185,12 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	go s.planSweeper(ctx)   // plans that run by themselves (panel_plan_run.go)
 	go s.autoTitleLoop(ctx) // short names for threads still called after their first message (autotitle.go)
 	_, _ = s.store.DB.ExecContext(ctx, `UPDATE app_calls SET status=CASE WHEN status='pending' THEN 'denied' WHEN is_write=1 THEN 'unknown' ELSE 'interrupted' END WHERE status IN ('running','pending')`)
-	go agent.WarmSessions(s.homes(ctx))    // first parse of every session file takes a while
-	go func() { s.providers(ctx, true) }() // warm the provider cache
+	go agent.WarmSessions(s.homes(ctx)) // first parse of every session file takes a while
+	s.provWarm = make(chan struct{})
+	go func() { // warm the provider cache
+		defer close(s.provWarm)
+		s.providers(ctx, true)
+	}()
 	if s.core.Configured() {
 		go s.coreLoop(ctx)
 		go s.selfUpdateLoop(ctx) // updates when Pocket Core says so (selfupdate.go)
