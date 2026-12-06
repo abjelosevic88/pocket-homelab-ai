@@ -275,7 +275,8 @@ Code), with the engine in front of the id and name: `codex/gpt-5.5`, “Codex ·
 GPT-5.5”. Send such an id as `model` to use it for one request; apps that already
 store a model id and show this list need no change. Which model a request gets:
 the `model` the app sends, else the person's default for that app (Settings →
-App defaults → Per app, keyed by the calling app's Core slug), else their default
+App defaults → Per app, keyed by the calling app's Core slug; it lists every app
+with a text-generation link, from Core 0.61.0's `GET /api/v1/links/incoming`), else their default
 for all apps, else the Claude default. Another engine runs on the login the
 person's new chats with it use, once, in an empty temporary folder: Codex in an
 ephemeral read-only thread with web search, connectors and its MCP servers off;

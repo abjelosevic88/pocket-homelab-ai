@@ -345,6 +345,8 @@ func (s *Server) handleAppModels(w http.ResponseWriter, r *http.Request) {
 		Slug  string `json:"slug"`
 		Name  string `json:"name"`
 		Model string `json:"model"` // "" = the default for all apps
+		// Off: why the app cannot ask yet (its link in Core is off); "" = it can
+		Off string `json:"off,omitempty"`
 	}
 	out := struct {
 		core.InferenceModels
@@ -369,12 +371,26 @@ func (s *Server) handleAppModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.ClaudeMissing = !slices.ContainsFunc(models, func(m inferenceModel) bool { return m.provider == "claude" })
-	for slug, name := range st.AppSeen {
-		out.Apps = append(out.Apps, appView{Slug: slug, Name: name, Model: st.AppModels[slug]})
+	// every app with a text-generation link to Pocket AI (Core), then the
+	// ones that asked before Core could say, then ones with a saved default
+	listed := map[string]bool{}
+	for _, a := range s.inferenceLinkedApps(r.Context(), u) {
+		if validAppSlug(a.App) && !listed[a.App] {
+			v := appView{Slug: a.App, Name: firstNonEmpty(a.Name, st.AppSeen[a.App], a.App), Model: st.AppModels[a.App]}
+			if !a.On {
+				v.Off = firstNonEmpty(a.Detail, "its Pocket AI link is off in Pocket Core")
+			}
+			out.Apps, listed[a.App] = append(out.Apps, v), true
+		}
 	}
-	for slug, model := range st.AppModels { // chosen before the app asked from here
-		if _, seen := st.AppSeen[slug]; !seen && model != "" {
-			out.Apps = append(out.Apps, appView{Slug: slug, Name: slug, Model: model})
+	for slug, name := range st.AppSeen {
+		if !listed[slug] {
+			out.Apps, listed[slug] = append(out.Apps, appView{Slug: slug, Name: name, Model: st.AppModels[slug]}), true
+		}
+	}
+	for slug, model := range st.AppModels {
+		if !listed[slug] && model != "" {
+			out.Apps, listed[slug] = append(out.Apps, appView{Slug: slug, Name: slug, Model: model}), true
 		}
 	}
 	sort.Slice(out.Apps, func(i, j int) bool { return strings.ToLower(out.Apps[i].Name) < strings.ToLower(out.Apps[j].Name) })

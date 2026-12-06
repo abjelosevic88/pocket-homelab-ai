@@ -15,7 +15,7 @@ interface ModelCatalog {
   engines: Record<string, string>
   claude_missing: boolean
   /** apps that asked Pocket AI for text, with their own default ('' = the one for all apps) */
-  apps: { slug: string; name: string; model: string }[]
+  apps: { slug: string; name: string; model: string; off?: string }[]
   default_effort: string
   default_model: string
   default_name: string
@@ -141,9 +141,9 @@ export function AppDefaultsTab() {
           <p className="muted small">Logins are added under <Link to="/settings/machines">Machines</Link>. “Follow Claude default” follows the model there; when no specific model is selected, connected apps use Sonnet.</p>
         </div>
       </Section>
-      <Section title="Per app" sub="A different default for one app. Apps appear here after they first ask Pocket AI for text.">
+      <Section title="Per app" sub="Give one app its own model. Every app with a Pocket AI link in Pocket Core is listed.">
         {!catalog?.apps?.length
-          ? <p className="muted small">{loading ? 'Loading…' : 'No app has asked yet.'}</p>
+          ? <p className="muted small">{loading ? 'Loading…' : 'No app is linked to Pocket AI yet. Apps that generate text ask for the link when they connect to Pocket Core.'}</p>
           : <div className="stack">
             {catalog.apps.map(app => {
               const cur = settings.app_models?.[app.slug] ?? app.model ?? ''
@@ -158,6 +158,7 @@ export function AppDefaultsTab() {
                   setSaving(true)
                   try { await save({ app_models: { ...(settings.app_models || {}), [app.slug]: model } }, model ? `${app.name} now uses ${models.find(m => m.id === model)?.name || model}` : `${app.name} follows the default for all apps`) } finally { setSaving(false) }
                 }} />
+                {app.off && <span className="help">Can’t ask yet: {app.off.charAt(0).toLowerCase() + app.off.slice(1)}. Switch its Pocket AI link on in Pocket Core → Links.</span>}
               </div>
             })}
             <span className="help">A model chosen inside the app itself still wins over this.</span>

@@ -37,6 +37,15 @@ func TestInferenceOtherEngines(t *testing.T) {
 	s, h, root := testServer(t)
 	personal, user := person(t, s, h, "engines@example.test", "admin", true)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/links/incoming" { // the apps linked to Pocket AI (Core 0.61.0)
+			if r.Header.Get("Authorization") != "Bearer app" || r.URL.Query().Get("scope") != core.InferenceScope || r.URL.Query().Get("user") != "engines@example.test" {
+				w.WriteHeader(403)
+				return
+			}
+			json.NewEncoder(w).Encode([]map[string]any{{"app": "bookshelf", "name": "Pocket Bookshelf", "on": true},
+				{"app": "money", "name": "Pocket Money", "on": false, "detail": "Switched off"}})
+			return
+		}
 		var input struct {
 			Token string `json:"token"`
 		}
@@ -50,6 +59,7 @@ func TestInferenceOtherEngines(t *testing.T) {
 	}))
 	defer upstream.Close()
 	s.core = core.New(upstream.URL, core.Options{DB: s.store.DB, Token: "app"})
+	s.cfg.CoreURL = upstream.URL
 
 	claude := filepath.Join(root, "fake-claude")
 	if err := os.WriteFile(claude, []byte(`#!/usr/bin/env python3
@@ -128,7 +138,9 @@ for line in sys.stdin:
 
 	// the apps that asked are offered a default of their own
 	code, body = personal.do("GET", "/api/v1/settings/app-models", "", nil)
-	if code != 200 || !strings.Contains(string(body), `{"slug":"flows","name":"Pocket Flows","model":""}`) || !strings.Contains(string(body), `"codex/gpt-5.5":"codex"`) {
+	// Core's linked apps come first, before they ever asked; one whose link is off says so
+	if code != 200 || !strings.Contains(string(body), `{"slug":"flows","name":"Pocket Flows","model":""}`) || !strings.Contains(string(body), `"codex/gpt-5.5":"codex"`) ||
+		!strings.Contains(string(body), `{"slug":"bookshelf","name":"Pocket Bookshelf","model":""}`) || !strings.Contains(string(body), `{"slug":"money","name":"Pocket Money","model":"","off":"Switched off"}`) {
 		t.Fatalf("app defaults catalog: %d %s", code, body)
 	}
 	code, body = personal.do("PUT", "/api/v1/settings", "application/json", []byte(`{"app_models":{"flows":"codex/gpt-5.5"}}`))

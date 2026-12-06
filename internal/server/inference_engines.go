@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
@@ -136,4 +138,28 @@ func (s *Server) engineOptions(ctx context.Context, u *store.User, st store.Sett
 		o.LoginDir = s.acpLoginDir(ctx, provider, id)
 	}
 	return o, nil
+}
+
+type linkedApp struct {
+	App    string `json:"app"`
+	Name   string `json:"name"`
+	On     bool   `json:"on"`
+	Detail string `json:"detail"`
+}
+
+// inferenceLinkedApps asks Core which apps have a text-generation link to
+// Pocket AI and whether each is on for the person (Core 0.61.0
+// /links/incoming). Nil when Core is not there or is older: Settings then
+// lists only the apps that asked.
+func (s *Server) inferenceLinkedApps(ctx context.Context, u *store.User) []linkedApp {
+	if u == nil || u.Email == "" || !s.core.Configured() || s.core.Token() == "" {
+		return nil
+	}
+	var rows []linkedApp
+	q := url.Values{"user": {u.Email}, "scope": {core.InferenceScope}}
+	if _, err := s.coreJSON(ctx, http.MethodGet, "/api/v1/links/incoming?"+q.Encode(), nil, &rows); err != nil {
+		s.log.Debug("apps linked to Pocket AI", "err", err)
+		return nil
+	}
+	return rows
 }
