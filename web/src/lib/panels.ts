@@ -91,6 +91,8 @@ export interface PanelDraft {
   kind?: string; question?: string; material?: string; fromThreadId?: string; cwd?: string; hostId?: number
   /** prepared by another app (link_panels.go): the panel takes its id, so the app finds it */
   draftId?: string; title?: string; app?: string
+  /** started from what another panel came to (Refine…): that panel's title, said at the top of the sheet */
+  fromPanel?: string
   /** "Change and run again": the panel whose settings, participants and pictures the sheet starts from */
   again?: Panel
 }
@@ -102,6 +104,19 @@ export const againDraft = (p: Panel): PanelDraft => ({
   fromThreadId: p.from_title ? p.from_thread_id : undefined,
   cwd: p.spec.cwd || undefined, hostId: p.spec.host_id || undefined,
 })
+
+/** The start sheet set up to Refine what a panel came to (its plan, summary or current version):
+ *  kind Refine, that text as the material (it becomes v1), the person's default models. */
+export const refineDraft = (p: Panel, text: string): PanelDraft => {
+  const name = (p.title || 'this').replace(/^[^:]{1,24}: /, '')
+  const asked = (p.question || '').trim()
+  const was = asked.length > 600 ? asked.slice(0, 600).trimEnd() + '…' : asked
+  return {
+    kind: 'refine', material: text, fromPanel: p.title || p.spec.kind_name, title: `Refine: ${name}`.slice(0, 140),
+    question: 'Refine this: judge it, improve it, and judge the improved version.' + (was ? `\n\nIt was written for: ${was}` : ''),
+    cwd: p.spec.cwd || undefined, hostId: p.spec.host_id || undefined,
+  }
+}
 
 /** Ask the shell to open the start sheet. */
 export const OPEN_PANEL = 'pai:panel-new'

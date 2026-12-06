@@ -501,6 +501,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
     </>}>
       {err ? <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div> : !opts ? <Loading /> : (
         <div className="stack">
+          {draft.fromPanel && !draft.draftId && <div className="callout"><Icon name="info" size={15} /><span>From the panel <b>{draft.fromPanel}</b>: what it came to is the material. Check the question and who takes part (your default line-up), then Start. Nothing runs before that.</span></div>}
           {draft.draftId && <div className="callout"><Icon name="info" size={15} /><span>Prepared by {draft.app ? `Pocket ${draft.app.charAt(0).toUpperCase()}${draft.app.slice(1)}` : 'another app'}{draft.title ? <>: <b>{draft.title}</b></> : null}. Check the question and the background, choose who takes part, then Start. Nothing runs before that.</span></div>}
           <div className="stack tight">
             <div className="pn-kinds">

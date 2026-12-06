@@ -138,8 +138,8 @@ body.pn-dragging { cursor: col-resize; user-select: none; }
 .pn-q { white-space: pre-wrap; line-height: 1.55; }
 .pn-outcome { padding: 14px 18px 16px; border: 1px solid var(--accent); border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
 .pn-outcome.writing { border-style: dashed; }
-.pn-outcome-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--accent-ink); }
-.pn-outcome-h b { color: var(--text); font-size: 14.5px; }
+.pn-outcome-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 6px; margin-bottom: 8px; color: var(--accent-ink); }
+.pn-outcome-h b { color: var(--text); font-size: 14.5px; flex: 1 0 auto; }
 .pn-by { display: inline-flex; align-items: center; gap: 4px; }
 .pn-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
 .pn-tabs::-webkit-scrollbar { display: none; }
