@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { useApp } from '../../lib/app-context'
 import { api, V1 } from '../../lib/api'
 import { Select } from '../../components/Select'
-import { accountName, accountNote } from '../../components/AgentPicker'
+import { accountName, accountNote, accountOptions as engineAccountOptions } from '../../components/AgentPicker'
+import type { ProviderId } from '../../lib/types'
 import { Loading } from '../../components/ui'
 import { Section, useSaveSettings } from './common'
 
@@ -74,20 +75,19 @@ export function AppDefaultsTab() {
     })),
     ...(appAccount >= 0 && !claudeAccounts.some(a => a.id === appAccount) ? [{ value: String(appAccount), label: 'Unavailable account' }] : []),
   ]
-  const engineOf = (id: string) => catalog?.engines?.[id] || 'claude'
+  const engineOf = (id: string) => catalog?.engines?.[id] || (id.includes('/') ? id.split('/')[0] : 'claude')
+  const engine = value ? engineOf(value) : 'claude'
+  const engineLabel = ENGINE_NAMES[engine] || engine
+  const engineAccounts = accounts.filter(a => a.provider === engine)
+  const engineChatAccount = (engine === 'codex' ? settings.codex?.account_id : settings.agents?.[engine as keyof NonNullable<typeof settings.agents>]?.account_id) || 0
+  const engineAccount = settings.app_accounts?.[engine] ?? -1
+  const engineChoices = engine === 'claude' ? [] : engineAccountOptions(accounts, engine as ProviderId, engineAccount >= 0 ? engineAccount : engineChatAccount)
+  const engineAcctName = (id: number) => { const a = engineAccounts.find(x => x.id === id); return a ? accountName(a, engineAccounts) : id === 0 ? `${engineLabel}’s own sign-in on this server` : 'Unavailable login' }
   const current = value ? models.find(m => m.id === value)?.name || value : catalog?.claude_default_name
   return (
     <div className="stack loose">
       <Section title="Connected apps" sub="Your default for text generation in connected apps: Ask AI in Flows, Money, Day, Travel, Bookshelf and more. Claude unless you pick another engine.">
         <div className="stack">
-          <div className="field">
-            <span className="label">Account for apps</span>
-            <Select label="Account for apps" value={String(appAccount)} options={accountOptions} disabled={saving} onChange={async id => {
-              setSaving(true)
-              try { await save({ app_account_id: Number(id) }, 'App account saved') } finally { setSaving(false) }
-            }} />
-            <span className="help">The Claude subscription connected apps use for Claude models: text generation, and conversations they start (e.g. Projects) unless the app picks a login itself. Separate from the one your chats use.</span>
-          </div>
           <div className="field">
             <span className="label">Default model for apps</span>
             <Select label="Default model for apps" value={value} options={options} searchable={options.length > 8} disabled={loading || saving} onChange={async model => {
@@ -98,8 +98,21 @@ export function AppDefaultsTab() {
               } finally { setSaving(false) }
             }} />
             <span className="help">Changes save automatically and apply to your next request in any app set to “Use Pocket AI default”. A default for one app below, or a model selected in the app itself, takes precedence.</span>
-            <span className="help">Besides Claude you can pick Codex, Gemini CLI, OpenCode, Antigravity or Qwen Code models, when they are installed and signed in (Settings → Agents). They run on the login your new chats with them use, with no tools; Claude remains the default.</span>
+            <span className="help">Besides Claude you can pick Codex, Gemini CLI, OpenCode, Antigravity or Qwen Code models, when they are installed and signed in (Settings → Agents). They run with no tools, on the login chosen below; Claude remains the default.</span>
           </div>
+          {engine !== 'claude' && <div className="field">
+            <span className="label">{engineLabel} login for apps</span>
+            {engineChoices.length
+              ? <Select label={`${engineLabel} login for apps`} value={String(engineAccount)} options={[
+                  { value: '-1', label: `Same as your ${engineLabel} chats · ${engineAcctName(engineChatAccount)}` },
+                  ...engineChoices.map(o => ({ ...o, value: String(o.value) })),
+                ]} disabled={saving} onChange={async id => {
+                  setSaving(true)
+                  try { await save({ app_accounts: { ...(settings.app_accounts || {}), [engine]: Number(id) } }, `${engineLabel} login for apps saved`) } finally { setSaving(false) }
+                }} />
+              : <span className="small">{engineAcctName(engineChatAccount)}</span>}
+            <span className="help">The {engineLabel} login this model runs on for apps (and for any app set to an {engineLabel} model). {engineChoices.length ? 'By default the one your new chats with it use.' : `${engineLabel} has one login here; add more under Machines.`}</span>
+          </div>}
           <div className="field">
             <span className="label">Effort level for apps</span>
             <Select label="Effort level for apps" value={effort} options={effortOptions} disabled={loading || saving || !catalog || !efforts.length} onChange={async level => {
@@ -110,6 +123,14 @@ export function AppDefaultsTab() {
             {!loading && catalog && !efforts.length && <span className="help">This model does not offer an effort setting.</span>}
             {unsupported && <span className="help" role="status">Your saved effort is not supported by this model; Automatic applies.</span>}
             <span className="help">Applies across connected apps, including apps with their own model choice. Unsupported levels use Automatic. Changing the default model resets an unsupported effort to Automatic.</span>
+          </div>
+          <div className="field">
+            <span className="label">Claude login for apps</span>
+            <Select label="Claude login for apps" value={String(appAccount)} options={accountOptions} disabled={saving} onChange={async id => {
+              setSaving(true)
+              try { await save({ app_account_id: Number(id) }, 'App account saved') } finally { setSaving(false) }
+            }} />
+            <span className="help">{engine === 'claude' ? 'The Claude subscription connected apps use' : 'Still used for Claude'}: Claude models in apps, conversations apps start (e.g. Projects) unless the app picks a login itself, and reading a plan’s phases. Separate from the one your chats use.</span>
           </div>
           {loading && <p className="muted small" role="status">Loading models…</p>}
           {!loading && catalog?.claude_missing && <p className="muted small" role="status">Your Claude account’s models did not load; only other engines are listed.</p>}

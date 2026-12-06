@@ -163,6 +163,19 @@ for line in sys.stdin:
 	if len(st.AppModels) != 0 || st.AppSeen["money"] != "Pocket Money" || st.AppSeen["flows"] != "Pocket Flows" {
 		t.Fatalf("stored: %+v %+v", st.AppModels, st.AppSeen)
 	}
+	// another engine's login for apps is its own setting; Claude's stays app_account_id
+	if code, body := personal.do("PUT", "/api/v1/settings", "application/json", []byte(`{"app_accounts":{"codex":0}}`)); code != 200 || !strings.Contains(string(body), `"app_accounts":{"codex":0}`) {
+		t.Fatalf("save codex login for apps: %d %s", code, body)
+	}
+	ask(flows, `{"prompt":"hi","model":"codex/gpt-5.5"}`, `"text":"from codex gpt-5.5`)
+	for _, bad := range []string{`{"app_accounts":{"claude":0}}`, `{"app_accounts":{"codex":999}}`, `{"app_accounts":{"nope":0}}`} {
+		if code, body := personal.do("PUT", "/api/v1/settings", "application/json", []byte(bad)); code != 400 {
+			t.Fatalf("accepted %s: %d %s", bad, code, body)
+		}
+	}
+	if code, body := personal.do("PUT", "/api/v1/settings", "application/json", []byte(`{"app_accounts":{"codex":-1}}`)); code != 200 || !strings.Contains(string(body), `"app_accounts":{}`) {
+		t.Fatalf("follow chat login: %d %s", code, body)
+	}
 	// side questions run on Claude even when apps default to another engine
 	st.AppModel = "codex/gpt-5.5"
 	if got := appClaudeModel(st); got != "sonnet" {

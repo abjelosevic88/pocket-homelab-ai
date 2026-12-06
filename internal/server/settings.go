@@ -59,6 +59,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		PhasesEffort        *string                        `json:"phases_effort"`
 		AppAccount          *int64                         `json:"app_account_id"`
 		AppModels           map[string]string              `json:"app_models"` // only the apps named change; "" = the default for all apps
+		AppAccounts         map[string]int64               `json:"app_accounts"` // another engine's login for apps; -1 = its chat default
 		DefaultProvider     *string                        `json:"default_provider"`
 		DefaultCwd          *string                        `json:"default_cwd"`
 		Claude              *store.AgentDefaults           `json:"claude"`
@@ -212,6 +213,24 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			// A model change must not leave an incompatible default behind.
 			st.AppEffort = ""
 		}
+	}
+	for provider, id := range in.AppAccounts {
+		if provider == "claude" || !agent.KnownProvider(provider) || id < -1 {
+			writeErr(w, 400, "that account is not available")
+			return
+		}
+		if st.AppAccounts == nil {
+			st.AppAccounts = map[string]int64{}
+		}
+		if id == -1 {
+			delete(st.AppAccounts, provider)
+			continue
+		}
+		if err := s.checkAccount(ctx, u, provider, id); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		st.AppAccounts[provider] = id
 	}
 	if len(in.AppModels) > 0 {
 		if st.AppModels == nil {

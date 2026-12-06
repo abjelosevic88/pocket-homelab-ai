@@ -162,6 +162,8 @@ export interface Settings {
   app_model: string
   /** a default for one connected app (Core slug → model id); missing = app_model */
   app_models?: Record<string, string>
+  /** another engine's login for apps (provider → account id); missing = its chat default */
+  app_accounts?: Record<string, number>
   /** the Claude model that reads a plan's phases ('' = Sonnet) */
   phases_model?: string
   /** its effort level ('' = medium) */

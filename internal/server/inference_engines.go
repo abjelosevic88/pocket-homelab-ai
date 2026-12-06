@@ -84,7 +84,7 @@ func (s *Server) engineModels(ctx context.Context, u *store.User, st store.Setti
 		if p.ID == "claude" || !p.Available {
 			continue
 		}
-		if _, err := s.usableAccount(ctx, u, p.ID, st.For(p.ID).Account); err != nil {
+		if _, err := s.appEngineAccount(ctx, u, st, p.ID); err != nil {
 			continue
 		}
 		added := 0
@@ -112,10 +112,19 @@ func (s *Server) engineModels(ctx context.Context, u *store.User, st store.Setti
 	return out
 }
 
-// engineOptions starts another engine on the login the person's new chats
-// with it use (Settings → Agents), or another one they may use.
+// appEngineAccount is the login apps use for another engine: the one picked
+// in App defaults, else the one new chats with it use (Settings → Agents),
+// else another one the person may use.
+func (s *Server) appEngineAccount(ctx context.Context, u *store.User, st store.Settings, provider string) (int64, error) {
+	if id, ok := st.AppAccounts[provider]; ok && id >= 0 && s.checkAccount(ctx, u, provider, id) == nil {
+		return id, nil
+	}
+	return s.usableAccount(ctx, u, provider, st.For(provider).Account)
+}
+
+// engineOptions starts another engine on the person's login for apps.
 func (s *Server) engineOptions(ctx context.Context, u *store.User, st store.Settings, provider, cwd string) (agent.Options, error) {
-	id, err := s.usableAccount(ctx, u, provider, st.For(provider).Account)
+	id, err := s.appEngineAccount(ctx, u, st, provider)
 	if err != nil {
 		return agent.Options{}, err
 	}

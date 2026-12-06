@@ -32,6 +32,10 @@ type Settings struct {
 	// AppModels: a default model for one connected app (Core app slug →
 	// model id, "codex/gpt-5.5" for another engine); missing = AppModel.
 	AppModels map[string]string `json:"app_models"`
+	// AppAccounts: the login apps use for another engine's models (provider
+	// → account id); missing = the one new chats with it use. Claude's is
+	// AppAccount.
+	AppAccounts map[string]int64 `json:"app_accounts"`
 	// AppSeen: the apps that asked Pocket AI for text (slug → name), so
 	// Settings can offer a default for each.
 	AppSeen map[string]string `json:"app_seen"`
@@ -108,6 +112,7 @@ func defaults() Settings {
 		Agents:      map[string]AgentDefaults{},
 		AppModels:   map[string]string{},
 		AppSeen:     map[string]string{},
+		AppAccounts: map[string]int64{},
 	}
 }
 
@@ -243,6 +248,8 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			_ = json.Unmarshal([]byte(v), &st.AppModels)
 		case "app_seen":
 			_ = json.Unmarshal([]byte(v), &st.AppSeen)
+		case "app_accounts":
+			_ = json.Unmarshal([]byte(v), &st.AppAccounts)
 		default:
 			if id, field, ok := acpKey(k); ok {
 				d := st.Agents[id]
@@ -293,6 +300,7 @@ func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) err
 		"usage_names":           shortcutsJSON(st.UsageNames),
 		"usage_links":           shortcutsJSON(st.UsageLinks),
 		"app_models":            shortcutsJSON(st.AppModels),
+		"app_accounts":          accountsJSON(st.AppAccounts),
 	}
 	for id, d := range st.Agents {
 		if !validAgentID(id) {
@@ -359,6 +367,14 @@ func (s *Store) SetACPEnv(ctx context.Context, id string, env map[string]string)
 }
 
 func shortcutsJSON(m map[string]string) string {
+	if len(m) == 0 {
+		return "{}"
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+func accountsJSON(m map[string]int64) string {
 	if len(m) == 0 {
 		return "{}"
 	}
