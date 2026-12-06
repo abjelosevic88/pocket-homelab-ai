@@ -6,7 +6,7 @@ import { openInParent, parentTabs } from '../lib/embed'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { ago, fmtCost, providerName } from '../lib/format'
-import { ACCESS, WORKTREE_KINDS, againDraft, forgetPanelTab, KIND_ICON, nextPhase, openPanelSheet, PANEL_EVENT, panelTab, refineDraft, rememberTab, type Panel, type PanelSeat } from '../lib/panels'
+import { ACCESS, WORKTREE_KINDS, againDraft, forgetPanelTab, KIND_ICON, nextPhase, openPanelSheet, PANEL_EVENT, panelTab, fromPanelDraft, rememberTab, SEND_TO, type Panel, type PanelSeat } from '../lib/panels'
 import { pathAfterDelete } from '../components/TabBar'
 import { setFocusMode } from '../lib/sidebar'
 import type { ProviderId, Thread } from '../lib/types'
@@ -20,7 +20,6 @@ import { PanelDefaults } from '../components/PanelSetup'
 import { PanelJoin } from '../components/PanelJoin'
 import { EditorChat, PanelPlan } from '../components/PanelPlan'
 import { ImplementSheet, PanelPhasesPane } from '../components/PanelPhases'
-import { SendToPanel } from '../components/PanelChips'
 import { Confirm, copyText, download, Empty, errMsg, Loading, MenuButton, Modal, Spinner, useContextMenu, useIsMobile, useMediaQuery, useToast, type MenuItem, noGrammarly } from '../components/ui'
 
 const STATUS: Record<string, { label: string; cls: string; icon: string }> = {
@@ -500,7 +499,7 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
     { label: 'Download as Markdown', icon: 'download', onSelect: () => download(`${V1}/panels/${p.id}/export.md?download=1`) },
     { label: 'Run it again', icon: 'refresh', onSelect: () => void again(), disabled: running },
     { label: 'Change and run again…', icon: 'edit', onSelect: () => openPanelSheet(againDraft(p)) },
-    ...(p.result && !versioned ? [{ label: 'Refine the result in a new panel…', icon: 'refresh', hint: 'Judge it, rewrite it, judge again', onSelect: () => openPanelSheet(refineDraft(p, withoutDrawings(p.result))), disabled: running } as MenuItem] : []),
+    ...(p.result && !versioned ? [{ label: 'Refine the result in a new panel…', icon: 'refresh', hint: 'Judge it, rewrite it, judge again', onSelect: () => openPanelSheet(fromPanelDraft(p, withoutDrawings(p.result))), disabled: running } as MenuItem] : []),
     { label: 'Add participants…', icon: 'user-plus', hint: 'They catch up, then it is written again', onSelect: () => setJoin(true), disabled: running && versioned },
     ...(!WORKTREE_KINDS.has(p.kind) ? [p.spec.draw
       ? { label: 'Run it again without drawings', icon: 'refresh', onSelect: () => void again(false), disabled: running } as MenuItem
@@ -604,10 +603,13 @@ export function PanelPage({ onMenu }: { onMenu?: () => void }) {
                     : chair && <span className="muted xsmall pn-by" title="It got the answers by letter, without the models’ names"><Icon name={chair.provider} size={12} className={`prov-glyph ${chair.provider}`} />{providerName(chair.provider)}{chair.model ? ` · ${chair.model}` : ''}</span>}
                   {p.result && !running && <button type="button" className="btn ghost icon-only xs" title="Copy" aria-label="Copy the result" onClick={async () => { if (await copyText(p.result)) toast('Copied') }}><Icon name="copy" size={14} /></button>}
                   {chair?.thread_id && <button type="button" className="btn ghost icon-only xs" title="Open the summary writer’s conversation" aria-label="Open the summary writer’s conversation" onClick={() => openThread(chair.thread_id)}><Icon name="external" size={14} /></button>}
-                  {/* a plan the panel wrote or ideas it found: on to another panel (Refine it, a council on it…) */}
-                  {p.result && !running && p.kind !== 'refine' && <SendToPanel size="xs" material={() => withoutDrawings(p.result)} name={(p.title || 'this').replace(/^[^:]{1,24}: /, '')} />}
-                  {/* Refine it in a panel of its own: the start sheet, filled in, with the default models */}
-                  {p.result && !running && p.kind !== 'refine' && <button type="button" className="btn sm" title="Refine this in a new panel: models judge it, it is rewritten from their verdicts, and judged again. Opens the start sheet filled in, to check before it runs" onClick={() => openPanelSheet(refineDraft(p, withoutDrawings(p.result)))}><Icon name="refresh" size={12} />Refine…</button>}
+                  {/* a plan the panel wrote or ideas it found: on to another panel — Refine it, or the ▾ for a council,
+                      a second opinion…; each opens the start sheet filled in, with the default models */}
+                  {p.result && !running && p.kind !== 'refine' && <span className="btn-split">
+                    <button type="button" className="btn sm" title="Refine this in a new panel: models judge it, it is rewritten from their verdicts, and judged again. Opens the start sheet filled in, to check before it runs" onClick={() => openPanelSheet(fromPanelDraft(p, withoutDrawings(p.result)))}><Icon name="refresh" size={12} />Refine…</button>
+                    <MenuButton label="Another kind of panel on this" className="btn sm icon-only" align="right" width={290} items={[{ heading: 'A new panel on this' },
+                      ...SEND_TO.map(k => ({ label: `${k.label}…`, icon: KIND_ICON[k.kind], hint: k.hint, onSelect: () => openPanelSheet(fromPanelDraft(p, withoutDrawings(p.result), k.kind)) }))]}><Icon name="chevron-down" size={12} /></MenuButton>
+                  </span>}
                   {/* its plan, a phase at a time: the Phases tab reads them, Implement… starts the next */}
                   {p.result && !running && p.phases && <button type="button" className="btn sm" title="Start a conversation that works on this plan (on its next phase)" onClick={() => { const nx = nextPhase(p.phases?.list); if (nx) setImpl(nx.id); else setPane('phases') }}><Icon name="play" size={12} />Implement…</button>}
                   {p.result && !running && <button type="button" className="btn primary sm" onClick={() => setCont({ text: '', provider: '' })}><Icon name="arrow-right" size={13} />Continue with this</button>}

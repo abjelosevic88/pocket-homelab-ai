@@ -105,15 +105,17 @@ export const againDraft = (p: Panel): PanelDraft => ({
   cwd: p.spec.cwd || undefined, hostId: p.spec.host_id || undefined,
 })
 
-/** The start sheet set up to Refine what a panel came to (its plan, summary or current version):
- *  kind Refine, that text as the material (it becomes v1), the person's default models. */
-export const refineDraft = (p: Panel, text: string): PanelDraft => {
+/** The start sheet set up for a new panel on what a panel came to (its plan, summary or a version):
+ *  that kind (Refine by default) with its usual question plus what the text was written for, the text
+ *  as the material (a Refine panel's v1), the person's default models. Nothing runs before Start. */
+export const fromPanelDraft = (p: Panel, text: string, kind = 'refine'): PanelDraft => {
+  const k = SEND_TO.find(x => x.kind === kind)
   const name = (p.title || 'this').replace(/^[^:]{1,24}: /, '')
   const asked = (p.question || '').trim()
   const was = asked.length > 600 ? asked.slice(0, 600).trimEnd() + '…' : asked
   return {
-    kind: 'refine', material: text, fromPanel: p.title || p.spec.kind_name, title: `Refine: ${name}`.slice(0, 140),
-    question: 'Refine this: judge it, improve it, and judge the improved version.' + (was ? `\n\nIt was written for: ${was}` : ''),
+    kind, material: text, fromPanel: p.title || p.spec.kind_name, title: `${k?.label || 'Panel'}: ${name}`.slice(0, 140),
+    question: (k?.question || '') + (was ? `\n\nIt was written for: ${was}` : ''),
     cwd: p.spec.cwd || undefined, hostId: p.spec.host_id || undefined,
   }
 }

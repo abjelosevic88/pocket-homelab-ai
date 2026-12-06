@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, ApiError, V1 } from '../lib/api'
 import { diffCount, diffLines } from '../lib/diff'
 import { ago, providerName } from '../lib/format'
-import { nextPhase, openPanelSheet, refineDraft, VERSION_SOURCE, type Panel, type PanelChatMessage, type PanelVersion } from '../lib/panels'
+import { fromPanelDraft, KIND_ICON, nextPhase, openPanelSheet, SEND_TO, VERSION_SOURCE, type Panel, type PanelChatMessage, type PanelVersion } from '../lib/panels'
 import { FolderPicker } from './FolderPicker'
 import { Icon } from './icons'
 import { Markdown } from './Markdown'
@@ -68,8 +68,10 @@ export function PanelPlan({ p, onChange }: { p: Panel; onChange: (p: Panel) => v
   const reference = `[${p.title.replace(/[[\]]/g, m => m === '[' ? '(' : ')')}](${p.url || `${location.origin}/panels/${p.id}`})`
   const more: MenuItem[] = [
     { label: 'Copy this version', icon: 'copy', onSelect: async () => { if (await copyText(shown.text)) toast('Copied') } },
-    { label: 'Refine this version in a new panel…', icon: 'refresh', hint: 'other models, its own versions', onSelect: () => openPanelSheet(refineDraft(p, shown.text)) },
     { label: 'Use in a chat', icon: 'link', hint: 'copies a link that always stands for the current version', onSelect: async () => { if (await copyText(reference)) toast('Link copied. Paste it into any conversation — or type @panels # there and pick it. It always stands for the current version.', 'ok', undefined, 8000) } },
+    'sep',
+    { heading: `A new panel on v${shown.n}` },
+    ...SEND_TO.map(k => ({ label: `${k.label}…`, icon: KIND_ICON[k.kind], hint: k.hint, onSelect: () => openPanelSheet(fromPanelDraft(p, shown.text, k.kind)) }) as MenuItem),
     'sep',
     { label: 'Save as a file in the project…', icon: 'folder', onSelect: () => void saveFile() },
     { label: 'Download', icon: 'download', onSelect: () => {
