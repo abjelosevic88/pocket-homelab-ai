@@ -243,6 +243,36 @@ func TestLinkDraftLifecycle(t *testing.T) {
 	if len(active) != 0 {
 		t.Fatalf("other source: %+v", active)
 	}
+
+	// start: sent at once (Pocket Projects' Explain), the app reads the answer itself
+	if code, b := app.call("POST", "/api/v1/link/drafts", map[string]any{"cwd": repo, "text": "x", "start": true, "worktree": map[string]any{"name": "as-9"}}); code != 400 {
+		t.Fatalf("start with a worktree: %d %s", code, b)
+	}
+	var started struct {
+		ID, URL, Status string
+		ThreadID        string `json:"thread_id"`
+	}
+	app.want("POST", "/api/v1/link/drafts", map[string]any{"cwd": repo, "title": "AS-9 · Explain", "text": "Explain AS-9", "system": "TEAM-RULES",
+		"source": "projects", "ref": "AS-9", "start": true}, 201, &started)
+	if started.ThreadID == "" || started.URL != "https://ai.example/t/"+started.ThreadID || started.Status == "draft" {
+		t.Fatalf("started at once: %+v", started)
+	}
+	if c, err := s.store.GetThreadContext(t.Context(), started.ThreadID); err != nil || c.Ref != "AS-9" || c.System != "TEAM-RULES" {
+		t.Fatalf("context: %+v %v", c, err)
+	}
+	owner.want("POST", "/api/v1/drafts/"+started.ID+"/start", map[string]any{}, 409, nil)
+	s.rt.saveItem(started.ThreadID, agent.Item{Key: "a-1", Kind: "assistant", Text: "Reading the code first."})
+	s.rt.saveItem(started.ThreadID, agent.Item{Key: "a-2", Kind: "assistant", Text: "# AS-9 in plain words"})
+	var ans struct{ Status, Answer, URL string }
+	app.want("GET", "/api/v1/link/drafts/"+started.ID+"/answer", nil, 200, &ans)
+	if ans.Answer != "# AS-9 in plain words" || ans.Status == "draft" || ans.URL != started.URL {
+		t.Fatalf("answer: %+v", ans)
+	}
+	app.want("GET", "/api/v1/link/drafts/"+made.ID+"/answer", nil, 200, &ans)
+	if ans.Answer != "" {
+		t.Fatalf("no answer yet: %+v", ans)
+	}
+	app.want("GET", "/api/v1/link/drafts/nope/answer", nil, 404, nil)
 }
 
 func mustThread(t *testing.T, s *Server, uid int64, id string) *store.Thread {

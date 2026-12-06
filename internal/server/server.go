@@ -278,6 +278,7 @@ func (s *Server) Router() http.Handler {
 		// Conversations other Pocket apps prepare for a person: link_threads.go.
 		r.Get("/link/agent-options", s.handleLinkAgentOptions)
 		r.Post("/link/drafts", s.handleLinkCreateDraft)
+		r.Get("/link/drafts/{id}/answer", s.handleLinkDraftAnswer)
 		r.Get("/link/threads", s.handleLinkThreads)
 		r.Post("/link/chats", s.handleLinkCreateChat)
 		r.Get("/link/chats", s.handleLinkChats)

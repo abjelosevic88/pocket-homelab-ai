@@ -214,9 +214,21 @@ func (s *Server) handleLinkCreateDraft(w http.ResponseWriter, r *http.Request) {
 		// ticket's branch); made when the person sends, reused when they
 		// already have one on it.
 		Worktree *store.DraftWorktree `json:"worktree"`
+		// Start: send it at once, as if the person had pressed send (Pocket
+		// Projects' Explain runs in the background and reads the answer with
+		// GET /link/drafts/{id}/answer). Not with a worktree.
+		Start bool `json:"start"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12*s.cfg.UploadMax)).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json (or the files are too large together)")
+		return
+	}
+	if in.Start && in.Worktree != nil {
+		writeErr(w, http.StatusBadRequest, "a conversation in a worktree can't start at once; leave start out")
+		return
+	}
+	if in.Start && !u.MayRun() {
+		writeErr(w, http.StatusForbidden, "an admin has not allowed you to run agents on this server")
 		return
 	}
 	if len(in.Files) > maxDraftFiles {
@@ -253,9 +265,92 @@ func (s *Server) handleLinkCreateDraft(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "save draft")
 		return
 	}
+	if in.Start {
+		t, err := s.startLinkDraft(ctx, u, d)
+		if err != nil {
+			s.fail(w, err, "start conversation")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": d.ID, "url": s.threadURL(t.ID), "thread_id": t.ID, "status": linkStatus(s.rt.decorate(t)), "files": files})
+		return
+	}
 	s.warmDraftWorktree(u, d)
 	s.touch()
 	writeJSON(w, http.StatusCreated, map[string]any{"id": d.ID, "url": s.draftURL(d.ID), "files": files})
+}
+
+// startLinkDraft starts a draft right away, as the person pressing send on
+// it would (handleStartDraft), with what the app asked for. The start
+// outlives the app's request.
+func (s *Server) startLinkDraft(ctx context.Context, u *store.User, d *store.LinkDraft) (*store.Thread, error) {
+	ctx = withRepoMemo(context.WithoutCancel(ctx))
+	startKey := s.draftStartKey(d.ID)
+	draftsStarting.Store(startKey, struct{}{})
+	defer draftsStarting.Delete(startKey)
+	if ok, err := s.store.ClaimLinkDraft(ctx, u.ID, d.ID); err != nil || !ok {
+		return nil, firstErr(err, errors.New("this conversation was already started"))
+	}
+	in := newThread{Provider: d.Provider, HostID: d.HostID, Model: d.Model, Effort: d.Effort, Mode: d.Mode, Cwd: d.Cwd,
+		Title: d.Title, Text: d.Text, UploadIDs: d.UploadIDs}
+	if d.HostID == 0 {
+		in.AccountID = d.AccountID
+	}
+	source := "link:" + d.Source
+	linkStartMu.Lock()
+	key := s.linkStartKey(u.ID, source, d.Ref)
+	linkStarts.Store(key, d)
+	t, err := s.createThread(ctx, u, in, source, d.Ref)
+	linkStarts.Delete(key)
+	linkStartMu.Unlock()
+	if t == nil {
+		_ = s.store.FinishLinkDraft(ctx, d.ID, "")
+		return nil, err
+	}
+	_ = s.store.SaveThreadContext(ctx, draftContext(t.ID, d))
+	if ferr := s.store.FinishLinkDraft(ctx, d.ID, t.ID); ferr != nil {
+		s.log.Warn("draft not linked to its thread", "draft", d.ID, "thread", t.ID, "err", ferr)
+	}
+	if err != nil {
+		s.rt.saveItem(t.ID, agent.Item{Key: "err-" + uuid.NewString()[:8], Kind: "notice", Level: "error", Text: err.Error()})
+		t = s.rt.setStatus(t.ID, "error", err.Error())
+	}
+	s.touch()
+	return t, nil
+}
+
+// handleLinkDraftAnswer is where a draft's conversation is and its latest
+// answer (the newest assistant message), for an app that started it in the
+// background: status draft | idle | running | waiting | error.
+//
+//	GET /api/v1/link/drafts/{id}/answer → {status, thread_id, url, answer}
+func (s *Server) handleLinkDraftAnswer(w http.ResponseWriter, r *http.Request) {
+	u := s.linkUser(w, r)
+	if u == nil {
+		return
+	}
+	ctx := r.Context()
+	d, err := s.store.GetLinkDraft(ctx, u.ID, chi.URLParam(r, "id"))
+	if err != nil {
+		s.fail(w, err, "draft")
+		return
+	}
+	out := map[string]string{"status": "draft", "thread_id": "", "url": s.draftURL(d.ID), "answer": ""}
+	if d.ThreadID != nil {
+		t, err := s.store.GetThread(ctx, u.ID, *d.ThreadID)
+		if err != nil {
+			s.fail(w, err, "thread")
+			return
+		}
+		t = s.rt.decorate(t)
+		out["status"], out["thread_id"], out["url"] = linkStatus(t), t.ID, s.threadURL(t.ID)
+		if it, err := s.store.LastAssistant(ctx, t.ID); err == nil {
+			var a agent.Item
+			if json.Unmarshal(it.Data, &a) == nil {
+				out["answer"] = a.Text
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // validDraft checks what an app asked for; the person can still change all
