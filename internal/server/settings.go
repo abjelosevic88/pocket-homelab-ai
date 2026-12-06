@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,6 +58,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		PhasesModel         *string                        `json:"phases_model"`
 		PhasesEffort        *string                        `json:"phases_effort"`
 		AppAccount          *int64                         `json:"app_account_id"`
+		AppModels           map[string]string              `json:"app_models"` // only the apps named change; "" = the default for all apps
 		DefaultProvider     *string                        `json:"default_provider"`
 		DefaultCwd          *string                        `json:"default_cwd"`
 		Claude              *store.AgentDefaults           `json:"claude"`
@@ -126,7 +128,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.PhasesModel != nil {
 		m := strings.TrimSpace(*in.PhasesModel)
-		if m != "" && !core.ValidInferenceModel(m) {
+		if p, _ := splitEngineModel(m); (m != "" && !core.ValidInferenceModel(m)) || p != "claude" {
 			writeErr(w, http.StatusBadRequest, "Unknown model")
 			return
 		}
@@ -177,7 +179,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	if (in.AppModel != nil && st.AppModel != "") || ((in.AppModel != nil || in.AppEffort != nil) && st.AppEffort != "") || (accountOnly && (st.AppModel != "" || st.AppEffort != "")) {
 		models, err := s.personalInferenceModels(ctx, u, st)
 		if err != nil && !accountOnly {
-			writeErr(w, 503, "Could not load models from your Claude account; try again shortly")
+			writeErr(w, 503, "Could not load the models; try again shortly")
 			return
 		}
 		var selected *inferenceModel
@@ -197,7 +199,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if selected == nil && !accountOnly {
-			writeErr(w, 400, "Choose a model offered by your connected Claude account")
+			writeErr(w, 400, "Choose a model Pocket AI offers")
 			return
 		}
 		// selected is nil only for an account switch whose catalog could not
@@ -209,6 +211,38 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			// A model change must not leave an incompatible default behind.
 			st.AppEffort = ""
+		}
+	}
+	if len(in.AppModels) > 0 {
+		if st.AppModels == nil {
+			st.AppModels = map[string]string{}
+		}
+		var check []string
+		for slug, model := range in.AppModels {
+			model = strings.TrimSpace(model)
+			if !validAppSlug(slug) || (model != "" && !core.ValidInferenceModel(model)) {
+				writeErr(w, 400, "invalid app or model")
+				return
+			}
+			if model == "" {
+				delete(st.AppModels, slug)
+				continue
+			}
+			st.AppModels[slug] = model
+			check = append(check, model)
+		}
+		if len(check) > 0 {
+			models, err := s.personalInferenceModels(ctx, u, st)
+			if err != nil {
+				writeErr(w, 503, "Could not load the models; try again shortly")
+				return
+			}
+			for _, m := range check {
+				if !slices.ContainsFunc(models, func(x inferenceModel) bool { return x.ID == m }) {
+					writeErr(w, 400, "Choose a model Pocket AI offers")
+					return
+				}
+			}
 		}
 	}
 	if in.SystemPrompt != nil {

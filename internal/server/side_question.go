@@ -121,7 +121,7 @@ func (s *Server) handleSideQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.RemoveAll(cwd)
 	cwd, _ = filepath.Abs(cwd)
-	model, effort := appDefaultModel(st), ""
+	model, effort := appClaudeModel(st), ""
 	if models, err := s.inferenceModels(ctx, fmt.Sprintf("%d:%s", u.ID, home), home, cwd); err == nil {
 		found := false
 		for _, m := range models {

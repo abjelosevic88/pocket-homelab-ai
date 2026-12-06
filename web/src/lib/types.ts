@@ -158,7 +158,10 @@ export interface LoginState { state: 'idle' | 'starting' | 'waiting' | 'checking
 export interface Settings {
   title: string
   app_effort: string
+  /** '' = the Claude default; another engine's models carry it in front ("codex/gpt-5.5") */
   app_model: string
+  /** a default for one connected app (Core slug → model id); missing = app_model */
+  app_models?: Record<string, string>
   /** the Claude model that reads a plan's phases ('' = Sonnet) */
   phases_model?: string
   /** its effort level ('' = medium) */

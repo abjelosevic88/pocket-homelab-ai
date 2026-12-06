@@ -10,12 +10,19 @@ import { Section, useSaveSettings } from './common'
 interface ModelCatalog {
   models: { id: string; name: string; description?: string }[]
   model_efforts: Record<string, string[]>
+  /** model id → engine: claude, codex, gemini, opencode, antigravity, qwen */
+  engines: Record<string, string>
+  claude_missing: boolean
+  /** apps that asked Pocket AI for text, with their own default ('' = the one for all apps) */
+  apps: { slug: string; name: string; model: string }[]
   default_effort: string
   default_model: string
   default_name: string
   claude_default_model: string
   claude_default_name: string
 }
+
+const ENGINE_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode', antigravity: 'Antigravity CLI', qwen: 'Qwen Code' }
 
 export function AppDefaultsTab() {
   const { settings, accounts } = useApp()
@@ -38,9 +45,11 @@ export function AppDefaultsTab() {
   const value = settings.app_model || ''
   const models = catalog?.models || []
   const missing = !!value && !!catalog && !models.some(m => m.id === value)
+  const engineName = (id: string) => ENGINE_NAMES[catalog?.engines?.[id] || 'claude'] || catalog?.engines?.[id] || 'Claude'
+  const modelOptions = models.map(m => ({ value: m.id, label: m.name, description: m.description, group: engineName(m.id) }))
   const options = [
-    { value: '', label: `Follow Claude default${catalog ? ` · ${catalog.claude_default_name}` : ''}` },
-    ...models.map(m => ({ value: m.id, label: m.name, description: m.description })),
+    { value: '', label: `Follow Claude default${catalog ? ` · ${catalog.claude_default_name}` : ''}`, group: 'Claude' },
+    ...modelOptions,
     ...(value && !models.some(m => m.id === value) ? [{ value, label: `${value}${missing ? ' (unavailable)' : ' (saved)'}` }] : []),
   ]
   const effectiveModel = value || catalog?.claude_default_model || ''
@@ -65,10 +74,11 @@ export function AppDefaultsTab() {
     })),
     ...(appAccount >= 0 && !claudeAccounts.some(a => a.id === appAccount) ? [{ value: String(appAccount), label: 'Unavailable account' }] : []),
   ]
+  const engineOf = (id: string) => catalog?.engines?.[id] || 'claude'
   const current = value ? models.find(m => m.id === value)?.name || value : catalog?.claude_default_name
   return (
     <div className="stack loose">
-      <Section title="Connected apps" sub="Your default for text generation in Travel, Money, Day, and Bookshelf.">
+      <Section title="Connected apps" sub="Your default for text generation in connected apps: Ask AI in Flows, Money, Day, Travel, Bookshelf and more. Claude unless you pick another engine.">
         <div className="stack">
           <div className="field">
             <span className="label">Account for apps</span>
@@ -76,18 +86,19 @@ export function AppDefaultsTab() {
               setSaving(true)
               try { await save({ app_account_id: Number(id) }, 'App account saved') } finally { setSaving(false) }
             }} />
-            <span className="help">The Claude subscription connected apps use: text generation, and conversations they start (e.g. Projects) unless the app picks a login itself. Separate from the one your chats use.</span>
+            <span className="help">The Claude subscription connected apps use for Claude models: text generation, and conversations they start (e.g. Projects) unless the app picks a login itself. Separate from the one your chats use.</span>
           </div>
           <div className="field">
             <span className="label">Default model for apps</span>
-            <Select label="Default model for apps" value={value} options={options} disabled={loading || saving} onChange={async model => {
+            <Select label="Default model for apps" value={value} options={options} searchable={options.length > 8} disabled={loading || saving} onChange={async model => {
               setSaving(true)
               try {
                 const supported = catalog?.model_efforts[model || catalog.claude_default_model] || []
                 await save({ app_model: model, app_effort: !effort || supported.includes(effort) ? effort : '' }, 'App default saved')
               } finally { setSaving(false) }
             }} />
-            <span className="help">Changes save automatically and apply to your next request in any app set to “Use Pocket AI default”. A model selected in an individual app takes precedence.</span>
+            <span className="help">Changes save automatically and apply to your next request in any app set to “Use Pocket AI default”. A default for one app below, or a model selected in the app itself, takes precedence.</span>
+            <span className="help">Besides Claude you can pick Codex, Gemini CLI, OpenCode, Antigravity or Qwen Code models, when they are installed and signed in (Settings → Agents). They run on the login your new chats with them use, with no tools; Claude remains the default.</span>
           </div>
           <div className="field">
             <span className="label">Effort level for apps</span>
@@ -100,7 +111,8 @@ export function AppDefaultsTab() {
             {unsupported && <span className="help" role="status">Your saved effort is not supported by this model; Automatic applies.</span>}
             <span className="help">Applies across connected apps, including apps with their own model choice. Unsupported levels use Automatic. Changing the default model resets an unsupported effort to Automatic.</span>
           </div>
-          {loading && <p className="muted small" role="status">Loading models from your Claude account…</p>}
+          {loading && <p className="muted small" role="status">Loading models…</p>}
+          {!loading && catalog?.claude_missing && <p className="muted small" role="status">Your Claude account’s models did not load; only other engines are listed.</p>}
           {saving && <p className="muted small" role="status">Saving…</p>}
           {missing && <p className="muted small" role="status">Your saved model is no longer offered by this account. Choose another model or follow the Claude default.</p>}
           {error && <div className="row wrap"><span className="muted small" role="status">{error}</span><button type="button" className="btn sm" onClick={() => setRevision(v => v + 1)}>Retry models</button></div>}
@@ -108,13 +120,35 @@ export function AppDefaultsTab() {
           <p className="muted small">Logins are added under <Link to="/settings/machines">Machines</Link>. “Follow Claude default” follows the model there; when no specific model is selected, connected apps use Sonnet.</p>
         </div>
       </Section>
+      <Section title="Per app" sub="A different default for one app. Apps appear here after they first ask Pocket AI for text.">
+        {!catalog?.apps?.length
+          ? <p className="muted small">{loading ? 'Loading…' : 'No app has asked yet.'}</p>
+          : <div className="stack">
+            {catalog.apps.map(app => {
+              const cur = settings.app_models?.[app.slug] ?? app.model ?? ''
+              const appOptions = [
+                { value: '', label: `Default for all apps${current ? ` · ${current}` : ''}` },
+                ...modelOptions,
+                ...(cur && !models.some(m => m.id === cur) ? [{ value: cur, label: `${cur} (unavailable)` }] : []),
+              ]
+              return <div className="field" key={app.slug}>
+                <span className="label">{app.name}</span>
+                <Select label={`Default model for ${app.name}`} value={cur} options={appOptions} searchable={appOptions.length > 8} disabled={loading || saving} onChange={async model => {
+                  setSaving(true)
+                  try { await save({ app_models: { ...(settings.app_models || {}), [app.slug]: model } }, model ? `${app.name} now uses ${models.find(m => m.id === model)?.name || model}` : `${app.name} follows the default for all apps`) } finally { setSaving(false) }
+                }} />
+              </div>
+            })}
+            <span className="help">A model chosen inside the app itself still wins over this.</span>
+          </div>}
+      </Section>
       <Section title="Panels" sub="Models Pocket AI itself uses for your panels.">
         <div className="field">
           <span className="label">Reads a plan’s phases</span>
           <Select label="Model that reads a plan’s phases" value={settings.phases_model || ''} disabled={loading || saving}
             options={[
               { value: '', label: 'Sonnet (default)', description: 'Quick and good at lists; reads even long plans well' },
-              ...models.filter(m => m.id !== 'sonnet').map(m => ({ value: m.id, label: m.name, description: m.description })),
+              ...models.filter(m => m.id !== 'sonnet' && engineOf(m.id) === 'claude').map(m => ({ value: m.id, label: m.name, description: m.description })),
               ...(settings.phases_model && !models.some(m => m.id === settings.phases_model) ? [{ value: settings.phases_model, label: `${settings.phases_model} (saved)` }] : []),
             ]}
             onChange={async model => {

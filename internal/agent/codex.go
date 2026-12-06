@@ -355,6 +355,12 @@ func StartCodex(ctx context.Context, o Options, sink Sink) (Session, error) {
 	if o.Speed != "" {
 		params["serviceTier"] = o.Speed
 	}
+	if o.Ephemeral && o.ResumeID == "" {
+		// one answer for an app (CompleteInput): nothing saved, no web
+		// search, connectors or the login's own MCP servers
+		params["ephemeral"] = true
+		params["config"] = codexTextOnlyConfig(o.Env)
+	}
 	method := "thread/start"
 	if o.ResumeID != "" {
 		params["threadId"] = o.ResumeID
@@ -1124,6 +1130,33 @@ func mcpText(raw json.RawMessage) string {
 // Codex configuration or handing the Core credential to the agent process.
 // The config is a file here, or the JSON itself (a conversation on another
 // machine).
+// codexTextOnlyConfig turns off what could reach past the prompt: web
+// search, apps (connectors) and every MCP server in the login's config.toml.
+func codexTextOnlyConfig(env []string) map[string]any {
+	home := ""
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "CODEX_HOME="); ok {
+			home = v
+		}
+	}
+	if home == "" {
+		home = os.Getenv("CODEX_HOME")
+	}
+	if home == "" {
+		home = filepath.Join(userHome(), ".codex")
+	}
+	config := map[string]any{"web_search": "disabled", "features.apps": false}
+	if raw, err := os.ReadFile(filepath.Join(home, "config.toml")); err == nil {
+		for _, m := range codexMCPSection.FindAllStringSubmatch(string(raw), -1) {
+			name := strings.Trim(m[1], `"'`)
+			config["mcp_servers."+name+".enabled"] = false
+		}
+	}
+	return config
+}
+
+var codexMCPSection = regexp.MustCompile(`(?m)^\s*\[mcp_servers\.("[^"]+"|'[^']+'|[A-Za-z0-9_-]+)\]\s*$`)
+
 func codexPocketConfig(path string) (map[string]any, error) {
 	raw := []byte(path)
 	if !strings.HasPrefix(strings.TrimSpace(path), "{") {

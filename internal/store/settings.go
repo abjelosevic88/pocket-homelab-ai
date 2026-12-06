@@ -29,6 +29,12 @@ type Settings struct {
 	AppEffort  string `json:"app_effort"`     // empty uses medium when supported
 	AppModel   string `json:"app_model"`      // empty follows Claude defaults
 	AppAccount int64  `json:"app_account_id"` // Claude login for apps; -1 follows Claude defaults
+	// AppModels: a default model for one connected app (Core app slug →
+	// model id, "codex/gpt-5.5" for another engine); missing = AppModel.
+	AppModels map[string]string `json:"app_models"`
+	// AppSeen: the apps that asked Pocket AI for text (slug → name), so
+	// Settings can offer a default for each.
+	AppSeen map[string]string `json:"app_seen"`
 	// PhasesModel is the Claude model that reads a plan's phases (empty = sonnet).
 	PhasesModel string `json:"phases_model"`
 	// PhasesEffort is its effort level (empty = medium, when the model has levels).
@@ -100,6 +106,8 @@ func defaults() Settings {
 		UsageNames:  map[string]string{},
 		UsageLinks:  map[string]string{},
 		Agents:      map[string]AgentDefaults{},
+		AppModels:   map[string]string{},
+		AppSeen:     map[string]string{},
 	}
 }
 
@@ -231,6 +239,10 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			_ = json.Unmarshal([]byte(v), &st.UsageNames)
 		case "usage_links":
 			_ = json.Unmarshal([]byte(v), &st.UsageLinks)
+		case "app_models":
+			_ = json.Unmarshal([]byte(v), &st.AppModels)
+		case "app_seen":
+			_ = json.Unmarshal([]byte(v), &st.AppSeen)
 		default:
 			if id, field, ok := acpKey(k); ok {
 				d := st.Agents[id]
@@ -280,6 +292,7 @@ func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) err
 		"shortcuts":             shortcutsJSON(st.Shortcuts),
 		"usage_names":           shortcutsJSON(st.UsageNames),
 		"usage_links":           shortcutsJSON(st.UsageLinks),
+		"app_models":            shortcutsJSON(st.AppModels),
 	}
 	for id, d := range st.Agents {
 		if !validAgentID(id) {
@@ -289,6 +302,18 @@ func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) err
 		kv["acp."+id+".speed"], kv["acp."+id+".account"] = d.Speed, strconv.FormatInt(d.Account, 10)
 	}
 	return s.putUserSettings(ctx, userID, kv)
+}
+
+// NoteInferenceApp remembers an app that asked for text (Settings → App
+// defaults lists it). Only this key is written, so a settings save at the
+// same moment is not undone.
+func (s *Store) NoteInferenceApp(ctx context.Context, userID int64, seen map[string]string, slug, name string) error {
+	next := map[string]string{}
+	for k, v := range seen {
+		next[k] = v
+	}
+	next[slug] = name
+	return s.putUserSettings(ctx, userID, map[string]string{"app_seen": shortcutsJSON(next)})
 }
 
 // acpKey splits "acp.<id>.<field>".

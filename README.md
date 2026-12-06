@@ -266,7 +266,23 @@ and returns text, model and token usage. It requires a Core delegated token for
 that person, audience `ai`, scope `inference:write`. Such tokens cannot access
 normal account, conversation or agent-control endpoints. Inference uses the
 person's selected Claude account and model, with a private temporary workspace,
-no tools/MCP/hooks, and no saved CLI session. It does not transcribe audio or
+no tools/MCP/hooks, and no saved CLI session.
+
+**Other engines.** Claude is the default, but `GET /api/v1/inference/models` also
+lists the models of every other engine Pocket AI has that is installed and that
+the person has a login for (Codex, Gemini CLI, OpenCode, Antigravity CLI, Qwen
+Code), with the engine in front of the id and name: `codex/gpt-5.5`, “Codex ·
+GPT-5.5”. Send such an id as `model` to use it for one request; apps that already
+store a model id and show this list need no change. Which model a request gets:
+the `model` the app sends, else the person's default for that app (Settings →
+App defaults → Per app, keyed by the calling app's Core slug), else their default
+for all apps, else the Claude default. Another engine runs on the login the
+person's new chats with it use, once, in an empty temporary folder: Codex in an
+ephemeral read-only thread with web search, connectors and its MCP servers off;
+an ACP agent in its ask-first mode with no MCP servers. Anything that asks for
+permission (a command, an edit, a fetch) ends the request with an error. Unlike
+Claude, these agents keep their read tools (they could read files the login can
+read), so Claude stays the default. Side questions and phase reading stay on Claude. It does not transcribe audio or
 perform web searches. At most four requests run at once, each bounded to 140
 seconds. Busy responses and model failures are surfaced to the calling app.
 
@@ -274,7 +290,7 @@ Pocket AI model selection: AI settings offer the models discovered from your con
 
 ### Personal model defaults
 
-Set your default for connected apps in **Pocket AI → Settings → App defaults**. This is personal to your account and applies on the next text-generation request in Travel, Money, Day, and Bookshelf when the app uses “Use Pocket AI default”. A model chosen in an individual app takes precedence. “Follow Claude default” preserves existing behavior: use your Claude model under Agents, or Sonnet when no specific model is selected. Claude and Codex chat defaults remain under Agents. Core manages app connections and permissions; model preferences live in Pocket AI alongside your connected accounts.
+Set your default for connected apps in **Pocket AI → Settings → App defaults**. The default can be a model of any engine (Claude, Codex, Gemini CLI, OpenCode, Antigravity, Qwen Code), and **Per app** sets a different default for one app (apps appear once they have asked for text). This is personal to your account and applies on the next text-generation request in Travel, Money, Day, and Bookshelf when the app uses “Use Pocket AI default”. A model chosen in an individual app takes precedence. “Follow Claude default” preserves existing behavior: use your Claude model under Agents, or Sonnet when no specific model is selected. Claude and Codex chat defaults remain under Agents. Core manages app connections and permissions; model preferences live in Pocket AI alongside your connected accounts.
 
 App defaults also include a personal **Effort level for apps**, with levels discovered for the selected model. Automatic preserves Medium where supported and otherwise uses the model’s own default. The shared effort applies to app-specific models too; if a model does not support the selected level, it uses Automatic. Choosing a new central model resets an incompatible effort to Automatic. Chat effort preferences remain separate.
 

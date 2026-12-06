@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -67,10 +69,14 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "AI settings")
 		return
 	}
-	home, err := s.inferenceHome(r.Context(), u, st)
-	if err != nil {
-		writeErr(w, 403, err.Error())
-		return
+	slug, appName := "", ""
+	if in.App != nil {
+		slug, appName = in.App.Slug, firstNonEmpty(in.App.Name, in.App.Slug)
+	}
+	if slug != "" && validAppSlug(slug) && st.AppSeen[slug] != appName {
+		if err := s.store.NoteInferenceApp(r.Context(), u.ID, st.AppSeen, slug, appName); err != nil {
+			s.log.Warn("note inference app", "app", slug, "err", err)
+		}
 	}
 	base := filepath.Join(s.cfg.DataDir, "inference")
 	if err := os.MkdirAll(base, 0700); err != nil {
@@ -84,13 +90,19 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.RemoveAll(cwd)
 	cwd, _ = filepath.Abs(cwd)
-	model := appDefaultModel(st)
-	models, err := s.inferenceModels(r.Context(), fmt.Sprintf("%d:%s", u.ID, home), home, cwd)
-	if err != nil {
-		writeErr(w, 503, "Could not load models from your Claude account; try again shortly")
-		return
-	}
+	// the app's own choice, else this person's default for the app, else
+	// their default for all apps
+	model := appModelFor(st, slug)
+	models, claudeErr := s.appInferenceModels(r.Context(), u, st, cwd)
 	if r.Method == http.MethodGet {
+		if len(models) == 0 {
+			if _, err := s.inferenceHome(r.Context(), u, st); err != nil {
+				writeErr(w, 403, err.Error())
+				return
+			}
+			writeErr(w, 503, "Could not load models from your Claude account or another engine; try again shortly")
+			return
+		}
 		out := core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}
 		for _, m := range models {
 			out.Models = append(out.Models, m.InferenceModel)
@@ -112,7 +124,15 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if selected == nil {
-		writeErr(w, 400, "This model is no longer offered by your Claude account; choose another model in this app or update Pocket AI Settings → App defaults")
+		if provider, _ := splitEngineModel(model); provider == "claude" && claudeErr != nil {
+			if _, err := s.inferenceHome(r.Context(), u, st); err != nil {
+				writeErr(w, 403, err.Error()) // a login this person may not use
+				return
+			}
+			writeErr(w, 503, "Could not load models from your Claude account; try again shortly")
+			return
+		}
+		writeErr(w, 400, "This model is no longer offered by your Claude account or engine; choose another model in this app or update Pocket AI Settings → App defaults")
 		return
 	}
 	effort := inferenceEffort(st.AppEffort, selected.efforts)
@@ -131,10 +151,24 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 		}
 		input.Images = append(input.Images, agent.ImageFile{Path: path, Mime: im.Mime})
 	}
-	text, usage, err := agent.CompleteClaudeInput(ctx, agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: model, Effort: effort, SystemPrompt: system, Env: s.homeEnv(ctx, "claude", home), Log: s.log}, input)
+	var o agent.Options
+	if selected.provider == "claude" {
+		home, err := s.inferenceHome(r.Context(), u, st)
+		if err != nil {
+			writeErr(w, 403, err.Error())
+			return
+		}
+		o = agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: selected.model, Effort: effort, SystemPrompt: system, Env: s.homeEnv(ctx, "claude", home), Log: s.log}
+	} else if o, err = s.engineOptions(ctx, u, st, selected.provider, cwd); err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	} else {
+		o.Model, o.Effort, o.SystemPrompt = selected.model, effort, system
+	}
+	text, usage, err := agent.CompleteInput(ctx, selected.provider, o, input)
 	if err != nil {
-		s.log.Warn("app inference failed", "user", u.ID, "err", err)
-		writeErr(w, 502, "Pocket AI could not generate an answer; check your Claude account in Pocket AI")
+		s.log.Warn("app inference failed", "user", u.ID, "app", slug, "provider", selected.provider, "model", selected.model, "err", err)
+		writeErr(w, 502, "Pocket AI could not generate an answer; check your "+engineName(selected.provider)+" login in Pocket AI")
 		return
 	}
 	if body.JSON {
@@ -188,7 +222,9 @@ func (b *inferenceRequest) checkImages() string {
 
 type inferenceModel struct {
 	core.InferenceModel
-	efforts []string
+	efforts  []string
+	provider string // claude, codex or an ACP agent
+	model    string // the id the engine itself knows it by
 }
 
 type inferenceModelEntry struct {
@@ -212,7 +248,7 @@ func (s *Server) inferenceModels(ctx context.Context, key, home, cwd string) ([]
 	for _, m := range provider.Models {
 		// "default" is represented by the explicit follow-Pocket-AI option.
 		if m.ID != "default" && m.ID != "" && core.ValidInferenceModel(m.ID) {
-			models = append(models, inferenceModel{InferenceModel: core.InferenceModel{ID: m.ID, Name: m.Name, Description: m.Description}, efforts: m.Efforts})
+			models = append(models, inferenceModel{InferenceModel: core.InferenceModel{ID: m.ID, Name: m.Name, Description: m.Description}, efforts: m.Efforts, provider: "claude", model: m.ID})
 		}
 	}
 	if !provider.Available || len(models) == 0 {
@@ -264,13 +300,9 @@ func (s *Server) inferenceHome(ctx context.Context, u *store.User, st store.Sett
 	return home, nil
 }
 
-// The personal settings screen uses the same account and catalog as delegated
+// The personal settings screen uses the same accounts and catalog as delegated
 // generation; it never accesses somebody else's provider list or credentials.
 func (s *Server) personalInferenceModels(ctx context.Context, u *store.User, st store.Settings) ([]inferenceModel, error) {
-	home, err := s.inferenceHome(ctx, u, st)
-	if err != nil {
-		return nil, err
-	}
 	select {
 	case s.inferenceSlots <- struct{}{}:
 		defer func() { <-s.inferenceSlots }()
@@ -287,7 +319,14 @@ func (s *Server) personalInferenceModels(ctx context.Context, u *store.User, st 
 	}
 	defer os.RemoveAll(cwd)
 	cwd, _ = filepath.Abs(cwd)
-	return s.inferenceModels(ctx, fmt.Sprintf("%d:%s", u.ID, home), home, cwd)
+	models, claudeErr := s.appInferenceModels(ctx, u, st, cwd)
+	if len(models) == 0 {
+		if claudeErr == nil {
+			claudeErr = errors.New("no models available")
+		}
+		return nil, claudeErr
+	}
+	return models, nil
 }
 
 func (s *Server) handleAppModels(w http.ResponseWriter, r *http.Request) {
@@ -302,16 +341,25 @@ func (s *Server) handleAppModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, err.Error())
 		return
 	}
+	type appView struct {
+		Slug  string `json:"slug"`
+		Name  string `json:"name"`
+		Model string `json:"model"` // "" = the default for all apps
+	}
 	out := struct {
 		core.InferenceModels
 		ModelEfforts       map[string][]string `json:"model_efforts"`
+		Engines            map[string]string   `json:"engines"` // model id → claude, codex, gemini, …
 		DefaultEffort      string              `json:"default_effort"`
 		ClaudeDefaultModel string              `json:"claude_default_model"`
 		ClaudeDefaultName  string              `json:"claude_default_name"`
-	}{ModelEfforts: map[string][]string{}, InferenceModels: core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: appDefaultModel(st), DefaultName: appDefaultModel(st)}, ClaudeDefaultModel: claudeDefaultModel(st), ClaudeDefaultName: claudeDefaultModel(st)}
+		ClaudeMissing      bool                `json:"claude_missing"` // the Claude list did not load
+		Apps               []appView           `json:"apps"`
+	}{ModelEfforts: map[string][]string{}, Engines: map[string]string{}, InferenceModels: core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: appDefaultModel(st), DefaultName: appDefaultModel(st)}, ClaudeDefaultModel: claudeDefaultModel(st), ClaudeDefaultName: claudeDefaultModel(st), Apps: []appView{}}
 	for _, m := range models {
 		out.Models = append(out.Models, m.InferenceModel)
 		out.ModelEfforts[m.ID] = append([]string{}, m.efforts...)
+		out.Engines[m.ID] = m.provider
 		if m.ID == out.DefaultModel {
 			out.DefaultName = m.Name
 			out.DefaultEffort = inferenceEffort(st.AppEffort, m.efforts)
@@ -320,6 +368,16 @@ func (s *Server) handleAppModels(w http.ResponseWriter, r *http.Request) {
 			out.ClaudeDefaultName = m.Name
 		}
 	}
+	out.ClaudeMissing = !slices.ContainsFunc(models, func(m inferenceModel) bool { return m.provider == "claude" })
+	for slug, name := range st.AppSeen {
+		out.Apps = append(out.Apps, appView{Slug: slug, Name: name, Model: st.AppModels[slug]})
+	}
+	for slug, model := range st.AppModels { // chosen before the app asked from here
+		if _, seen := st.AppSeen[slug]; !seen && model != "" {
+			out.Apps = append(out.Apps, appView{Slug: slug, Name: slug, Model: model})
+		}
+	}
+	sort.Slice(out.Apps, func(i, j int) bool { return strings.ToLower(out.Apps[i].Name) < strings.ToLower(out.Apps[j].Name) })
 	writeJSON(w, 200, out)
 }
 
