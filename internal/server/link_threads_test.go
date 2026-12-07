@@ -91,12 +91,26 @@ func fakeClaude(t *testing.T, s *Server, root string) string {
 	t.Cleanup(func() {
 		s.rt.mu.Lock()
 		ids := make([]string, 0, len(s.rt.runs))
-		for id := range s.rt.runs {
+		var done []<-chan struct{}
+		for id, r := range s.rt.runs {
 			ids = append(ids, id)
+			if r.sess != nil {
+				done = append(done, r.sess.Done())
+			}
 		}
 		s.rt.mu.Unlock()
 		for _, id := range ids {
 			s.rt.stop(id)
+		}
+		// stop only asks the process to go: wait until it has, or a busy CI
+		// runner lets its last write land after TempDir emptied the folder
+		deadline := time.After(10 * time.Second)
+		for _, d := range done {
+			select {
+			case <-d:
+			case <-deadline:
+				return
+			}
 		}
 	})
 	return argsFile
