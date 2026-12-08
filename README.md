@@ -66,18 +66,19 @@ Personal app assistance: [Briefing, workflows, memory, sources and document uplo
   uncommitted work), push and open a pull request, or ask the agent to commit or resolve conflicts. Archiving
   saves uncommitted work first and Restore brings it back; the Worktrees page cleans up merged ones and adopts
   or removes worktrees made by hand or by Paseo. Works on other machines too.
-  **Clean up merged** checks the current remote base and discovers merged GitHub PRs by branch, including
-  squash merges (the PR head must match the checkout exactly). Review the eligible worktrees before removing
-  them; every skipped worktree has a reason. Optional **Automatically clean up merged worktrees** runs hourly
-  on the server for that person, including remote machines. Both paths preserve conversations and a recovery
-  ref for Restore, never force removal, and keep worktrees with active agents/terminals, local changes,
-  Git operations, locks or custom teardown for manual review. Ignored files (.env copies, node_modules)
-  go with the folder, as with Archive. A branch the agent switched to is judged instead of the original
-  one. Automatic cleanup starts off; turning it on runs a pass right away.
-  Separately, **Archive worktrees with no activity for** (Never, 3–90 days) archives any worktree, merged or
-  not, after that long without a prompt, a commit or checkout, or a change to an uncommitted file. It keeps
-  the branch and saves uncommitted work under the recovery ref, so Restore brings it all back; the same
-  in-use checks apply.
+  The page's **Automatic cleanup** card has two rules, each with its own switch (both start off; turning one
+  on checks right away, then hourly on the server, including remote machines, with the page closed).
+  **Delete merged worktrees** deletes the folder and local branch of a worktree whose branch is merged: it
+  checks the current remote base and discovers merged GitHub PRs by branch, including squash merges (the PR
+  head must match the checkout exactly). **Run now** on that row checks at once, switch on or off, and lists
+  the merged ones to confirm before they go. **Archive idle worktrees** after 3–90 days archives any worktree,
+  merged or not, after that long without a prompt, a commit or checkout, or a change to an uncommitted file;
+  it keeps the branch and saves uncommitted work under the recovery ref, so Restore brings it all back. Both
+  keep conversations and a recovery ref for Restore, never force removal, and leave worktrees with active
+  agents/terminals, Git operations, locks or custom teardown alone (merged cleanup also leaves local
+  changes). Ignored files (.env copies, node_modules) go with the folder, as with Archive. A branch the agent
+  switched to is judged instead of the original one. Under the rules the card says what the last check did
+  ("Checked 37 min ago: deleted 2, archived 1") and why every other worktree was left, grouped by reason.
 - **Agents that start agents**: an agent can start other agents (Claude Code or Codex, on any of your
   machines, in a folder or its own worktree), message them, wait for them and read what they wrote; each is a
   conversation of its own, nested under the one that started it, and its answer comes back by itself. Starting

@@ -225,7 +225,7 @@ func TestCleanupAPIAndAutomatic(t *testing.T) {
 		t.Fatal("another user's worktree exposed", result)
 	}
 	alex.want("POST", "/api/v1/worktrees/cleanup", cleanupInput{Preview: true}, 200, &result)
-	if len(result.Items) != 1 || result.Items[0].Status != "ready" {
+	if len(result.Items) != 1 || result.Items[0].Status != "ready" || result.Items[0].ReasonCode != reasonMerged {
 		t.Fatalf("preview: %+v", result)
 	}
 	// Preview is read-only with respect to the worktree lifecycle.
@@ -257,7 +257,7 @@ func TestCleanupAPIAndAutomatic(t *testing.T) {
 		t.Fatal("conversation lost", err)
 	}
 	alex.want("GET", "/api/v1/worktrees/cleanup", nil, 200, &result)
-	if len(result.Archived) != 1 {
+	if len(result.Archived) != 1 || result.Items[0].ReasonCode != reasonMerged || result.IdleDays != 0 {
 		t.Fatalf("last result: %+v", result)
 	}
 	unlock, err := s.useWorktreeFolder(ctx, 0, 0, w.Path)
@@ -340,23 +340,24 @@ func TestCleanupKeepsActiveWork(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		set  func() func()
+		code string
 	}{
-		{"running before status event", func() func() { s.rt.runs[th.ID] = &run{running: true}; return func() { delete(s.rt.runs, th.ID) } }},
+		{"running before status event", func() func() { s.rt.runs[th.ID] = &run{running: true}; return func() { delete(s.rt.runs, th.ID) } }, reasonAgentWorking},
 		{"queued", func() func() {
 			s.rt.runs[th.ID] = &run{queue: []queued{{key: "waiting"}}}
 			return func() { delete(s.rt.runs, th.ID) }
-		}},
-		{"held", func() func() { s.holds().hold(th.ID); return func() { s.holds().release(th.ID) } }},
-		{"restart check", func() func() { s.re.markPending([]string{th.ID}); return func() { s.re.resolve(th.ID) } }},
+		}, reasonAgentWorking},
+		{"held", func() func() { s.holds().hold(th.ID); return func() { s.holds().release(th.ID) } }, reasonAgentWorking},
+		{"restart check", func() func() { s.re.markPending([]string{th.ID}); return func() { s.re.resolve(th.ID) } }, reasonAgentWorking},
 		{"terminal", func() func() {
 			s.terms.terms = map[string]*terminal{"test": {Cwd: w.Path + "/sub"}}
 			return func() { s.terms.terms = nil }
-		}},
+		}, reasonTerminalOpen},
 		{"setup", func() func() {
 			w.Setup = "running"
 			_ = s.store.UpdateWorktree(ctx, w)
 			return func() { w.Setup = ""; _ = s.store.UpdateWorktree(ctx, w) }
-		}},
+		}, reasonInUse},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			undo := tc.set()
@@ -364,6 +365,9 @@ func TestCleanupKeepsActiveWork(t *testing.T) {
 			result := s.cleanupOne(ctx, u.ID, w.ID, cleanupInput{DeleteBranches: true})
 			if result.Status != "skipped" {
 				t.Fatalf("busy work deleted: %+v", result)
+			}
+			if tc.code != "" && result.ReasonCode != tc.code {
+				t.Fatalf("reason code: want %s, got %+v", tc.code, result)
 			}
 			if _, err := os.Stat(w.Path); err != nil {
 				t.Fatal(err)
@@ -376,7 +380,7 @@ func TestCleanupKeepsActiveWork(t *testing.T) {
 	}
 	result := s.cleanupOne(ctx, u.ID, w.ID, cleanupInput{DeleteBranches: true})
 	unlock()
-	if result.Status != "skipped" || !strings.Contains(result.Reason, "in use") {
+	if result.Status != "skipped" || !strings.Contains(result.Reason, "in use") || result.ReasonCode != reasonInUse {
 		t.Fatalf("use gate: %+v", result)
 	}
 }
@@ -429,7 +433,8 @@ func TestIdleCleanupArchivesAndRestoresEverything(t *testing.T) {
 	if _, err := s.store.DB.Exec(`UPDATE threads SET activity_at = ? WHERE id = ?`, store.Now(), th.ID); err != nil {
 		t.Fatal(err)
 	}
-	if r := s.cleanupOne(ctx, u.ID, w.ID, in); r.Status != "skipped" || !strings.Contains(r.Reason, "last active today") || !strings.Contains(r.Reason, "Uncommitted") {
+	if r := s.cleanupOne(ctx, u.ID, w.ID, in); r.Status != "skipped" || !strings.Contains(r.Reason, "last active today") || !strings.Contains(r.Reason, "Uncommitted") ||
+		r.ReasonCode != reasonRecentlyActive || r.LastActive == "" {
 		t.Fatalf("recent prompt: %+v", r)
 	}
 	// Recent edit to an uncommitted file: kept.
@@ -453,7 +458,7 @@ func TestIdleCleanupArchivesAndRestoresEverything(t *testing.T) {
 		t.Fatalf("aged inspect: %v", m)
 	}
 	// Preview says ready and touches nothing.
-	if r := s.cleanupOne(ctx, u.ID, w.ID, cleanupInput{Preview: true, IdleDays: 7, IdleOnly: true}); r.Status != "ready" {
+	if r := s.cleanupOne(ctx, u.ID, w.ID, cleanupInput{Preview: true, IdleDays: 7, IdleOnly: true}); r.Status != "ready" || r.ReasonCode != reasonIdle {
 		t.Fatalf("preview: %+v", r)
 	}
 	// A change after the check stops the archive.
@@ -465,7 +470,7 @@ func TestIdleCleanupArchivesAndRestoresEverything(t *testing.T) {
 	}
 
 	r := s.cleanupOne(ctx, u.ID, w.ID, in)
-	if r.Status != "archived" || !strings.Contains(r.Reason, "uncommitted work") {
+	if r.Status != "archived" || !strings.Contains(r.Reason, "uncommitted work") || r.ReasonCode != reasonIdle {
 		t.Fatalf("idle cleanup: %+v", r)
 	}
 	if _, err := os.Stat(w.Path); !os.IsNotExist(err) {
@@ -524,5 +529,20 @@ func TestIdleCleanupSetting(t *testing.T) {
 	}
 	if out := gitT(t, w.Repo, "branch", "--list", "topic"); out == "" {
 		t.Fatal("unmerged branch deleted")
+	}
+}
+
+func TestScriptReasonCode(t *testing.T) {
+	for reason, want := range map[string]string{
+		"Uncommitted or untracked files":                    reasonLocalChanges,
+		"Worktree folder is missing":                        reasonUnavailable,
+		"Could not refresh the remote base branch":          reasonCheckFailed,
+		"Worktree is locked":                                reasonNeedsReview,
+		"A Git operation is in progress":                    reasonNeedsReview,
+		"This worktree is on the repository default branch": reasonNeedsReview,
+	} {
+		if got := scriptReasonCode(reason); got != want {
+			t.Errorf("%q: got %s, want %s", reason, got, want)
+		}
 	}
 }

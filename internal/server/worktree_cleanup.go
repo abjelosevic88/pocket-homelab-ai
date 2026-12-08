@@ -61,13 +61,54 @@ type cleanupItem struct {
 	Branch string `json:"branch"`
 	Status string `json:"status"` // ready | archived | skipped
 	Reason string `json:"reason"`
+	// ReasonCode is Reason as a stable key to group by (one of the
+	// reason* constants): for ready and archived worktrees the rule that
+	// applies (merged: folder and branch deleted; idle: archived, branch
+	// kept), for skipped ones why it was left. Empty in results saved
+	// before 0.151.0.
+	ReasonCode string `json:"reason_code,omitempty"`
+	// LastActive: when the idle check last saw activity (RFC 3339), when it ran.
+	LastActive string `json:"last_active,omitempty"`
 }
 type cleanupResult struct {
 	Archived  []string      `json:"archived"`
 	Skipped   []string      `json:"skipped"`
 	Items     []cleanupItem `json:"items"`
 	CheckedAt string        `json:"checked_at"`
+	// IdleDays is the idle limit the pass used; 0: it did not check for idle worktrees.
+	IdleDays int `json:"idle_days,omitempty"`
 }
+
+// cleanupItem.ReasonCode values.
+const (
+	reasonMerged         = "merged"          // ready/archived: merged; folder and branch deleted
+	reasonIdle           = "idle"            // ready/archived: idle; archived, branch and work kept
+	reasonNotMerged      = "not_merged"      // commits not confirmed merged
+	reasonRecentlyActive = "recently_active" // activity within the idle limit
+	reasonAgentWorking   = "agent_working"   // an agent is working or has queued messages
+	reasonTerminalOpen   = "terminal_open"   // a terminal is open in the folder
+	reasonInUse          = "in_use"          // in use right now (a send, setup running)
+	reasonLocalChanges   = "local_changes"   // uncommitted files block merged cleanup
+	reasonNeedsReview    = "needs_review"    // locked, Git operation, base branch, custom teardown, …
+	reasonUnavailable    = "unavailable"     // machine, folder or repository gone or not allowed
+	reasonChanged        = "changed"         // something changed during removal; stopped
+	reasonCheckFailed    = "check_failed"    // could not check (error, timeout)
+)
+
+// scriptReasonCode classifies a reason the cleanup shell scripts print.
+func scriptReasonCode(reason string) string {
+	switch reason {
+	case "Uncommitted or untracked files":
+		return reasonLocalChanges
+	case "Worktree folder is missing", "Main repository is missing", "Base branch is missing":
+		return reasonUnavailable
+	}
+	if strings.HasPrefix(reason, "Could not") {
+		return reasonCheckFailed
+	}
+	return reasonNeedsReview
+}
+
 type cleanupInput struct {
 	DeleteBranches bool    `json:"delete_branches"`
 	Preview        bool    `json:"preview"`
@@ -101,7 +142,7 @@ func (s *Server) handleCleanupWorktrees(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) cleanupWorktrees(ctx context.Context, uid int64, in cleanupInput) (cleanupResult, error) {
-	result := cleanupResult{Archived: []string{}, Skipped: []string{}, Items: []cleanupItem{}, CheckedAt: store.Now()}
+	result := cleanupResult{Archived: []string{}, Skipped: []string{}, Items: []cleanupItem{}, CheckedAt: store.Now(), IdleDays: max(in.IdleDays, 0)}
 	if !s.wtCleanupMu.TryLock() {
 		return result, errConflict("a worktree cleanup is already running; try again shortly")
 	}
@@ -118,7 +159,7 @@ func (s *Server) cleanupWorktrees(ctx context.Context, uid int64, in cleanupInpu
 		if in.IDs != nil && !selected[wt.ID] {
 			continue
 		}
-		item := cleanupItem{ID: wt.ID, Branch: wt.Branch, Status: "skipped", Reason: "Check timed out; try again"}
+		item := cleanupItem{ID: wt.ID, Branch: wt.Branch, Status: "skipped", Reason: "Check timed out; try again", ReasonCode: reasonCheckFailed}
 		if ctx.Err() == nil {
 			item = s.cleanupOne(ctx, uid, wt.ID, in)
 		}
@@ -155,33 +196,33 @@ func (s *Server) cleanupOne(ctx context.Context, uid, id int64, in cleanupInput)
 		if wt, err := s.store.GetWorktree(ctx, uid, id); err == nil {
 			item.Branch = wt.Branch
 		}
-		item.Reason = "Worktree is in use; try again shortly"
+		item.Reason, item.ReasonCode = "Worktree is in use; try again shortly", reasonInUse
 		return item
 	}
 	defer mu.Unlock()
 	wt, err := s.store.GetWorktree(ctx, uid, id)
 	if err != nil {
-		item.Reason = "Worktree is no longer available"
+		item.Reason, item.ReasonCode = "Worktree is no longer available", reasonUnavailable
 		return item
 	}
 	item.Branch = wt.Branch
 	if wt.Status != "active" {
-		item.Reason = "Already archived"
+		item.Reason, item.ReasonCode = "Already archived", reasonUnavailable
 		return item
 	}
 	if wt.Setup == "running" {
-		item.Reason = "Setup is running"
+		item.Reason, item.ReasonCode = "Setup is running", reasonInUse
 		return item
 	}
 	if len(s.busyThreads(ctx, wt)) > 0 {
-		item.Reason = "An agent is working or has queued messages"
+		item.Reason, item.ReasonCode = "An agent is working or has queued messages", reasonAgentWorking
 		return item
 	}
 	// Holds and reattached processes are also work, even before their status
 	// has caught up after a restart. Fail closed on a failed thread query.
 	threads, err := s.store.WorktreeUse(ctx, wt.HostID, wt.Path, wt.ID)
 	if err != nil {
-		item.Reason = "Could not check conversations"
+		item.Reason, item.ReasonCode = "Could not check conversations", reasonCheckFailed
 		return item
 	}
 	for _, t := range threads {
@@ -196,7 +237,7 @@ func (s *Server) cleanupOne(ctx context.Context, uid, id int64, in cleanupInput)
 			run.mu.Unlock()
 		}
 		if runtimeBusy || t.External || t.Reconnecting || pending || t.Status == "running" || t.Status == "waiting" || t.Queued > 0 || s.holds().held(t.ID) || s.isReattached(t.ID) {
-			item.Reason = "An agent is working or has queued messages"
+			item.Reason, item.ReasonCode = "An agent is working or has queued messages", reasonAgentWorking
 			return item
 		}
 	}
@@ -206,7 +247,7 @@ func (s *Server) cleanupOne(ctx context.Context, uid, id int64, in cleanupInput)
 		active := !t.ended && t.HostID == wt.HostID && (path.Clean(t.Cwd) == path.Clean(wt.Path) || strings.HasPrefix(path.Clean(t.Cwd), path.Clean(wt.Path)+"/"))
 		t.mu.Unlock()
 		if active {
-			item.Reason = "A terminal is open in this worktree"
+			item.Reason, item.ReasonCode = "A terminal is open in this worktree", reasonTerminalOpen
 			break
 		}
 	}
@@ -216,28 +257,28 @@ func (s *Server) cleanupOne(ctx context.Context, uid, id int64, in cleanupInput)
 	}
 	h, err := s.host(ctx, wt.HostID)
 	if err != nil {
-		item.Reason = "Machine is unavailable: " + err.Error()
+		item.Reason, item.ReasonCode = "Machine is unavailable: "+err.Error(), reasonUnavailable
 		return item
 	}
 	if (h != nil && !s.mayUseHost(ctx, uid, h)) || (h == nil && !s.ownFolder(ctx, uid, wt.Path)) {
-		item.Reason = "Access to this machine is no longer allowed"
+		item.Reason, item.ReasonCode = "Access to this machine is no longer allowed", reasonUnavailable
 		return item
 	}
 	// Custom teardown can mutate files or start background processes. Leave
 	// those worktrees to the explicit Archive action, which runs their hooks.
 	cfg := s.repoConfig(ctx, h, wt.HostID, wt.Repo).Effective
 	if len(cfg.Teardown) > 0 {
-		item.Reason = "Custom teardown configured; use Archive from the worktree panel"
+		item.Reason, item.ReasonCode = "Custom teardown configured; use Archive from the worktree panel", reasonNeedsReview
 		return item
 	}
 	if in.IdleOnly && in.IdleDays > 0 {
-		return s.cleanupIdle(ctx, h, wt, threads, in, "")
+		return s.cleanupIdle(ctx, h, wt, threads, in, "", "")
 	}
 	merged, attempted := s.cleanupMerged(ctx, h, wt, threads, in)
 	if merged.Status != "skipped" || attempted || in.IdleDays <= 0 {
 		return merged
 	}
-	return s.cleanupIdle(ctx, h, wt, threads, in, merged.Reason)
+	return s.cleanupIdle(ctx, h, wt, threads, in, merged.Reason, merged.ReasonCode)
 }
 
 // cleanupMerged removes a worktree whose current commits are merged, and its
@@ -247,17 +288,17 @@ func (s *Server) cleanupMerged(ctx context.Context, h *store.Host, wt *store.Wor
 	// Agents often switch to a branch of their own; judge the one checked out.
 	out, stderr, err := shOn(ctx, h, 90*time.Second, wtCleanupInspect, wt.Path, wt.Repo, "", wt.Base, wt.BaseSHA, strconv.FormatInt(wt.ID, 10))
 	if err != nil {
-		item.Reason = "Could not verify merge: " + scriptErr(stderr, err).Error()
+		item.Reason, item.ReasonCode = "Could not verify merge: "+scriptErr(stderr, err).Error(), reasonCheckFailed
 		return item, false
 	}
 	m := kv(out)
 	if m["reason"] != "" {
-		item.Reason = m["reason"]
+		item.Reason, item.ReasonCode = m["reason"], scriptReasonCode(m["reason"])
 		return item, false
 	}
 	head, branch := m["head"], m["branch"]
 	if head == "" || branch == "" {
-		item.Reason = "Could not verify the current commit"
+		item.Reason, item.ReasonCode = "Could not verify the current commit", reasonCheckFailed
 		return item, false
 	}
 	item.Branch = branch
@@ -282,13 +323,13 @@ func (s *Server) cleanupMerged(ctx context.Context, h *store.Host, wt *store.Wor
 		}
 	}
 	if !merged {
-		item.Reason = "Current commits are not confirmed merged"
+		item.Reason, item.ReasonCode = "Current commits are not confirmed merged", reasonNotMerged
 		if m["pr_error"] == "1" {
 			item.Reason += "; PR lookup unavailable"
 		}
 		return item, false
 	}
-	item.Status, item.Reason = "ready", "Merged and safe to clean up"
+	item.Status, item.Reason, item.ReasonCode = "ready", "Merged and safe to clean up", reasonMerged
 	if in.Preview {
 		return item, false
 	}
@@ -303,7 +344,7 @@ func (s *Server) cleanupMerged(ctx context.Context, h *store.Host, wt *store.Wor
 	// Rechecks HEAD, branch, registration and files immediately before removal.
 	out, stderr, err = shOn(ctx, h, time.Minute, wtCleanupRemove, wt.Path, wt.Repo, branch, head, ref, del)
 	if err != nil {
-		item.Status, item.Reason = "skipped", "Cleanup stopped: "+scriptErr(stderr, err).Error()
+		item.Status, item.Reason, item.ReasonCode = "skipped", "Cleanup stopped: "+scriptErr(stderr, err).Error(), reasonChanged
 		return item, true
 	}
 	// Restore recreates the branch that was actually checked out.
@@ -315,7 +356,7 @@ func (s *Server) cleanupMerged(ctx context.Context, h *store.Host, wt *store.Wor
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.store.UpdateWorktree(saveCtx, wt); err != nil {
-		item.Status, item.Reason = "skipped", "Folder removed and recovery saved, but recording the archive failed: "+err.Error()
+		item.Status, item.Reason, item.ReasonCode = "skipped", "Folder removed and recovery saved, but recording the archive failed: "+err.Error(), reasonCheckFailed
 		return item, true
 	}
 	item.Status, item.Reason = "archived", "Cleaned up; conversation and recovery reference kept"
@@ -329,28 +370,31 @@ func (s *Server) cleanupMerged(ctx context.Context, h *store.Host, wt *store.Wor
 // prompt or reply in its conversations, no commit, checkout or file change
 // in the checkout, and not created or restored since. Unlike merged cleanup
 // it keeps the branch and saves uncommitted work, so Restore brings back
-// everything but ignored files. prior: why merged cleanup kept it.
-func (s *Server) cleanupIdle(ctx context.Context, h *store.Host, wt *store.Worktree, threads []*store.Thread, in cleanupInput, prior string) cleanupItem {
+// everything but ignored files. prior, priorCode: why merged cleanup kept
+// it. The idle check is the last one, so its code is the one reported.
+func (s *Server) cleanupIdle(ctx context.Context, h *store.Host, wt *store.Worktree, threads []*store.Thread, in cleanupInput, prior, priorCode string) cleanupItem {
 	item := cleanupItem{ID: wt.ID, Branch: wt.Branch, Status: "skipped"}
-	keep := func(reason string) cleanupItem {
+	keep := func(code, reason string) cleanupItem {
 		if prior != "" && prior != reason {
 			reason = prior + "; " + strings.ToLower(reason[:1]) + reason[1:]
+		} else if prior == reason && priorCode != "" {
+			code = priorCode
 		}
-		item.Reason = reason
+		item.Reason, item.ReasonCode = reason, code
 		return item
 	}
 	out, stderr, err := shOn(ctx, h, 90*time.Second, wtIdleInspect, wt.Path, wt.Repo, "")
 	if err != nil {
-		return keep("Could not check for activity: " + scriptErr(stderr, err).Error())
+		return keep(reasonCheckFailed, "Could not check for activity: "+scriptErr(stderr, err).Error())
 	}
 	m := kv(out)
 	if m["reason"] != "" {
-		return keep(m["reason"])
+		return keep(scriptReasonCode(m["reason"]), m["reason"])
 	}
 	head, branch := m["head"], m["branch"]
 	act, err := strconv.ParseInt(m["act"], 10, 64)
 	if head == "" || branch == "" || err != nil {
-		return keep("Could not check for activity")
+		return keep(reasonCheckFailed, "Could not check for activity")
 	}
 	item.Branch = branch
 	last := time.Unix(act, 0)
@@ -365,16 +409,17 @@ func (s *Server) cleanupIdle(ctx context.Context, h *store.Host, wt *store.Workt
 		seen(t.PromptAt)
 		seen(t.CreatedAt)
 	}
+	item.LastActive = last.UTC().Format(time.RFC3339)
 	idleFor := time.Since(last)
 	if idleFor < time.Duration(in.IdleDays)*24*time.Hour {
-		return keep(fmt.Sprintf("Last active %s; idle cleanup after %d days", daysAgo(idleFor), in.IdleDays))
+		return keep(reasonRecentlyActive, fmt.Sprintf("Last active %s; idle cleanup after %d days", daysAgo(idleFor), in.IdleDays))
 	}
 	what := "branch and commits"
 	if m["dirty"] == "1" {
 		what = "branch, commits and uncommitted work"
 	}
 	idle := fmt.Sprintf("No activity for %d days", int(idleFor.Hours()/24))
-	item.Status, item.Reason = "ready", idle+"; can be archived ("+what+" kept)"
+	item.Status, item.Reason, item.ReasonCode = "ready", idle+"; can be archived ("+what+" kept)", reasonIdle
 	if in.Preview {
 		return item
 	}
@@ -383,14 +428,14 @@ func (s *Server) cleanupIdle(ctx context.Context, h *store.Host, wt *store.Workt
 	}
 	ref := "refs/pocket-ai/archive/" + strconv.FormatInt(wt.ID, 10)
 	if _, stderr, err := shOn(ctx, h, 3*time.Minute, wtIdleArchive, wt.Path, wt.Repo, branch, head, m["act"], ref); err != nil {
-		item.Status, item.Reason = "skipped", "Cleanup stopped: "+scriptErr(stderr, err).Error()
+		item.Status, item.Reason, item.ReasonCode = "skipped", "Cleanup stopped: "+scriptErr(stderr, err).Error(), reasonChanged
 		return item
 	}
 	wt.Branch, wt.Status, wt.ArchivedAt, wt.Setup, wt.ArchiveRef = branch, "archived", store.Now(), "", ref
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.store.UpdateWorktree(saveCtx, wt); err != nil {
-		item.Status, item.Reason = "skipped", "Folder removed and recovery saved, but recording the archive failed: "+err.Error()
+		item.Status, item.Reason, item.ReasonCode = "skipped", "Folder removed and recovery saved, but recording the archive failed: "+err.Error(), reasonCheckFailed
 		return item
 	}
 	item.Status, item.Reason = "archived", idle+"; archived with its "+what+" (Restore brings them back)"

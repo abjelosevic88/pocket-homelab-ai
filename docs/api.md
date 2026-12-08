@@ -442,9 +442,18 @@ Same access rule as terminals (this server: owner/admins; people with a folder o
   It refreshes the remote base without modifying the main checkout. `preview: false` performs cleanup,
   rechecking all safety conditions. Optional `ids: [1, 2]` restricts the pass to reviewed worktrees;
   an empty array cleans up none, and omission checks all active worktrees returned by the list (up to 500).
-- Response: `{archived: string[], skipped: string[], checked_at: string, items: [{id, branch, status, reason}]}`.
-  Status is `ready`, `archived` or `skipped`. Unverified, unavailable or timed-out worktrees are kept with a
-  reason. A simultaneous cleanup pass returns 409. User ownership and run permission are enforced.
+- Response: `{archived: string[], skipped: string[], checked_at: string, idle_days?: number, items: [{id, branch,
+  status, reason, reason_code?, last_active?}]}`. Status is `ready`, `archived` or `skipped`. Unverified,
+  unavailable or timed-out worktrees are kept with a reason. A simultaneous cleanup pass returns 409. User
+  ownership and run permission are enforced.
+- Since 0.151.0 (additive; absent in results saved before): `reason_code` is `reason` as a stable key. For `ready`
+  and `archived` items it is the rule: `merged` (folder and branch deleted) or `idle` (archived, branch and work
+  kept). For `skipped` items it is why the worktree was left: `not_merged`, `recently_active` (within the idle
+  limit), `agent_working`, `terminal_open`, `in_use` (a send or setup right now), `local_changes` (merged cleanup
+  only), `needs_review` (locked, Git operation, base branch, custom teardown, …), `unavailable` (machine, folder or
+  repository gone or not allowed), `changed` (something changed during removal) or `check_failed`. Treat unknown
+  codes as "other". `last_active` (RFC 3339) is when the idle check last saw activity, when it ran; `idle_days` is
+  the idle limit the pass used (omitted when it did not check for idle worktrees). `reason` keeps its wording.
 - `GET /worktrees/cleanup` returns the latest completed cleanup result, including hourly automatic runs,
   or null before the first run. Preview does not replace this record.
 - `PUT /settings` accepts `{archive_delete_days: 0..3650}` (default 0 = never). Archived conversations are deleted

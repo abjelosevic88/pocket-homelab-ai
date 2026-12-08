@@ -642,14 +642,25 @@
 .sent-media { display: block; width: 100%; max-height: 78vh; }
 
 .wt-cleanup { border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 20px; }
-.wt-cleanup > p { margin: 8px 0; }
+.wt-cleanup-h { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.wt-cleanup .setting-control .select-trigger { min-width: 110px; }
+.wt-idle-after { font-size: 13px; }
+.wt-cleanup-note { margin: 4px 0 10px; padding-top: 10px; border-top: 1px solid var(--hairline); line-height: 1.5; }
+.wt-cleanup-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 30px; }
 .wt-cleanup summary { cursor: pointer; padding: 6px 0; }
-.wt-cleanup-results { max-height: 320px; overflow: auto; margin-bottom: 10px; }
-.wt-cleanup-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 9px 0; }
-.wt-cleanup-result > .link-btn { text-align: left; min-width: 0; }
-.wt-cleanup-result > .muted { grid-column: 1 / -1; overflow-wrap: anywhere; }
-
-.wt-cleanup-actions:not(:empty) { margin-bottom: 12px; }
-
-.wt-idle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.wt-idle .select-trigger { width: auto; flex: 0 0 auto; min-width: 120px; }
+.wt-cleanup-results { list-style: none; margin: 0 0 6px; padding: 0; max-height: 320px; overflow: auto; }
+.wt-cleanup-result { display: flex; align-items: center; gap: 4px 10px; padding: 6px 0; min-width: 0; }
+.wt-cleanup-result > .link-btn { text-align: left; min-width: 0; flex: 0 1 auto; }
+.wt-left { margin-top: 4px; }
+.wt-left > summary { display: flex; flex-direction: column; gap: 2px; }
+.wt-left summary { list-style: none; }
+.wt-left summary::-webkit-details-marker { display: none; }
+.wt-left > summary > .small::before, .wt-left-group > summary::before { content: '▸ '; color: var(--muted); }
+.wt-left[open] > summary > .small::before, .wt-left-group[open] > summary::before { content: '▾ '; }
+.wt-left[open] > summary > .wt-left-sum { display: none; }
+.wt-left-sum { padding-left: 14px; overflow-wrap: anywhere; }
+.wt-left-group { padding-left: 14px; }
+.wt-left-group > summary { padding: 4px 0; }
+.wt-left-group .wt-cleanup-results { padding-left: 14px; }
+.wt-left-why { min-width: 0; overflow-wrap: anywhere; }
+.wt-confirm-list { margin: 0 0 10px; padding-left: 18px; max-height: 180px; overflow: auto; }
