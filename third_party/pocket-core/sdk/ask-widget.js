@@ -116,6 +116,60 @@ if (!window.pocketApp) {
  });
  window.dispatchEvent(new Event('pocket-app-ready'));
 }
+// "A new version is out": Core tells admins (only them: only they can update apps) when
+// this app has a newer release. A small card bottom-left links to the app's page in Core,
+// where Update moves it (backup first, rollback if it doesn't start). "Later" hides it for
+// that version for 3 days. Apps that show their version can listen for pocket-update-available
+// (detail: { name, current, latest, can_update, note, url }) or read window.pocketUpdate.
+if (!window.__pocketUpdateLoaded && config.core) {
+ window.__pocketUpdateLoaded = true;
+ const CACHE = 'pocket-update-notice', LATER = 'pocket-update-later', EVERY = 3600e3, SNOOZE = 3 * 86400e3;
+ const store = (k, v) => { try { v === undefined ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+ const load = k => { try { return JSON.parse(localStorage.getItem(k) || 'null') } catch { return null } };
+ let card = null;
+ const hideCard = () => { card?.remove(); card = null };
+ const showCard = u => {
+  const later = load(LATER);
+  if (later && later.v === u.latest && Date.now() - later.at < SNOOZE) return;
+  if (card) return;
+  card = document.createElement('pocket-update-notice');
+  const r = card.attachShadow({ mode: 'open' });
+  const dark = document.documentElement.dataset.theme === 'dark' || document.documentElement.classList.contains('dark');
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  r.innerHTML = `<style>:host{position:fixed;left:16px;bottom:16px;z-index:2147482999;font:13px/1.4 system-ui,sans-serif}*{box-sizing:border-box}
+.c{display:flex;gap:10px;align-items:flex-start;max-width:min(360px,calc(100vw - 32px));padding:12px 12px 12px 14px;border-radius:14px;border:1px solid ${dark ? '#ffffff22' : '#0000001a'};background:${dark ? '#1f2522' : '#fff'};color:${dark ? '#e8ece9' : '#1d2420'};box-shadow:0 8px 32px #0003;animation:in .25s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}@media(prefers-reduced-motion:reduce){.c{animation:none}}
+.i{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:${dark ? '#2e6b52' : '#e3f1ea'};color:${dark ? '#d7f5e6' : '#1e6b4a'}}
+.t{flex:1;min-width:0}b{display:block;font-weight:600}.m{opacity:.75}.a{display:flex;gap:8px;margin-top:8px}
+a,button{font:inherit;cursor:pointer;border-radius:8px;padding:5px 11px;border:1px solid transparent;text-decoration:none}
+a{background:${dark ? '#3c9a73' : '#1e6b4a'};color:#fff}button{background:none;color:inherit;border-color:${dark ? '#ffffff2a' : '#00000022'}}
+a:focus-visible,button:focus-visible{outline:2px solid #3c9a73;outline-offset:2px}
+@media(max-width:650px){:host{left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom))}.c{max-width:none}}</style>
+<div class="c" role="status"><span class="i" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
+<div class="t"><b>${esc(u.name)} ${esc(u.latest)} is available</b><span class="m">You have ${esc(u.current)}.${u.can_update ? '' : ' ' + esc(/by hand/i.test(u.note) ? u.note.charAt(0).toUpperCase() + u.note.slice(1) : 'Update it by hand' + (u.note ? ': ' + u.note : '')) + '.'}</span>
+<div class="a"><a href="${esc(u.url)}" target="_blank" rel="noopener">${u.can_update ? 'Update' : 'Details'}</a><button type="button">Later</button></div></div></div>`;
+  r.querySelector('a').addEventListener('click', () => { store(LATER, { v: u.latest, at: Date.now() - SNOOZE + 600e3 }); hideCard(); store(CACHE) });
+  r.querySelector('button').addEventListener('click', () => { store(LATER, { v: u.latest, at: Date.now() }); hideCard() });
+  document.body.append(card);
+ };
+ const apply = d => {
+  const u = d && d.shown && d.update ? Object.freeze({ name: String(d.update.name || ''), current: String(d.update.current || ''), latest: String(d.update.latest || ''),
+   can_update: !!d.update.can_update, note: String(d.update.note || ''), url: config.core + (String(d.path || '').startsWith('/') ? d.path : '/apps/' + config.app) }) : null;
+  window.pocketUpdate = u;
+  window.dispatchEvent(new CustomEvent('pocket-update-available', { detail: u }));
+  u ? showCard(u) : hideCard();
+ };
+ const check = force => {
+  const c = load(CACHE);
+  if (!force && c && Date.now() - c.at < EVERY) { apply(c.d); return }
+  fetch(config.core + '/api/v1/update-notice/' + encodeURIComponent(config.app), { credentials: 'include', cache: 'no-store' })
+   .then(r => r.ok ? r.json() : null).then(d => { if (!d) return; store(CACHE, { at: Date.now(), d }); apply(d) }).catch(() => {});
+ };
+ const start = () => check(false);
+ document.body ? start() : addEventListener('DOMContentLoaded', start);
+ document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(false) });
+ window.addEventListener('pocket-update-refresh', () => check(true));
+}
 if (window.__pocketAskLoaded || document.querySelector('pocket-ask-launcher')) return;
 window.__pocketAskLoaded = true;
 const host = document.createElement('pocket-ask-launcher');

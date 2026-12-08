@@ -21,7 +21,7 @@
     "sdk/appkit/links.go": "22adfee683c0482df61c5ff35cca3e33ae6ebeb55a8e3186c89377b8d262d058",
     "sdk/appkit/modes.go": "d92f28a79ca70539195ee2356154ce5921f603dbcde230c39833acfa945e48cd",
     "sdk/appkit/oidc.go": "af0ba92468701a15db65d5ee0e1ee61984709e72a29c1a931f1d2e9b98f38df9",
-    "sdk/ask-widget.js": "d27cf49644b5143487e3ccbd6fc4acaaac7fc3e3db7714c17765f90f9e57c36a",
+    "sdk/ask-widget.js": "613b26acc6f384eadb426e9902dcda72175b393814cc3225669535cb430de9f2",
     "go.mod": "02ee26d5d5845133f27b034689f2123a9763faab3324ca45d61094be42983e5c",
     "LICENSE": "1ee9dcf9984f9334729d3763bf714b60bc380f995888cc6d998b1608320de185"
   }
