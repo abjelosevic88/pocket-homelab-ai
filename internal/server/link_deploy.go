@@ -30,7 +30,8 @@ import (
 // The commands get POCKET_BRANCH, POCKET_SHA, POCKET_REF, POCKET_SOURCE,
 // POCKET_PROJECT, POCKET_DEPLOY_ID, POCKET_DEPLOYED_BY, POCKET_REF_URL and
 // POCKET_REF_TITLE (the item's address and title, when the app sent them),
-// and POCKET_QUICK=1 for a quick redeploy (the project's "quick" commands).
+// POCKET_QUICK=1 for a quick redeploy (the project's "quick" commands) and
+// POCKET_TEST=1 for a UI test (the project's "test" commands).
 //
 // A person may also set up a deploy of their own for a project (their own
 // staging box): it wins over the shared one for them and is a slot of its
@@ -54,7 +55,17 @@ type deployConfig struct {
 	// QuickCheck: whether a quick redeploy of $POCKET_BRANCH fits (exit 0) or
 	// not (exit non-zero, its last line says why); none = always offered
 	QuickCheck string `json:"quick_check,omitempty"`
+	// Test: commands that deploy $POCKET_BRANCH and test it (a UI test run:
+	// screenshots, a report). A run in the same slot, so what they deploy is
+	// what runs there after. The last line they print, an address, is the
+	// report: it is kept whether the test passed or failed.
+	Test []string `json:"test,omitempty"`
 }
+
+// testNote starts the note of a UI test run (its kind, like "Quick redeploy.").
+const testNote = "UI test.\n"
+
+func isTestRun(d *store.Deploy) bool { return strings.HasPrefix(d.Note, testNote) }
 
 func deployKey(project string) string { return "deploy:" + project }
 
@@ -254,6 +265,7 @@ func (s *Server) itemBranches(ctx context.Context, u *store.User, h *store.Host,
 
 type deployView struct {
 	*store.Deploy
+	Test     bool   `json:"test"` // a UI test run (the project's test commands); url is its report
 	Mine     bool   `json:"mine"`
 	By       string `json:"by,omitempty"` // who deployed it
 	HostName string `json:"host_name,omitempty"`
@@ -264,7 +276,7 @@ func (s *Server) viewDeploy(ctx context.Context, u *store.User, d *store.Deploy)
 		return nil
 	}
 	s.watchDeploy(d)
-	v := &deployView{Deploy: d, Mine: d.UserID == u.ID}
+	v := &deployView{Deploy: d, Mine: d.UserID == u.ID, Test: isTestRun(d)}
 	if !v.Mine {
 		cp := *d
 		cp.Log = "" // the output is the person's who deployed
@@ -665,7 +677,7 @@ func (s *Server) handleLinkDeployConfig(w http.ResponseWriter, r *http.Request) 
 	if in.Config != nil {
 		c := in.Config
 		c.Run, c.Dir, c.URL, c.Current, c.Check = nonEmpty(c.Run), strings.TrimSpace(c.Dir), strings.TrimSpace(c.URL), strings.TrimSpace(c.Current), strings.TrimSpace(c.Check)
-		c.Quick, c.QuickCheck = nonEmpty(c.Quick), strings.TrimSpace(c.QuickCheck)
+		c.Quick, c.QuickCheck, c.Test = nonEmpty(c.Quick), strings.TrimSpace(c.QuickCheck), nonEmpty(c.Test)
 		if len(c.Run) > 0 {
 			if _, err := s.mayDeployOn(ctx, u, c.HostID); err != nil {
 				s.fail(w, err, "deploy")
@@ -712,9 +724,15 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 		MergeBase bool `json:"merge_base"`
 		// Quick: run the project's quick redeploy commands instead of the deploy
 		Quick bool `json:"quick"`
+		// Test: run the project's UI test commands (deploy and test the branch)
+		Test bool `json:"test"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Quick && in.Test {
+		writeErr(w, http.StatusBadRequest, "a quick redeploy or a UI test, not both")
 		return
 	}
 	in.Branch = strings.TrimPrefix(strings.TrimSpace(in.Branch), "origin/")
@@ -740,6 +758,13 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		commands = cfg.Quick
+	}
+	if in.Test {
+		if len(cfg.Test) == 0 {
+			writeErr(w, http.StatusBadRequest, "this project has no UI test set up")
+			return
+		}
+		commands = cfg.Test
 	}
 	th, err := s.deployTarget(ctx, u, ds)
 	if err != nil {
@@ -813,6 +838,9 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 	if in.Quick {
 		d.Note = "Quick redeploy.\n" + d.Note
 	}
+	if in.Test {
+		d.Note = testNote + d.Note
+	}
 	if err := s.store.CreateDeploy(ctx, d); err != nil {
 		s.fail(w, err, "deploy")
 		return
@@ -823,6 +851,9 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 		{"POCKET_REF_URL", oneLine(strings.TrimSpace(in.RefURL), 500)}, {"POCKET_REF_TITLE", oneLine(strings.TrimSpace(in.RefLabel), 200)}}
 	if in.Quick {
 		env = append(env, [2]string{"POCKET_QUICK", "1"})
+	}
+	if in.Test {
+		env = append(env, [2]string{"POCKET_TEST", "1"})
 	}
 	var run strings.Builder
 	for _, e := range env {
@@ -1015,7 +1046,11 @@ func (s *Server) watchDeploy(d *store.Deploy) {
 						d.URL = u
 					}
 				} else {
-					d.Status, d.Error = "failed", "the deploy command failed (exit "+strings.TrimSpace(m["exit"])+")"
+					what := "the deploy command"
+					if isTestRun(d) {
+						what = "the UI test"
+					}
+					d.Status, d.Error = "failed", what+" failed (exit "+strings.TrimSpace(m["exit"])+")"
 					if why := failureReason(body); why != "" {
 						d.Error += ": " + why
 					}
@@ -1026,6 +1061,10 @@ func (s *Server) watchDeploy(d *store.Deploy) {
 				d.Status, d.Error = "failed", "still running after 2 hours; Pocket AI stopped watching it"
 			}
 			if d.Status != "running" {
+				// a UI test's report, also (above all) when it failed
+				if u := lastURL(logText); u != "" && isTestRun(d) {
+					d.URL = u
+				}
 				d.FinishedAt = store.Now()
 				_ = s.store.UpdateDeploy(ctx, d)
 				deployNowCache.Delete(d.Project + "|now")
