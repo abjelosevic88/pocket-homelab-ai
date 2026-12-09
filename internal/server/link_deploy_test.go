@@ -292,3 +292,21 @@ func TestDeployPerPerson(t *testing.T) {
 		t.Fatal("own slot shares the target's state folder")
 	}
 }
+
+func TestDeployTestRun(t *testing.T) {
+	// a UI test run is told apart by its note, and its report is the last line it prints
+	if !isTestRun(&store.Deploy{Note: testNote + "Pushed 1 commit(s) of a to origin.\n"}) || isTestRun(&store.Deploy{Note: "Quick redeploy.\n"}) {
+		t.Fatal("isTestRun")
+	}
+	log := "uitest 20261209-pr7: FAILED — 1 of 20 test(s) failed\nreport: https://uitest.example.org/20261209-pr7/\nhttps://uitest.example.org/20261209-pr7/\n"
+	if u := lastURL(log); u != "https://uitest.example.org/20261209-pr7/" {
+		t.Fatalf("report url: %q", u)
+	}
+	if why := failureReason(log); !strings.Contains(why, "FAILED") {
+		t.Fatalf("reason: %q", why)
+	}
+	var c deployConfig
+	if err := json.Unmarshal([]byte(`{"host_id":2,"run":["deploy"],"test":["athena-uitest \"$POCKET_BRANCH\""]}`), &c); err != nil || len(c.Test) != 1 {
+		t.Fatalf("config: %+v %v", c, err)
+	}
+}
