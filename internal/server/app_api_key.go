@@ -84,6 +84,25 @@ func (p apiProvider) usageSetting() string {
 }
 
 func (p apiProvider) modelSetting() string  { return "app_api_model_" + p.ID }
+func (p apiProvider) creditSetting() string { return "app_api_credit_" + p.ID }
+
+// usageURL: the provider's own usage page (the real bill).
+func (p apiProvider) usageURL() string {
+	switch p.ID {
+	case "anthropic":
+		return "https://platform.claude.com/usage"
+	case "openai":
+		return "https://platform.openai.com/usage"
+	case "gemini":
+		return "https://aistudio.google.com/usage"
+	}
+	return p.Site
+}
+
+// priced: Pocket AI knows the provider's prices, so it can tell what the
+// key cost and what credit is left. OpenAI's and Google's prices change too
+// often to keep here; their pages say.
+func (p apiProvider) priced() bool          { return p.ID == "anthropic" }
 func (p apiProvider) modelsSetting() string { return "app_api_models_" + p.ID }
 
 func (s *Server) appAPIKeyRoutes(r chi.Router) {
@@ -91,6 +110,8 @@ func (s *Server) appAPIKeyRoutes(r chi.Router) {
 	r.Put("/settings/app-api-key", s.handlePutAppAPIKey)
 	r.Patch("/settings/app-api-key", s.handlePatchAppAPIKey)
 	r.Delete("/settings/app-api-key", s.handleDeleteAppAPIKey)
+	r.Get("/settings/app-api-key/usage", s.handleAppAPIUsage)
+	r.Put("/settings/app-api-key/credit", s.handlePutAPICredit)
 }
 
 // apiKey is the person's key for one provider ("" when they have none).
@@ -257,6 +278,18 @@ type apiKeyView struct {
 	Model  string   `json:"model"`  // what models of other engines run as on this key
 	Models []string `json:"models"` // what the key may use
 	Usage  apiUsage `json:"usage"`
+	// UsageURL: the provider's own usage page; Priced: costs below are known.
+	UsageURL string `json:"usage_url"`
+	Priced   bool   `json:"priced"`
+	// Credit: what the person said they put on the account and when; Left:
+	// that minus what Pocket AI's requests cost since (list prices).
+	Credit *apiCredit `json:"credit,omitempty"`
+	Left   *float64   `json:"left_usd,omitempty"`
+}
+
+type apiCredit struct {
+	USD float64 `json:"usd"`
+	At  string  `json:"at"`
 }
 
 type appAPIKeyView struct {
@@ -271,7 +304,15 @@ func (s *Server) appAPIKeyView(ctx context.Context, uid int64) appAPIKeyView {
 	keys := s.apiKeys(ctx, uid)
 	v := appAPIKeyView{Providers: []apiKeyView{}, SetupURL: s.apiKeySetupURL()}
 	for _, p := range apiProviders {
-		pv := apiKeyView{ID: p.ID, Name: p.Name, Site: p.Site, Usage: s.apiUsageOf(ctx, uid, p), Models: []string{}}
+		pv := apiKeyView{ID: p.ID, Name: p.Name, Site: p.Site, Usage: s.apiUsageOf(ctx, uid, p), Models: []string{}, UsageURL: p.usageURL(), Priced: p.priced()}
+		var c apiCredit
+		if raw := s.store.UserSetting(ctx, uid, p.creditSetting()); raw != "" && json.Unmarshal([]byte(raw), &c) == nil && c.At != "" {
+			pv.Credit = &c
+			if spent, err := s.store.APISpentSince(ctx, uid, p.ID, c.At); err == nil && p.priced() {
+				left := c.USD - spent
+				pv.Left = &left
+			}
+		}
 		if key := keys[p.ID]; key != "" {
 			pv.Set, pv.Last4 = true, key[max(0, len(key)-4):]
 			pv.Model = s.apiDefaultModel(ctx, uid, p)
@@ -424,7 +465,7 @@ func (s *Server) handleDeleteAppAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "unknown provider")
 		return
 	}
-	for _, k := range []string{p.keySetting(), p.modelsSetting(), p.modelSetting()} {
+	for _, k := range []string{p.keySetting(), p.modelsSetting(), p.modelSetting(), p.creditSetting()} {
 		if err := s.store.SetUserSetting(r.Context(), u.ID, k, ""); err != nil {
 			s.fail(w, err, "remove key")
 			return
@@ -495,6 +536,13 @@ func (s *Server) inferViaAPI(w http.ResponseWriter, r *http.Request, uid int64, 
 	case "gemini":
 		text, ti, err = completeGemini(ctx, key, id, system, body.Prompt, images, body.JSON)
 	}
+	call := store.APICall{Provider: p.ID, Model: id, App: slug, Background: body.Background, Input: ti.InputTokens, Output: ti.OutputTokens, Cached: ti.CachedTokens, CostUSD: ti.CostUSD, DurationMS: ti.DurationMS}
+	if err != nil {
+		call.Error = oneLine(err.Error(), 300)
+	}
+	if e := s.store.AddAPICall(r.Context(), uid, call); e != nil {
+		s.log.Warn("app API call log", "err", e)
+	}
 	if err != nil {
 		s.log.Warn("app inference (API key) failed", "user", uid, "app", slug, "provider", p.ID, "model", id, "err", err)
 		s.noteAPIUse(r.Context(), uid, p, ti, err.Error())
@@ -510,4 +558,109 @@ func (s *Server) inferViaAPI(w http.ResponseWriter, r *http.Request, uid int64, 
 		}
 	}
 	writeJSON(w, 200, core.InferenceReply{Text: text, Model: p.ID + "-api/" + id, InputTokens: int(ti.InputTokens + ti.CachedTokens), OutputTokens: int(ti.OutputTokens)})
+}
+
+type apiUsageReport struct {
+	Provider string              `json:"provider"`
+	Days     int                 `json:"days"`
+	Priced   bool                `json:"priced"`
+	UsageURL string              `json:"usage_url"`
+	Total    store.APIUsageRow   `json:"total"`
+	ByDay    []store.APIUsageRow `json:"by_day"`
+	ByApp    []apiAppUsage       `json:"by_app"`
+	ByModel  []store.APIUsageRow `json:"by_model"`
+	Recent   []apiRecentCall     `json:"recent"`
+}
+
+type apiAppUsage struct {
+	store.APIUsageRow
+	Name string `json:"name"`
+}
+
+type apiRecentCall struct {
+	store.APICall
+	Name string `json:"name"`
+}
+
+// handleAppAPIUsage: what one key was used for in the last N days.
+func (s *Server) handleAppAPIUsage(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r.Context())
+	p, ok := apiProviderByID(firstNonEmpty(r.URL.Query().Get("provider"), "anthropic"))
+	if !ok {
+		writeErr(w, 400, "unknown provider")
+		return
+	}
+	days := 30
+	switch r.URL.Query().Get("days") {
+	case "7":
+		days = 7
+	case "90":
+		days = 90
+	case "365":
+		days = 365
+	}
+	now := time.Now().UTC()
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
+	ctx := r.Context()
+	rep := apiUsageReport{Provider: p.ID, Days: days, Priced: p.priced(), UsageURL: p.usageURL()}
+	var err error
+	if rep.ByDay, err = s.store.APIUsage(ctx, u.ID, p.ID, since, "day"); err != nil {
+		s.fail(w, err, "API usage")
+		return
+	}
+	apps, _ := s.store.APIUsage(ctx, u.ID, p.ID, since, "app")
+	rep.ByModel, _ = s.store.APIUsage(ctx, u.ID, p.ID, since, "model")
+	if all, _ := s.store.APIUsage(ctx, u.ID, p.ID, since, ""); len(all) == 1 {
+		rep.Total = all[0]
+	}
+	st, _ := s.store.GetSettings(ctx, u.ID)
+	name := func(slug string) string {
+		if slug == "" {
+			return "Unnamed app"
+		}
+		return firstNonEmpty(st.AppSeen[slug], slug)
+	}
+	rep.ByApp = []apiAppUsage{}
+	for _, a := range apps {
+		rep.ByApp = append(rep.ByApp, apiAppUsage{APIUsageRow: a, Name: name(a.Key)})
+	}
+	recent, _ := s.store.RecentAPICalls(ctx, u.ID, p.ID, 25)
+	rep.Recent = []apiRecentCall{}
+	for _, c := range recent {
+		rep.Recent = append(rep.Recent, apiRecentCall{APICall: c, Name: name(c.App)})
+	}
+	writeJSON(w, 200, rep)
+}
+
+// handlePutAPICredit saves what the person put on the account (from now
+// on, Pocket AI counts it down); usd <= 0 clears it.
+func (s *Server) handlePutAPICredit(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r.Context())
+	var in struct {
+		Provider string  `json:"provider"`
+		USD      float64 `json:"usd"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	p, ok := apiProviderByID(firstNonEmpty(in.Provider, "anthropic"))
+	if !ok {
+		writeErr(w, 400, "unknown provider")
+		return
+	}
+	val := ""
+	if in.USD > 0 {
+		if in.USD > 1e6 {
+			writeErr(w, 400, "That amount is too large")
+			return
+		}
+		b, _ := json.Marshal(apiCredit{USD: in.USD, At: time.Now().UTC().Format(store.APITime)})
+		val = string(b)
+	}
+	if err := s.store.SetUserSetting(r.Context(), u.ID, p.creditSetting(), val); err != nil {
+		s.fail(w, err, "save credit")
+		return
+	}
+	writeJSON(w, 200, s.appAPIKeyView(r.Context(), u.ID))
 }

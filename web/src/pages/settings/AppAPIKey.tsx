@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, V1 } from '../../lib/api'
 import { Field, errMsg, useToast, Confirm, Segmented } from '../../components/ui'
-import { Section } from './common'
+import { Section, ago } from './common'
 
 /** GET /settings/app-api-key (server app_api_key.go). Keys themselves never come back. */
 interface Usage { month: string; requests: number; input_tokens: number; output_tokens: number; cost_usd: number; last_used?: string; last_error?: string }
-interface ProviderView { id: ProviderID; name: string; site: string; set: boolean; last4?: string; model: string; models: string[]; usage: Usage }
+interface ProviderView {
+  id: ProviderID; name: string; site: string; set: boolean; last4?: string; model: string; models: string[]; usage: Usage
+  usage_url: string; priced: boolean; credit?: { usd: number; at: string }; left_usd?: number
+}
+/** GET /settings/app-api-key/usage */
+interface UsageRow { key: string; requests: number; failed: number; automatic: number; input_tokens: number; output_tokens: number; cost_usd: number }
+interface UsageReport {
+  provider: ProviderID; days: number; priced: boolean; usage_url: string; total: UsageRow
+  by_day: UsageRow[]; by_app: (UsageRow & { name: string })[]; by_model: UsageRow[]
+  recent: { at: string; model: string; app: string; name: string; background: boolean; input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number; duration_ms: number; error?: string }[]
+}
+const usd = (v: number) => v === 0 ? '$0.00' : Math.abs(v) < 0.001 ? '<$0.001' : '$' + v.toFixed(Math.abs(v) < 0.1 ? 3 : 2)
+const tokens = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n.toLocaleString()
 interface KeysView { providers: ProviderView[]; preferred: string; app_model: string; runs_on: string; setup_url: string }
 type ProviderID = 'anthropic' | 'openai' | 'gemini'
 
@@ -128,12 +140,12 @@ function ProviderPanel({ p, onView }: { p: ProviderView; onView: (v: KeysView) =
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <span className="badge ok">Key saved · ends in {p.last4}</span>
           <span className="muted small">
-            {month}: {u.requests} request{u.requests === 1 ? '' : 's'} · {(u.input_tokens + u.output_tokens).toLocaleString()} tokens
-            {p.id === 'anthropic' && u.cost_usd > 0 && <> · about ${u.cost_usd.toFixed(u.cost_usd < 1 ? 3 : 2)} at list prices</>}
-            {' '}(your bill is at <A href={p.site}>{p.site.replace('https://', '')}</A>)
+            {month}: {u.requests} request{u.requests === 1 ? '' : 's'} · {tokens(u.input_tokens + u.output_tokens)} tokens
+            {p.priced && <> · about {usd(u.cost_usd)} at list prices</>}
           </span>
         </div>
       )}
+      {p.set && <CreditAndUsage p={p} onView={onView} />}
       {p.set && u.last_error && <p className="small" style={{ margin: 0, color: 'var(--danger)' }}>Last problem: {u.last_error}</p>}
 
       <ol className="small" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6 }}>
@@ -162,6 +174,152 @@ function ProviderPanel({ p, onView }: { p: ProviderView; onView: (v: KeysView) =
       {remove && <Confirm title={`Remove the ${p.name} key?`} confirmLabel="Remove"
         message="Apps stop using it. If it was your only key, things apps do on their own stop until you add one again, and buttons you press go back to your subscription."
         onCancel={() => setRemove(false)} onConfirm={drop} />}
+    </div>
+  )
+}
+
+/** What is left of the credit the person entered, and the usage view. */
+function CreditAndUsage({ p, onView }: { p: ProviderView; onView: (v: KeysView) => void }) {
+  const { toast } = useToast()
+  const [amount, setAmount] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [open, setOpen] = useState(false)
+  const saveCredit = async (v: number) => {
+    try { onView(await api.put<KeysView>(`${V1}/settings/app-api-key/credit`, { provider: p.id, usd: v })); setEditing(false); setAmount(''); toast(v > 0 ? 'Credit saved' : 'Credit cleared') }
+    catch (e) { toast(errMsg(e), 'err') }
+  }
+  const billing = p.id === 'anthropic' ? 'Billing' : p.id === 'openai' ? 'Settings → Billing' : 'Billing'
+  return (
+    <div className="stack">
+      {p.priced && (p.credit && !editing ? (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'baseline' }}>
+          <span className={`badge ${(p.left_usd ?? 0) < Math.max(1, p.credit.usd * 0.1) ? 'accent' : 'ok'}`}>About {usd(Math.max(0, p.left_usd ?? 0))} left</span>
+          <span className="muted small">
+            of the {usd(p.credit.usd)} you entered {ago(p.credit.at)}; Pocket AI counts its requests down at list prices. The exact balance is on <A href={p.site}>{p.site.replace('https://', '')}</A> → {billing}.
+          </span>
+          <button className="btn sm" onClick={() => { setAmount(String(Math.max(0, p.left_usd ?? 0).toFixed(2))); setEditing(true) }}>Update</button>
+        </div>
+      ) : (
+        <Field label="Credit on the account (optional)" help={`Providers don't let an API key read the balance. Type what is on the account now (${p.site.replace('https://', '')} → ${billing}) and Pocket AI counts its own requests down from it, so you see roughly what is left.`}>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="muted">$</span>
+            <input type="number" min="0" step="0.01" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder="10.00" style={{ width: 120 }} />
+            <button className="btn" disabled={!(parseFloat(amount) > 0)} onClick={() => saveCredit(parseFloat(amount))}>Save</button>
+            {p.credit && <button className="btn ghost" onClick={() => saveCredit(0)}>Clear</button>}
+            {editing && <button className="btn ghost" onClick={() => setEditing(false)}>Cancel</button>}
+          </div>
+        </Field>
+      ))}
+      {!p.priced && (
+        <p className="muted small" style={{ margin: 0 }}>
+          Pocket AI counts requests and tokens for this key; {p.name}'s prices change too often to keep here, so the cost and what is left are on <A href={p.usage_url}>{p.name}'s usage page</A>.
+        </p>
+      )}
+      <div><button className="btn sm" onClick={() => setOpen(o => !o)}>{open ? 'Hide usage' : 'Show usage'}</button></div>
+      {open && <UsageView p={p} />}
+    </div>
+  )
+}
+
+const RANGES = [{ value: 7, label: '7 days' }, { value: 30, label: '30 days' }, { value: 90, label: '90 days' }, { value: 365, label: 'Year' }]
+
+function UsageView({ p }: { p: ProviderView }) {
+  const [days, setDays] = useState(30)
+  const [rep, setRep] = useState<UsageReport | null>(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    let live = true
+    api.get<UsageReport>(`${V1}/settings/app-api-key/usage?provider=${p.id}&days=${days}`).then(r => { if (live) setRep(r) }).catch(e => setErr(errMsg(e)))
+    return () => { live = false }
+  }, [p.id, days])
+  const t = rep?.total
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      <Segmented<number> size="sm" label="Range" value={days} onChange={setDays} options={RANGES} />
+      {err && <p className="small" style={{ margin: 0, color: 'var(--danger)' }}>{err}</p>}
+      {rep && t && (
+        <>
+          <p className="small" style={{ margin: 0 }}>
+            <b>{t.requests}</b> request{t.requests === 1 ? '' : 's'} ({t.automatic} by apps on their own{t.failed ? `, ${t.failed} failed` : ''}) · {tokens(t.input_tokens)} in · {tokens(t.output_tokens)} out
+            {rep.priced && <> · <b>about {usd(t.cost_usd)}</b> at list prices</>}
+            {' · '}<A href={rep.usage_url}>{p.name}'s own usage page</A>
+          </p>
+          {t.requests > 0 ? <>
+            <DayBars rep={rep} />
+            <table className="table">
+              <thead><tr><th>App</th><th style={{ textAlign: 'right' }}>Asked</th><th style={{ textAlign: 'right' }}>Tokens</th>{rep.priced && <th style={{ textAlign: 'right' }}>Cost</th>}</tr></thead>
+              <tbody>
+                {rep.by_app.map(a => (
+                  <tr key={a.key}>
+                    <td>{a.name}{a.automatic > 0 && <div className="muted small">{a.automatic} on its own</div>}</td>
+                    <td style={{ textAlign: 'right' }}>{a.requests}</td>
+                    <td style={{ textAlign: 'right' }}>{tokens(a.input_tokens + a.output_tokens)}</td>
+                    {rep.priced && <td style={{ textAlign: 'right' }}>{usd(a.cost_usd)}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {rep.by_model.length > 1 && (
+              <p className="muted small" style={{ margin: 0 }}>Models: {rep.by_model.map(m => `${m.key} ${m.requests}×${rep.priced ? ' ' + usd(m.cost_usd) : ''}`).join(' · ')}</p>
+            )}
+            <div>
+              <div className="label" style={{ marginBottom: 6 }}>Latest requests</div>
+              <div className="stack" style={{ gap: 4 }}>
+                {rep.recent.map((c, i) => (
+                  <div key={i} className="row small" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <span className="muted" style={{ minWidth: 72 }} title={new Date(c.at).toLocaleString()}>{ago(c.at)}</span>
+                    <span>{c.name}</span>
+                    {c.background && <span className="badge">on its own</span>}
+                    <span className="muted">{c.model}</span>
+                    {c.error ? <span style={{ color: 'var(--danger)' }}>{c.error}</span>
+                      : <span className="muted">{tokens(c.input_tokens + c.cached_tokens)} in · {tokens(c.output_tokens)} out{rep.priced ? ` · ${usd(c.cost_usd)}` : ''} · {(c.duration_ms / 1000).toFixed(1)} s</span>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </> : <p className="muted small" style={{ margin: 0 }}>No requests on this key in this range yet.</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** One bar per day (per week for 90 days and more): cost when Pocket AI knows prices, else requests. */
+function DayBars({ rep }: { rep: UsageReport }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const byDay = new Map(rep.by_day.map(r => [r.key, r]))
+  const week = rep.days >= 90
+  const buckets: { label: string; requests: number; cost: number }[] = []
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0)
+  for (let i = rep.days - 1; i >= 0; i--) {
+    const d = new Date(today.getTime() - i * 86400000)
+    const key = d.toISOString().slice(0, 10)
+    const r = byDay.get(key)
+    const label = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    if (week && buckets.length && (rep.days - 1 - i) % 7 !== 0) {
+      const b = buckets[buckets.length - 1]
+      b.requests += r?.requests ?? 0; b.cost += r?.cost_usd ?? 0
+    } else buckets.push({ label: week ? `week of ${label}` : label, requests: r?.requests ?? 0, cost: r?.cost_usd ?? 0 })
+  }
+  const val = (b: { requests: number; cost: number }) => rep.priced ? b.cost : b.requests
+  const top = Math.max(...buckets.map(val)) || 1
+  const shown = hover !== null ? buckets[hover] : null
+  return (
+    <div>
+      <div className="muted small" style={{ minHeight: 18 }}>
+        {shown ? <>{shown.label}: {shown.requests} request{shown.requests === 1 ? '' : 's'}{rep.priced ? ` · ${usd(shown.cost)}` : ''}</>
+          : <>{rep.priced ? 'Cost' : 'Requests'} per {week ? 'week' : 'day'} · highest {rep.priced ? usd(top) : top}</>}
+      </div>
+      <div role="img" aria-label={`${rep.priced ? 'Cost' : 'Requests'} per ${week ? 'week' : 'day'}`} onMouseLeave={() => setHover(null)}
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 72, borderBottom: '1px solid var(--border)' }}>
+        {buckets.map((b, i) => (
+          <div key={i} onMouseEnter={() => setHover(i)} onClick={() => setHover(i)} title={`${b.label}: ${b.requests} request${b.requests === 1 ? '' : 's'}${rep.priced ? ' · ' + usd(b.cost) : ''}`}
+            style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'flex-end', cursor: 'default' }}>
+            <div style={{ width: '100%', height: val(b) > 0 ? `${Math.max(3, (val(b) / top) * 100)}%` : 0, background: 'var(--accent)', opacity: hover === null || hover === i ? 1 : 0.45, borderRadius: '4px 4px 0 0' }} />
+          </div>
+        ))}
+      </div>
+      <div className="row muted small" style={{ justifyContent: 'space-between' }}><span>{buckets[0]?.label.replace('week of ', '')}</span><span>today</span></div>
     </div>
   )
 }

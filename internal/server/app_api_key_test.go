@@ -99,6 +99,24 @@ func TestAppAPIKey(t *testing.T) {
 	if json.Unmarshal(body, &v); code != 200 || len(v.Providers) != 3 || v.Providers[0].Usage.Requests != 2 || v.Providers[0].Usage.CostUSD <= 0 || v.Preferred != "anthropic" {
 		t.Fatalf("usage: %d %s", code, body)
 	}
+	// the usage view: totals, per app, per day, the newest requests
+	code, body = me.do("GET", "/api/v1/settings/app-api-key/usage?provider=anthropic&days=7", "", nil)
+	var rep apiUsageReport
+	if json.Unmarshal(body, &rep); code != 200 || rep.Total.Requests != 2 || rep.Total.Automatic != 1 || len(rep.ByDay) != 1 || len(rep.ByModel) != 2 ||
+		len(rep.Recent) != 2 || rep.Recent[0].Model != "claude-haiku-5-5" || !rep.Priced || rep.UsageURL == "" {
+		t.Fatalf("usage report: %d %s", code, body)
+	}
+	// credit: what is left counts down from when it was entered
+	if code, body = me.do("PUT", "/api/v1/settings/app-api-key/credit", "application/json", []byte(`{"provider":"anthropic","usd":10}`)); code != 200 || !strings.Contains(string(body), `"left_usd":10`) {
+		t.Fatalf("credit: %d %s", code, body)
+	}
+	if code, _ = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x"}`)); code != 200 {
+		t.Fatalf("third request: %d", code)
+	}
+	code, body = me.do("GET", "/api/v1/settings/app-api-key", "", nil)
+	if json.Unmarshal(body, &v); v.Providers[0].Left == nil || *v.Providers[0].Left >= 10 || *v.Providers[0].Left < 9.9 || v.Providers[0].Credit.USD != 10 {
+		t.Fatalf("left after a request: %s", body)
+	}
 	if code, body = me.do("DELETE", "/api/v1/settings/app-api-key", "", nil); code != 200 || strings.Contains(string(body), `"set":true`) {
 		t.Fatalf("remove: %d %s", code, body)
 	}
