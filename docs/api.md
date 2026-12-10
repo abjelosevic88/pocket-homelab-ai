@@ -110,7 +110,7 @@ machine again and answers `{ok, version, output, error?}`.
   "created_at": "…", "updated_at": "…", "activity_at": "…",
   "live": true, "pending": 0, "queued": 0,
   "owner_id": 1, "owner_name": "Alice",            // owner_name only when shared
-  "shares": [{"user_id": 2, "name": "Bob", "role": "view"|"chat"}]   // omitted when private
+  "shares": [{"user_id": 2, "name": "Bob", "role": "view"}]   // omitted when private; shared = read only
 }
 ```
 
@@ -147,8 +147,8 @@ only their own calls.
 | POST | `/threads/{id}/fork` | `{after?: turnKey, provider?: "claude"\|"codex"}` | `Thread` — an immediately frozen, independent agent session and attachment copy; active chats branch at their last finished reply, without inheriting live work, approvals or queued prompts; `provider` (the other CLI) forks across: model, effort, mode, speed and login then come from the person's defaults for that CLI |
 | POST | `/threads/{id}/side-question` | `{question}` | `{question, answer, model, input_tokens, output_tokens, ms}` — owner only; a one-shot, tool-less answer on the person's app model (Settings → App defaults) from the same bounded text snapshot a fork carries. The running agent, its session, queue and history are untouched and the answer is not saved |
 | GET | `/threads/{id}/export.md` | | Markdown transcript (download) |
-| GET | `/threads/{id}/shares` | | owner only: `{shares: ThreadShare[], people: [{id, name, email, can_run}]}` |
-| PUT | `/threads/{id}/shares` | `{shares: [{user_id, role: "view"\|"chat"}]}` (the full list; `[]` = private again) | `Thread` — people removed lose it at once, open views included |
+| GET | `/threads/{id}/shares` | | owner only: `{shares: ThreadShare[], people: [{id, name, email, can_run}]}` (`can_run` is always false since 0.158.0) |
+| PUT | `/threads/{id}/shares` | `{shares: [{user_id, role: "view"}]}` (the full list; `[]` = private again; `"chat"` from an older app is saved as `"view"`: only the owner sends messages) | `Thread` — people removed lose it at once, open views included |
 
 ### Item (timeline entry)
 

@@ -186,7 +186,8 @@ narrower and lives with the other Pocket apps:
 
 - a plain web app/PWA on your own domain and network — no relay, no separate account;
 - Pocket accounts and Sign in with Pocket Core, per-person data, an admin switch for who may run agents;
-  chats are private until you share one (per person: can view, or can chat in it too), and
+  chats are private until you share one (per person, to read along: only you send messages, as the
+  agent works on your sign-in), and
   the server-wide lists (On this server, Today, Running now) show each person only their own chats, and
   terminal / Paseo sessions only to admins. Everyone but the owner runs sandboxed in their own folder, on
   their own Claude / Codex login.

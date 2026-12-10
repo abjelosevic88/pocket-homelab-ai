@@ -6,7 +6,7 @@ import "context"
 type ThreadShare struct {
 	UserID int64  `json:"user_id"`
 	Name   string `json:"name"`
-	Role   string `json:"role"` // view | chat
+	Role   string `json:"role"` // view (read along); "chat" went with 0.158.0
 }
 
 // SharedThread is who a shared thread belongs to and who else may open it.

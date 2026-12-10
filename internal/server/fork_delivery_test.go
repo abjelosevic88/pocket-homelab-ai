@@ -177,7 +177,9 @@ func TestForkKeepsReferenceAfterFirstLaunchFailure(t *testing.T) {
 	}
 }
 
-func TestForkSharedFirstMessageCanBeEditedAndResent(t *testing.T) {
+// A fork shared with someone else is read along: they do not send into it,
+// nor take a waiting message of the owner's back to edit it.
+func TestForkSharedIsReadOnly(t *testing.T) {
 	s, owner, parent, _, _ := queueFixture(t)
 	participant, u := person(t, s, owner.h, "shared-fork@example.test", "admin", true)
 	var fork store.Thread
@@ -192,23 +194,17 @@ func TestForkSharedFirstMessageCanBeEditedAndResent(t *testing.T) {
 	s.rt.mu.Unlock()
 	t.Cleanup(func() { s.rt.mu.Lock(); delete(s.rt.runs, fork.ID); s.rt.mu.Unlock() })
 	endpoint := "/api/v1/threads/" + fork.ID + "/messages"
-	participant.want("POST", endpoint, map[string]any{"text": "New shared question"}, 200, nil)
+	participant.want("GET", "/api/v1/threads/"+fork.ID, nil, 200, nil)
+	participant.want("POST", endpoint, map[string]any{"text": "New shared question"}, 403, nil)
+	owner.want("POST", endpoint, map[string]any{"text": "The owner's question"}, 200, nil)
 	r.mu.Lock()
 	key := r.queue[0].key
 	r.mu.Unlock()
-	var draft struct {
-		Text    string
-		Uploads []uploadOut
-	}
-	participant.want("POST", "/api/v1/threads/"+fork.ID+"/queue/"+key+"/edit", nil, 200, &draft)
-	if draft.Text != "New shared question" || len(draft.Uploads) != 1 {
-		t.Fatal("shared sender could not restore the history attachment")
-	}
-	participant.want("POST", endpoint, map[string]any{"text": "Edited question", "upload_ids": []string{draft.Uploads[0].ID}}, 200, nil)
+	participant.want("POST", "/api/v1/threads/"+fork.ID+"/queue/"+key+"/edit", nil, 403, nil)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.queue) != 1 || strings.Count(r.queue[0].in.Text, "# Reference chat history") != 1 {
-		t.Fatal("edited shared message duplicated or lost its reference")
+	if len(r.queue) != 1 {
+		t.Fatal("someone it is shared with changed the owner's waiting message")
 	}
 }
 

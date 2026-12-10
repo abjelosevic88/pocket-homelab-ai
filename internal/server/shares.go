@@ -10,13 +10,16 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/store"
 )
 
-// Sharing: a thread's owner can share it with other people on this Pocket AI.
-// "view" reads along live; "chat" also sends messages and answers the agent's
-// requests (only while the person may run agents). The agent keeps running on
-// the owner's login, folder and settings; renaming, moving, forking, sharing
-// and deleting stay the owner's.
+// Sharing: a thread's owner can share it with other people on this Pocket AI,
+// to read along live. Only the owner sends messages and answers the agent's
+// requests: the agent runs on the owner's sign-in, and Anthropic's and
+// OpenAI's terms do not let an account be made available to anyone else, so
+// nobody else may put a prompt on it. (There was a "chat" role until 0.158.0;
+// a share saved with it is a "view" share now.) Renaming, moving, forking,
+// sharing and deleting stay the owner's too.
 
-// Access to a thread, lowest first.
+// Access to a thread, lowest first. accessChat is what sending a message or
+// answering a request needs; only the owner has it.
 const (
 	accessNone = iota
 	accessView
@@ -37,18 +40,14 @@ func (s *Server) threadAccess(ctx context.Context, u *store.User, id string) (*s
 	if t, err := s.store.GetThread(ctx, u.ID, id); err == nil {
 		return t, accessOwner
 	}
-	role := s.rt.shareRole(id, u.ID)
-	if role == "" {
+	if s.rt.shareRole(id, u.ID) == "" {
 		return nil, accessNone
 	}
 	t, err := s.store.GetThreadAny(ctx, id)
 	if err != nil {
 		return nil, accessNone
 	}
-	if role == "chat" && (u.MayRun() || t.Source == "ask") { // Ask runs on their own apps, not the server
-		return t, accessChat
-	}
-	return t, accessView
+	return t, accessView // shared = read only, whatever role was saved
 }
 
 // threadAs loads the thread for a request that needs at least the given
@@ -172,7 +171,8 @@ func (s *Server) handleGetShares(w http.ResponseWriter, r *http.Request) {
 	people := []sharePerson{}
 	for _, u := range users {
 		if u.ID != t.UserID {
-			people = append(people, sharePerson{ID: u.ID, Name: displayName(&u), Email: u.Email, CanRun: u.MayRun() || t.Source == "ask"})
+			// can_run stays in the answer for older phone apps: false = offer View only
+			people = append(people, sharePerson{ID: u.ID, Name: displayName(&u), Email: u.Email})
 		}
 	}
 	sort.Slice(people, func(i, j int) bool { return people[i].Name < people[j].Name })
@@ -184,7 +184,8 @@ func (s *Server) handleGetShares(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePutShares replaces who the thread is shared with:
-// {"shares": [{"user_id": 2, "role": "view" | "chat"}]}.
+// {"shares": [{"user_id": 2, "role": "view"}]}. "chat" from an older app, or
+// no role, is saved as "view".
 func (s *Server) handlePutShares(w http.ResponseWriter, r *http.Request) {
 	t := s.threadAs(w, r, accessOwner)
 	if t == nil {
@@ -203,24 +204,18 @@ func (s *Server) handlePutShares(w http.ResponseWriter, r *http.Request) {
 		if sh.UserID == t.UserID || seen[sh.UserID] {
 			continue
 		}
-		u, err := s.store.GetUser(r.Context(), sh.UserID)
-		if err != nil {
+		if _, err := s.store.GetUser(r.Context(), sh.UserID); err != nil {
 			writeErr(w, http.StatusBadRequest, "one of those people is not on this Pocket AI")
 			return
 		}
 		switch sh.Role {
-		case "view":
-		case "chat":
-			if !u.MayRun() && t.Source != "ask" {
-				writeErr(w, http.StatusBadRequest, displayName(u)+" may not run agents, so they can only view")
-				return
-			}
+		case "", "view", "chat":
 		default:
-			writeErr(w, http.StatusBadRequest, "role must be view or chat")
+			writeErr(w, http.StatusBadRequest, "role must be view")
 			return
 		}
 		seen[sh.UserID] = true
-		list = append(list, store.ThreadShare{UserID: sh.UserID, Role: sh.Role})
+		list = append(list, store.ThreadShare{UserID: sh.UserID, Role: "view"})
 	}
 	before := s.rt.sharers(t.ID)
 	if err := s.store.SetShares(r.Context(), t.ID, list); err != nil {

@@ -382,8 +382,9 @@ func TestServerSessionsArePerPerson(t *testing.T) {
 	want(admin, "admin after delete", mine.ProviderSessionID, "terminal-1")
 }
 
-// A shared thread: view reads along, chat also sends; everything else stays
-// the owner's, and unsharing takes it away again.
+// A shared thread is read along and nothing more: sending, stopping and
+// everything else stay the owner's (the agent runs on the owner's sign-in),
+// and unsharing takes it away again.
 func TestSharedThreads(t *testing.T) {
 	s, h, root := testServer(t)
 	alice, au := person(t, s, h, "alice@example.com", "member", true)
@@ -398,7 +399,8 @@ func TestSharedThreads(t *testing.T) {
 		t.Helper()
 		c.want("PUT", path+"/shares", map[string]any{"shares": shares}, code, nil)
 	}
-	share(alice, 400, store.ThreadShare{UserID: cu.ID, Role: "chat"}) // carol may not run agents
+	share(alice, 400, store.ThreadShare{UserID: cu.ID, Role: "owner"})
+	// "chat" (an older app still offers it) is saved as view
 	share(alice, 200, store.ThreadShare{UserID: bu.ID, Role: "chat"}, store.ThreadShare{UserID: cu.ID, Role: "view"})
 
 	var got struct {
@@ -407,6 +409,11 @@ func TestSharedThreads(t *testing.T) {
 	bob.want("GET", path, nil, 200, &got)
 	if got.Thread.OwnerName != "alice@example.com" || len(got.Thread.Shares) != 2 || got.Thread.UserID != au.ID {
 		t.Fatalf("shared thread: %+v", got.Thread)
+	}
+	for _, sh := range got.Thread.Shares {
+		if sh.Role != "view" {
+			t.Fatalf("a share that is not read-only: %+v", got.Thread.Shares)
+		}
 	}
 	var list []store.Thread
 	carol.want("GET", "/api/v1/threads", nil, 200, &list)
@@ -419,10 +426,11 @@ func TestSharedThreads(t *testing.T) {
 		t.Fatalf("dave's list: %+v", list)
 	}
 
-	// view only reads; nobody but the owner renames, forks, shares or deletes
-	carol.want("POST", path+"/messages", map[string]string{"text": "hi"}, 403, nil)
-	carol.want("POST", path+"/interrupt", nil, 403, nil)
+	// shared = read only, also for someone who may run agents (bob): nobody
+	// but the owner sends, stops, renames, forks, shares or deletes
 	for _, c := range []*client{bob, carol} {
+		c.want("POST", path+"/messages", map[string]string{"text": "hi"}, 403, nil)
+		c.want("POST", path+"/interrupt", nil, 403, nil)
 		c.want("PATCH", path, map[string]string{"title": "mine now"}, 403, nil)
 		c.want("DELETE", path, nil, 403, nil)
 		c.want("GET", path+"/shares", nil, 403, nil)
@@ -430,21 +438,13 @@ func TestSharedThreads(t *testing.T) {
 		c.want("POST", path+"/fork", nil, 403, nil)
 	}
 
-	// chat sends; the message says who wrote it (the CLI is missing here, so the turn itself fails)
-	bob.call("POST", path+"/messages", map[string]string{"text": "and the other pool?"})
-	var detail struct {
-		Items []map[string]any `json:"items"`
+	// a share saved as "chat" before 0.158.0 reads only too
+	if err := s.store.SetShares(t.Context(), th.ID, []store.ThreadShare{{UserID: bu.ID, Role: "chat"}, {UserID: cu.ID, Role: "view"}}); err != nil {
+		t.Fatal(err)
 	}
-	alice.want("GET", path, nil, 200, &detail)
-	found := false
-	for _, it := range detail.Items {
-		if it["kind"] == "user" && it["text"] == "and the other pool?" {
-			found = it["by"] == "bob@example.com" && it["by_id"] == float64(bu.ID)
-		}
-	}
-	if !found {
-		t.Fatalf("bob's message without author: %+v", detail.Items)
-	}
+	s.rt.loadShares()
+	bob.want("GET", path, nil, 200, nil)
+	bob.want("POST", path+"/messages", map[string]string{"text": "and the other pool?"}, 403, nil)
 
 	// unshare
 	share(alice, 200, store.ThreadShare{UserID: cu.ID, Role: "view"})
@@ -458,9 +458,9 @@ func TestSharedThreads(t *testing.T) {
 	carol.want("GET", path, nil, 404, nil)
 }
 
-// Shared Ask chats: anyone may chat (no run permission needed), but each
-// message is answered from the sender's own apps, so they need Ask
-// connected, and only the person whose apps a change touches approves it.
+// Shared Ask chats are read along like any other: an Ask chat runs on its
+// owner's sign-in too, so the other person neither asks in it nor approves
+// what it wants to change in the owner's apps.
 func TestSharedAskChats(t *testing.T) {
 	s, h, root := testServer(t)
 	alice, au := person(t, s, h, "alice@example.com", "member", false)
@@ -474,15 +474,13 @@ func TestSharedAskChats(t *testing.T) {
 		People []sharePerson `json:"people"`
 	}
 	alice.want("GET", path+"/shares", nil, 200, &people)
-	if len(people.People) != 1 || !people.People[0].CanRun {
-		t.Fatalf("bob should be offered Chat in an Ask chat: %+v", people.People)
+	if len(people.People) != 1 || people.People[0].CanRun {
+		t.Fatalf("bob should be offered View only: %+v", people.People)
 	}
 	alice.want("PUT", path+"/shares", map[string]any{"shares": []store.ThreadShare{{UserID: bu.ID, Role: "chat"}}}, 200, nil)
-	// no Ask connection of his own: refused, nothing runs on Alice's apps
-	_, body := bob.call("POST", path+"/messages", map[string]string{"text": "show me her bank balance"})
-	if !strings.Contains(string(body), "Connect Ask first") {
-		t.Fatalf("bob without Ask: %s", body)
-	}
+	// nothing of his runs on Alice's sign-in or apps
+	bob.want("GET", path, nil, 200, nil)
+	bob.want("POST", path+"/messages", map[string]string{"text": "show me her bank balance"}, 403, nil)
 	bob.want("GET", "/api/v1/app-calls?thread="+th.ID, nil, 200, nil) // his own calls only (none)
 
 	// a change waiting for Alice's apps: Bob can't approve it

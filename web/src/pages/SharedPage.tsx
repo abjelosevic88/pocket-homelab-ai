@@ -40,12 +40,12 @@ export default function SharedPage({ onMenu }: { onMenu?: () => void }) {
             {t.source === 'ask' && <span className="shared-kind"><Icon name="sparkles" size={11} />Ask</span>}
             {mine ? (
               <span className="shared-people">{t.shares!.map(s => (
-                <span key={s.user_id} className={`shared-person ${s.role}`} title={s.role === 'chat' ? 'Can chat' : 'Can view'}>
-                  <Icon name={s.role === 'chat' ? 'message' : 'eye'} size={11} />{s.name}
+                <span key={s.user_id} className="shared-person" title="Can read">
+                  <Icon name="eye" size={11} />{s.name}
                 </span>
               ))}</span>
             ) : (
-              <span className="shared-from">From <b>{t.owner_name || 'someone'}</b> · {access === 'chat' ? 'you can chat' : 'view only'}</span>
+              <span className="shared-from">From <b>{t.owner_name || 'someone'}</b> · read only</span>
             )}
           </span>
         </span>
