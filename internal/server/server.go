@@ -81,10 +81,10 @@ type Server struct {
 	inferenceModelsMu   sync.Mutex
 	inferenceModelCache map[string]inferenceModelEntry
 
-	accts accountState // logins: status cache, sign-ins in progress (accounts.go)
-	apiUsageMu sync.Mutex // app_api_usage updates (app_api_key.go)
-	terms termHub      // shells in the browser (terminals.go)
-	aw    awayBook     // away from keyboard (away.go)
+	accts      accountState // logins: status cache, sign-ins in progress (accounts.go)
+	apiUsageMu sync.Mutex   // app_api_usage updates (app_api_key.go)
+	terms      termHub      // shells in the browser (terminals.go)
+	aw         awayBook     // away from keyboard (away.go)
 }
 
 // New creates a server.

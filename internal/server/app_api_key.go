@@ -1,34 +1,37 @@
 package server
 
-// An Anthropic API key for connected apps.
+// API keys for connected apps.
 //
 // Apps ask Pocket AI for text in two ways: because the person pressed
 // something (a button, a question), or by themselves (Money sorting every new
-// expense, PR Review writing walkthroughs, Voice tidying memos). Anthropic's
-// terms keep a Claude subscription for people using Claude Code and Claude
-// themselves; software that calls Claude on its own should use an API key.
-// So:
+// expense, PR Review writing walkthroughs, Voice tidying memos). Subscriptions
+// (Claude, ChatGPT/Codex, Google's agent sign-ins) are for a person's own use;
+// software that calls a model on its own should use an API key. So:
 //
-//   - with a key, every app request runs on it (the Messages API, billed to
-//     the person's Claude Console account), whatever the app's model is;
+//   - with a key, every app request runs on an API (billed to the person's
+//     Anthropic, OpenAI or Google account), whatever the app's model is;
 //   - without one, a request the app marks as automatic ("background") is
 //     refused with code api_key_required and the address of the setup steps,
-//     and requests a person made run on their Claude Code login as before.
+//     and requests a person made run on their own logins as before.
 //
-// The key is the person's own (user_settings, sealed like every other
-// secret); it is never sent back to the browser, only its last four
-// characters. What it used is counted per month for the settings page.
+// A person may add a key for each provider. The app's model decides which
+// one answers (a Claude model → Anthropic, a Codex model → OpenAI, a Gemini
+// CLI model → Gemini); when that provider has no key, the person's preferred
+// key answers with its default model.
+//
+// Keys are the person's own (user_settings, sealed like every other secret);
+// they never go back to the browser, only their last four characters. What
+// each key used is counted per month for the settings page.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
@@ -37,32 +40,158 @@ import (
 )
 
 const (
-	appAPIKeyKey   = "app_api_key"   // user setting: the sealed key
-	appAPIUsageKey = "app_api_usage" // user setting: this month's use (apiUsage JSON)
-	appAPIModel    = "claude-sonnet-5-5"
+	appAPIKeyKey       = "app_api_key"       // user setting: the sealed Anthropic key (kept from 0.155)
+	appAPIUsageKey     = "app_api_usage"     // user setting: Anthropic's month (apiUsage JSON)
+	appAPIPreferredKey = "app_api_preferred" // user setting: the provider that answers models without a key of their own
+	appAPIModel        = "claude-sonnet-5-5"
 )
 
-// anthropicBaseURL is the API's address (a var for tests).
-var anthropicBaseURL = "https://api.anthropic.com"
+// apiProvider is one API a person can add a key for.
+type apiProvider struct {
+	ID     string // "anthropic", "openai", "gemini"
+	Name   string
+	Engine string // the Pocket AI engine whose models it runs
+	Site   string // where the key, billing and limits are
+}
+
+var apiProviders = []apiProvider{
+	{ID: "anthropic", Name: "Anthropic", Engine: "claude", Site: "https://platform.claude.com"},
+	{ID: "openai", Name: "OpenAI", Engine: "codex", Site: "https://platform.openai.com"},
+	{ID: "gemini", Name: "Google Gemini", Engine: "gemini", Site: "https://aistudio.google.com"},
+}
+
+func apiProviderByID(id string) (apiProvider, bool) {
+	for _, p := range apiProviders {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return apiProvider{}, false
+}
+
+func (p apiProvider) keySetting() string {
+	if p.ID == "anthropic" {
+		return appAPIKeyKey
+	}
+	return "app_api_key_" + p.ID
+}
+
+func (p apiProvider) usageSetting() string {
+	if p.ID == "anthropic" {
+		return appAPIUsageKey
+	}
+	return "app_api_usage_" + p.ID
+}
+
+func (p apiProvider) modelSetting() string  { return "app_api_model_" + p.ID }
+func (p apiProvider) modelsSetting() string { return "app_api_models_" + p.ID }
 
 func (s *Server) appAPIKeyRoutes(r chi.Router) {
 	r.Get("/settings/app-api-key", s.handleGetAppAPIKey)
 	r.Put("/settings/app-api-key", s.handlePutAppAPIKey)
+	r.Patch("/settings/app-api-key", s.handlePatchAppAPIKey)
 	r.Delete("/settings/app-api-key", s.handleDeleteAppAPIKey)
 }
 
-// appAPIKey is the person's key ("" when they have none).
-func (s *Server) appAPIKey(ctx context.Context, uid int64) string {
-	sealed := s.store.UserSetting(ctx, uid, appAPIKeyKey)
+// apiKey is the person's key for one provider ("" when they have none).
+func (s *Server) apiKey(ctx context.Context, uid int64, p apiProvider) string {
+	sealed := s.store.UserSetting(ctx, uid, p.keySetting())
 	if sealed == "" {
 		return ""
 	}
 	key, err := s.open(sealed)
 	if err != nil {
-		s.log.Warn("app API key: cannot open", "user", uid, "err", err)
+		s.log.Warn("app API key: cannot open", "user", uid, "provider", p.ID, "err", err)
 		return ""
 	}
 	return key
+}
+
+// apiKeys: provider id → key, only the ones the person added.
+func (s *Server) apiKeys(ctx context.Context, uid int64) map[string]string {
+	out := map[string]string{}
+	for _, p := range apiProviders {
+		if k := s.apiKey(ctx, uid, p); k != "" {
+			out[p.ID] = k
+		}
+	}
+	return out
+}
+
+func (s *Server) hasAPIKey(ctx context.Context, uid int64) bool { return len(s.apiKeys(ctx, uid)) > 0 }
+
+// preferredAPI is the provider that answers models without a key of their
+// own: the person's choice when that key is there, else the first key in
+// the list's order.
+func (s *Server) preferredAPI(ctx context.Context, uid int64, keys map[string]string) (apiProvider, bool) {
+	if p, ok := apiProviderByID(s.store.UserSetting(ctx, uid, appAPIPreferredKey)); ok && keys[p.ID] != "" {
+		return p, true
+	}
+	for _, p := range apiProviders {
+		if keys[p.ID] != "" {
+			return p, true
+		}
+	}
+	return apiProvider{}, false
+}
+
+// apiModels: the models a provider's key may use, as the API listed them
+// when the key was saved (Anthropic's are fixed).
+func (s *Server) apiModels(ctx context.Context, uid int64, p apiProvider) []string {
+	if p.ID == "anthropic" {
+		return anthropicModels
+	}
+	var ids []string
+	_ = json.Unmarshal([]byte(s.store.UserSetting(ctx, uid, p.modelsSetting())), &ids)
+	return ids
+}
+
+// apiDefaultModel: the model a provider's key answers with when the app's
+// model is not one of its own. The person picks it; else a sensible one
+// from the list.
+func (s *Server) apiDefaultModel(ctx context.Context, uid int64, p apiProvider) string {
+	models := s.apiModels(ctx, uid, p)
+	if m := s.store.UserSetting(ctx, uid, p.modelSetting()); m != "" && (len(models) == 0 || slices.Contains(models, m)) {
+		return m
+	}
+	switch p.ID {
+	case "anthropic":
+		return appAPIModel
+	case "openai":
+		return pickOpenAIDefault(models)
+	case "gemini":
+		return pickGeminiDefault(models)
+	}
+	return ""
+}
+
+// apiRoute decides which key answers an app request and as which model.
+func (s *Server) apiRoute(ctx context.Context, uid int64, keys map[string]string, model string) (p apiProvider, key, id string, ok bool) {
+	engine, m := splitEngineModel(model)
+	for _, cand := range apiProviders {
+		if cand.Engine != engine || keys[cand.ID] == "" {
+			continue
+		}
+		switch cand.ID {
+		case "anthropic":
+			id = apiModelID(m)
+			if m == "" || m == "default" {
+				id = s.apiDefaultModel(ctx, uid, cand)
+			}
+		default:
+			id = s.apiDefaultModel(ctx, uid, cand)
+			if listed := s.apiModels(ctx, uid, cand); m != "" && m != "default" && (len(listed) == 0 || slices.Contains(listed, m)) {
+				id = m
+			}
+		}
+		return cand, keys[cand.ID], id, id != ""
+	}
+	p, ok = s.preferredAPI(ctx, uid, keys)
+	if !ok {
+		return p, "", "", false
+	}
+	id = s.apiDefaultModel(ctx, uid, p)
+	return p, keys[p.ID], id, id != ""
 }
 
 // apiKeySetupURL is where the setup steps are.
@@ -72,7 +201,7 @@ func (s *Server) apiKeySetupURL() string {
 
 // apiKeyRequiredMsg is what an app shows when something automatic needs a key.
 func (s *Server) apiKeyRequiredMsg() string {
-	return "This runs by itself, so it needs an Anthropic API key (Anthropic's terms keep a Claude subscription for your own use). Add one in Pocket AI → Settings → App defaults → API key for apps: " + s.apiKeySetupURL()
+	return "This runs by itself, so it needs an API key from Anthropic, OpenAI or Google (subscriptions are for your own use). Add one in Pocket AI → Settings → App defaults → API keys for apps: " + s.apiKeySetupURL()
 }
 
 func (s *Server) writeAPIKeyRequired(w http.ResponseWriter) {
@@ -88,24 +217,24 @@ type apiUsage struct {
 	Requests int     `json:"requests"`
 	Input    int64   `json:"input_tokens"`
 	Output   int64   `json:"output_tokens"`
-	CostUSD  float64 `json:"cost_usd"`
+	CostUSD  float64 `json:"cost_usd"` // list price; only Anthropic's is known
 	LastUsed string  `json:"last_used,omitempty"`
 	LastErr  string  `json:"last_error,omitempty"`
 }
 
-func (s *Server) apiUsageOf(ctx context.Context, uid int64) apiUsage {
+func (s *Server) apiUsageOf(ctx context.Context, uid int64, p apiProvider) apiUsage {
 	var u apiUsage
-	_ = json.Unmarshal([]byte(s.store.UserSetting(ctx, uid, appAPIUsageKey)), &u)
+	_ = json.Unmarshal([]byte(s.store.UserSetting(ctx, uid, p.usageSetting())), &u)
 	if month := time.Now().Format("2006-01"); u.Month != month {
 		u = apiUsage{Month: month, LastErr: u.LastErr}
 	}
 	return u
 }
 
-func (s *Server) noteAPIUse(ctx context.Context, uid int64, ti agent.TurnInfo, failure string) {
+func (s *Server) noteAPIUse(ctx context.Context, uid int64, p apiProvider, ti agent.TurnInfo, failure string) {
 	s.apiUsageMu.Lock()
 	defer s.apiUsageMu.Unlock()
-	u := s.apiUsageOf(ctx, uid)
+	u := s.apiUsageOf(ctx, uid, p)
 	if failure == "" {
 		u.Requests++
 		u.Input += ti.InputTokens + ti.CachedTokens
@@ -116,24 +245,48 @@ func (s *Server) noteAPIUse(ctx context.Context, uid int64, ti agent.TurnInfo, f
 		u.LastErr = failure
 	}
 	b, _ := json.Marshal(u)
-	_ = s.store.SetUserSetting(ctx, uid, appAPIUsageKey, string(b))
+	_ = s.store.SetUserSetting(ctx, uid, p.usageSetting(), string(b))
+}
+
+type apiKeyView struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Site   string   `json:"site"`
+	Set    bool     `json:"set"`
+	Last4  string   `json:"last4,omitempty"`
+	Model  string   `json:"model"`  // what models of other engines run as on this key
+	Models []string `json:"models"` // what the key may use
+	Usage  apiUsage `json:"usage"`
 }
 
 type appAPIKeyView struct {
-	Set      bool     `json:"set"`
-	Last4    string   `json:"last4,omitempty"`
-	Model    string   `json:"model"` // what a Claude model runs as on the API
-	Usage    apiUsage `json:"usage"`
-	SetupURL string   `json:"setup_url"`
+	Providers []apiKeyView `json:"providers"`
+	Preferred string       `json:"preferred"` // "" when no key
+	AppModel  string       `json:"app_model"` // the default app model and…
+	RunsOn    string       `json:"runs_on"`   // …the provider/model it runs as ("" without keys)
+	SetupURL  string       `json:"setup_url"`
 }
 
 func (s *Server) appAPIKeyView(ctx context.Context, uid int64) appAPIKeyView {
-	v := appAPIKeyView{Usage: s.apiUsageOf(ctx, uid), SetupURL: s.apiKeySetupURL()}
-	if key := s.appAPIKey(ctx, uid); key != "" {
-		v.Set, v.Last4 = true, key[max(0, len(key)-4):]
+	keys := s.apiKeys(ctx, uid)
+	v := appAPIKeyView{Providers: []apiKeyView{}, SetupURL: s.apiKeySetupURL()}
+	for _, p := range apiProviders {
+		pv := apiKeyView{ID: p.ID, Name: p.Name, Site: p.Site, Usage: s.apiUsageOf(ctx, uid, p), Models: []string{}}
+		if key := keys[p.ID]; key != "" {
+			pv.Set, pv.Last4 = true, key[max(0, len(key)-4):]
+			pv.Model = s.apiDefaultModel(ctx, uid, p)
+			pv.Models = append(pv.Models, s.apiModels(ctx, uid, p)...)
+		}
+		v.Providers = append(v.Providers, pv)
+	}
+	if p, ok := s.preferredAPI(ctx, uid, keys); ok {
+		v.Preferred = p.ID
 	}
 	st, _ := s.store.GetSettings(ctx, uid)
-	v.Model = apiModelID(appDefaultModel(st))
+	v.AppModel = appDefaultModel(st)
+	if p, _, id, ok := s.apiRoute(ctx, uid, keys, v.AppModel); ok {
+		v.RunsOn = p.Name + " · " + id
+	}
 	return v
 }
 
@@ -144,29 +297,41 @@ func (s *Server) handleGetAppAPIKey(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePutAppAPIKey(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	var in struct {
-		Key string `json:"key"`
+		Provider string `json:"provider"` // "" = anthropic (0.155 clients)
+		Key      string `json:"key"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "invalid json")
 		return
 	}
+	p, ok := apiProviderByID(firstNonEmpty(in.Provider, "anthropic"))
+	if !ok {
+		writeErr(w, 400, "unknown provider")
+		return
+	}
 	key := strings.TrimSpace(in.Key)
-	if !strings.HasPrefix(key, "sk-ant-") || len(key) < 30 || strings.ContainsAny(key, " \t\r\n") {
-		writeErr(w, 400, "That is not an Anthropic API key: it starts with sk-ant- (copy it from platform.claude.com → API keys).")
-		return
-	}
-	if strings.HasPrefix(key, "sk-ant-admin") {
-		writeErr(w, 400, "That is an Admin key; create a normal API key instead (platform.claude.com → API keys → Create key).")
-		return
-	}
-	if strings.HasPrefix(key, "sk-ant-oat") {
-		writeErr(w, 400, "That is a Claude subscription token, not an API key. Create an API key at platform.claude.com → API keys.")
+	if err := checkKeyShape(p, key); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := checkAnthropicKey(ctx, key); err != nil {
+	var models []string
+	var err error
+	switch p.ID {
+	case "anthropic":
+		err = checkAnthropicKey(ctx, key)
+	case "openai":
+		models, err = listOpenAIModels(ctx, key)
+	case "gemini":
+		models, err = listGeminiModels(ctx, key)
+	}
+	if err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if p.ID != "anthropic" && len(models) == 0 {
+		writeErr(w, 400, p.Name+" accepted the key but lists no models it may use for text. Check the key's project and permissions at "+p.Site+".")
 		return
 	}
 	sealed, err := s.seal(key)
@@ -174,183 +339,139 @@ func (s *Server) handlePutAppAPIKey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "seal key")
 		return
 	}
-	if err := s.store.SetUserSetting(r.Context(), u.ID, appAPIKeyKey, sealed); err != nil {
+	if err := s.store.SetUserSetting(r.Context(), u.ID, p.keySetting(), sealed); err != nil {
 		s.fail(w, err, "save key")
 		return
+	}
+	if p.ID != "anthropic" {
+		b, _ := json.Marshal(models)
+		_ = s.store.SetUserSetting(r.Context(), u.ID, p.modelsSetting(), string(b))
+	}
+	writeJSON(w, 200, s.appAPIKeyView(r.Context(), u.ID))
+}
+
+// checkKeyShape catches the usual wrong pastes before asking the provider.
+func checkKeyShape(p apiProvider, key string) error {
+	if len(key) < 20 || strings.ContainsAny(key, " \t\r\n") {
+		return errors.New("That does not look like an API key. Copy the whole key from " + p.Site + ".")
+	}
+	switch p.ID {
+	case "anthropic":
+		if strings.HasPrefix(key, "sk-ant-admin") {
+			return errors.New("That is an Admin key; create a normal API key instead (platform.claude.com → API keys → Create key).")
+		}
+		if strings.HasPrefix(key, "sk-ant-oat") {
+			return errors.New("That is a Claude subscription token, not an API key. Create an API key at platform.claude.com → API keys.")
+		}
+		if !strings.HasPrefix(key, "sk-ant-") || len(key) < 30 {
+			return errors.New("That is not an Anthropic API key: it starts with sk-ant- (copy it from platform.claude.com → API keys).")
+		}
+	case "openai":
+		if strings.HasPrefix(key, "sk-ant-") {
+			return errors.New("That is an Anthropic key; paste it under Anthropic.")
+		}
+		if strings.HasPrefix(key, "sk-admin-") {
+			return errors.New("That is an OpenAI Admin key; create a normal secret key instead (platform.openai.com → API keys).")
+		}
+		if !strings.HasPrefix(key, "sk-") {
+			return errors.New("That is not an OpenAI API key: it starts with sk- (copy it from platform.openai.com → API keys).")
+		}
+	case "gemini":
+		if strings.HasPrefix(key, "sk-") {
+			return errors.New("That looks like an Anthropic or OpenAI key. A Gemini key comes from aistudio.google.com → Get API key.")
+		}
+	}
+	return nil
+}
+
+// handlePatchAppAPIKey saves the preferred provider and each key's default model.
+func (s *Server) handlePatchAppAPIKey(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r.Context())
+	var in struct {
+		Preferred *string           `json:"preferred"`
+		Models    map[string]string `json:"models"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	if in.Preferred != nil {
+		if _, ok := apiProviderByID(*in.Preferred); !ok && *in.Preferred != "" {
+			writeErr(w, 400, "unknown provider")
+			return
+		}
+		_ = s.store.SetUserSetting(r.Context(), u.ID, appAPIPreferredKey, *in.Preferred)
+	}
+	for id, m := range in.Models {
+		p, ok := apiProviderByID(id)
+		if !ok {
+			writeErr(w, 400, "unknown provider")
+			return
+		}
+		if m != "" && !slices.Contains(s.apiModels(r.Context(), u.ID, p), m) {
+			writeErr(w, 400, p.Name+" has no model "+m)
+			return
+		}
+		_ = s.store.SetUserSetting(r.Context(), u.ID, p.modelSetting(), m)
 	}
 	writeJSON(w, 200, s.appAPIKeyView(r.Context(), u.ID))
 }
 
 func (s *Server) handleDeleteAppAPIKey(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
-	if err := s.store.SetUserSetting(r.Context(), u.ID, appAPIKeyKey, ""); err != nil {
-		s.fail(w, err, "remove key")
+	p, ok := apiProviderByID(firstNonEmpty(r.URL.Query().Get("provider"), "anthropic"))
+	if !ok {
+		writeErr(w, 400, "unknown provider")
 		return
+	}
+	for _, k := range []string{p.keySetting(), p.modelsSetting(), p.modelSetting()} {
+		if err := s.store.SetUserSetting(r.Context(), u.ID, k, ""); err != nil {
+			s.fail(w, err, "remove key")
+			return
+		}
 	}
 	writeJSON(w, 200, s.appAPIKeyView(r.Context(), u.ID))
 }
 
-func anthropicClient(key string) anthropic.Client {
-	return anthropic.NewClient(option.WithAPIKey(key), option.WithBaseURL(anthropicBaseURL), option.WithMaxRetries(2))
-}
-
-// checkAnthropicKey asks the API whether the key works (listing models costs
-// nothing) and says in plain words what is wrong when it does not.
-func checkAnthropicKey(ctx context.Context, key string) error {
-	c := anthropicClient(key)
-	_, err := c.Models.List(ctx, anthropic.ModelListParams{Limit: anthropic.Int(1)})
-	if err == nil {
-		return nil
+// apiKeyModels: what apps can pick thanks to the keys, added to the models
+// of the person's logins: Claude's when there is no Claude list, and each
+// other key's default model when its engine does not list it already.
+func (s *Server) apiKeyModels(ctx context.Context, uid int64, listed []inferenceModel) []inferenceModel {
+	keys := s.apiKeys(ctx, uid)
+	has := func(id string) bool {
+		return slices.ContainsFunc(listed, func(m inferenceModel) bool { return m.ID == id })
 	}
-	return errors.New(apiErrText(err, "Anthropic did not accept the key"))
-}
-
-// apiErrText turns an API error into a sentence a person can act on.
-func apiErrText(err error, prefix string) string {
-	var ae *anthropic.Error
-	if errors.As(err, &ae) {
-		switch ae.StatusCode {
-		case 401:
-			return prefix + ": the key is wrong or was deleted. Create a new one at platform.claude.com → API keys."
-		case 403:
-			return prefix + ": the key may not use the API (check its workspace and permissions at platform.claude.com)."
-		case 402:
-			return prefix + ": the account has no credit left. Add credit at platform.claude.com → Billing."
-		case 429:
-			return prefix + ": too many requests or the spend limit is reached (platform.claude.com → Limits)."
-		case 400:
-			if strings.Contains(strings.ToLower(ae.Error()), "credit") {
-				return prefix + ": the account has no credit left. Add credit at platform.claude.com → Billing."
+	var out []inferenceModel
+	for _, p := range apiProviders {
+		if keys[p.ID] == "" {
+			continue
+		}
+		switch p.ID {
+		case "anthropic":
+			if !slices.ContainsFunc(listed, func(m inferenceModel) bool { return m.provider == "claude" }) {
+				out = append(out, anthropicAppModels()...)
+			}
+		default:
+			m := s.apiDefaultModel(ctx, uid, p)
+			if id := p.Engine + "/" + m; m != "" && !has(id) && core.ValidInferenceModel(id) {
+				out = append(out, inferenceModel{InferenceModel: core.InferenceModel{ID: id, Name: p.Name + " · " + m, Description: "on your " + p.Name + " API key"}, provider: p.Engine, model: m})
 			}
 		}
-		if ae.StatusCode >= 500 {
-			return prefix + ": Anthropic's API is having trouble; try again shortly."
-		}
-		return prefix + " (HTTP " + http.StatusText(ae.StatusCode) + ")."
 	}
-	return prefix + ": " + oneLine(err.Error(), 200)
+	return out
 }
 
-// apiModelID is the API's id for an app model: Claude Code's short names
-// map to the current model of the family; ids of other engines (and
-// "default") map to Sonnet, which is what an app gets on the API unless it
-// names a Claude model.
-func apiModelID(m string) string {
-	m = strings.ToLower(strings.TrimSpace(m))
-	if i := strings.IndexByte(m, '['); i > 0 { // "opus[1m]"
-		m = m[:i]
-	}
-	switch {
-	case strings.HasPrefix(m, "claude-"):
-		return m
-	case m == "opus" || strings.HasPrefix(m, "opus"):
-		return "claude-opus-5-5"
-	case m == "haiku" || strings.HasPrefix(m, "haiku"):
-		return "claude-haiku-5-5"
-	case m == "fable" || strings.HasPrefix(m, "fable"):
-		return "claude-fable-5-2"
-	}
-	return appAPIModel
-}
-
-// apiPrice is list price per million tokens (input, output, cache read),
-// only to show what the month cost; the bill is Anthropic's.
-func apiPrice(model string) (in, out, cached float64) {
-	switch {
-	case strings.HasPrefix(model, "claude-fable-5-2"):
-		return 8, 40, 0.20
-	case strings.HasPrefix(model, "claude-opus-5-5"):
-		return 4, 20, 0.20
-	case strings.HasPrefix(model, "claude-haiku-5-5"):
-		return 0.10, 0.50, 0.01
-	case strings.HasPrefix(model, "claude-sonnet-5-5"):
-		return 2, 10, 0.10
-	case strings.Contains(model, "opus"):
-		return 5, 25, 0.50
-	case strings.Contains(model, "haiku"):
-		return 1, 5, 0.10
-	}
-	return 3, 15, 0.30
-}
-
-type apiImage struct {
-	Mime string
-	Data string // base64
-}
-
-// completeViaAPI runs one app request on the Messages API. Opus and Sonnet
-// get Anthropic's server-side fallback so a request a safety check declines
-// is answered by another model instead of failing.
-func completeViaAPI(ctx context.Context, key, model, effort, system, prompt string, images []apiImage) (string, agent.TurnInfo, error) {
-	start := time.Now()
-	blocks := []anthropic.BetaContentBlockParamUnion{}
-	for _, im := range images {
-		blocks = append(blocks, anthropic.BetaContentBlockParamUnion{OfImage: &anthropic.BetaImageBlockParam{
-			Source: anthropic.BetaImageBlockParamSourceUnion{OfBase64: &anthropic.BetaBase64ImageSourceParam{Data: im.Data, MediaType: anthropic.BetaBase64ImageSourceMediaType(im.Mime)}},
-		}})
-	}
-	blocks = append(blocks, anthropic.NewBetaTextBlock(prompt))
-	p := anthropic.BetaMessageNewParams{
-		Model:     anthropic.Model(model),
-		MaxTokens: 16000,
-		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(blocks...)},
-	}
-	if strings.TrimSpace(system) != "" {
-		p.System = []anthropic.BetaTextBlockParam{{Text: system}}
-	}
-	switch effort {
-	case "low", "medium", "high", "xhigh", "max":
-		p.OutputConfig = anthropic.BetaOutputConfigParam{Effort: anthropic.BetaOutputConfigEffort(effort)}
-	}
-	if strings.HasPrefix(model, "claude-opus-5-5") || strings.HasPrefix(model, "claude-sonnet-5-5") || strings.HasPrefix(model, "claude-fable-5-2") {
-		p.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
-		p.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
-	}
-	c := anthropicClient(key)
-	msg, err := c.Beta.Messages.New(ctx, p)
-	if err != nil {
-		return "", agent.TurnInfo{}, errors.New(apiErrText(err, "The Anthropic API refused the request"))
-	}
-	var text strings.Builder
-	for _, b := range msg.Content {
-		if t, ok := b.AsAny().(anthropic.BetaTextBlock); ok {
-			text.WriteString(t.Text)
-		}
-	}
-	u := msg.Usage
-	in, out, cached := apiPrice(string(msg.Model))
-	ti := agent.TurnInfo{OK: true, DurationMS: time.Since(start).Milliseconds(),
-		InputTokens: u.InputTokens + u.CacheCreationInputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CacheReadInputTokens}
-	ti.CostUSD = (float64(u.InputTokens)*in + float64(u.CacheCreationInputTokens)*in*1.25 + float64(u.CacheReadInputTokens)*cached + float64(u.OutputTokens)*out) / 1e6
-	if msg.StopReason == anthropic.BetaStopReasonRefusal {
-		return "", ti, errors.New("Claude declined this request")
-	}
-	if strings.TrimSpace(text.String()) == "" {
-		return "", ti, errors.New("the Anthropic API returned no text")
-	}
-	return text.String(), ti, nil
-}
-
-// apiOnlyModels: what apps can pick when only the API key is there (no
-// Claude Code login to list models from).
-func apiOnlyModels() []inferenceModel {
-	return []inferenceModel{
-		{InferenceModel: core.InferenceModel{ID: "sonnet", Name: "Sonnet", Description: "Claude Sonnet 5.5 · a good default"}, provider: "claude", model: "sonnet", efforts: []string{"low", "medium", "high", "xhigh", "max"}},
-		{InferenceModel: core.InferenceModel{ID: "haiku", Name: "Haiku", Description: "Claude Haiku 5.5 · cheapest, for simple jobs"}, provider: "claude", model: "haiku", efforts: []string{"low", "medium", "high", "xhigh", "max"}},
-		{InferenceModel: core.InferenceModel{ID: "opus", Name: "Opus", Description: "Claude Opus 5.5 · most capable, costs most"}, provider: "claude", model: "opus", efforts: []string{"low", "medium", "high", "xhigh", "max"}},
-	}
-}
-
-// inferViaAPI answers an app request on the person's API key.
-func (s *Server) inferViaAPI(w http.ResponseWriter, r *http.Request, uid int64, st store.Settings, slug, key string, body *inferenceRequest) {
+// inferViaAPI answers an app request on one of the person's API keys.
+func (s *Server) inferViaAPI(w http.ResponseWriter, r *http.Request, uid int64, st store.Settings, slug string, keys map[string]string, body *inferenceRequest) {
 	model := appModelFor(st, slug)
 	if body.Model != "" {
 		model = body.Model
 	}
-	if p, _ := splitEngineModel(model); p != "claude" {
-		model = appAPIModel // another engine's model: Claude on the key instead
+	p, key, id, ok := s.apiRoute(r.Context(), uid, keys, model)
+	if !ok {
+		writeErr(w, 502, "No model to use with your API key; pick one in Pocket AI → Settings → App defaults → API keys for apps.")
+		return
 	}
-	id := apiModelID(model)
 	system := body.System
 	if body.JSON {
 		system += "\nReturn only one valid JSON object. No markdown fences or commentary."
@@ -361,20 +482,32 @@ func (s *Server) inferViaAPI(w http.ResponseWriter, r *http.Request, uid int64, 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 140*time.Second)
 	defer cancel()
-	text, ti, err := completeViaAPI(ctx, key, id, st.AppEffort, system, body.Prompt, images)
+	var (
+		text string
+		ti   agent.TurnInfo
+		err  error
+	)
+	switch p.ID {
+	case "anthropic":
+		text, ti, err = completeViaAPI(ctx, key, id, st.AppEffort, system, body.Prompt, images)
+	case "openai":
+		text, ti, err = completeOpenAI(ctx, key, id, st.AppEffort, system, body.Prompt, images, body.JSON)
+	case "gemini":
+		text, ti, err = completeGemini(ctx, key, id, system, body.Prompt, images, body.JSON)
+	}
 	if err != nil {
-		s.log.Warn("app inference (API key) failed", "user", uid, "app", slug, "model", id, "err", err)
-		s.noteAPIUse(r.Context(), uid, ti, err.Error())
+		s.log.Warn("app inference (API key) failed", "user", uid, "app", slug, "provider", p.ID, "model", id, "err", err)
+		s.noteAPIUse(r.Context(), uid, p, ti, err.Error())
 		writeErr(w, 502, err.Error())
 		return
 	}
-	s.noteAPIUse(r.Context(), uid, ti, "")
+	s.noteAPIUse(r.Context(), uid, p, ti, "")
 	if body.JSON {
 		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(text), "```json"), "```"), "```"))
 		if !json.Valid([]byte(text)) {
-			writeErr(w, 502, "Claude returned invalid JSON")
+			writeErr(w, 502, p.Name+" returned invalid JSON")
 			return
 		}
 	}
-	writeJSON(w, 200, core.InferenceReply{Text: text, Model: "anthropic-api/" + id, InputTokens: int(ti.InputTokens + ti.CachedTokens), OutputTokens: int(ti.OutputTokens)})
+	writeJSON(w, 200, core.InferenceReply{Text: text, Model: p.ID + "-api/" + id, InputTokens: int(ti.InputTokens + ti.CachedTokens), OutputTokens: int(ti.OutputTokens)})
 }

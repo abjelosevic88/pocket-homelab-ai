@@ -96,10 +96,10 @@ func TestAppAPIKey(t *testing.T) {
 	}
 	code, body = me.do("GET", "/api/v1/settings/app-api-key", "", nil)
 	var v appAPIKeyView
-	if json.Unmarshal(body, &v); code != 200 || v.Usage.Requests != 2 || v.Usage.CostUSD <= 0 {
+	if json.Unmarshal(body, &v); code != 200 || len(v.Providers) != 3 || v.Providers[0].Usage.Requests != 2 || v.Providers[0].Usage.CostUSD <= 0 || v.Preferred != "anthropic" {
 		t.Fatalf("usage: %d %s", code, body)
 	}
-	if code, body = me.do("DELETE", "/api/v1/settings/app-api-key", "", nil); code != 200 || !strings.Contains(string(body), `"set":false`) {
+	if code, body = me.do("DELETE", "/api/v1/settings/app-api-key", "", nil); code != 200 || strings.Contains(string(body), `"set":true`) {
 		t.Fatalf("remove: %d %s", code, body)
 	}
 	if code, _ = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","background":true}`)); code != 403 {
@@ -112,5 +112,153 @@ func TestAPIModelID(t *testing.T) {
 		if got := apiModelID(in); got != want {
 			t.Fatalf("%q → %q, want %q", in, got, want)
 		}
+	}
+}
+
+// OpenAI and Gemini keys: the app's model picks the key; a model without a
+// key of its own goes to the preferred one.
+func TestAppAPIKeyOpenAIGemini(t *testing.T) {
+	s, h, _ := testServer(t)
+	personal, _ := person(t, s, h, "keys@example.test", "member", true)
+	coreUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"active": true, "kind": "delegated", "scope": core.InferenceScope, "audience": "ai",
+			"user": map[string]any{"id": 7, "sub": "keys-person", "email": "keys@example.test", "name": "Keys"}})
+	}))
+	defer coreUp.Close()
+	s.core = core.New(coreUp.URL, core.Options{DB: s.store.DB, Token: "app"})
+
+	var mu sync.Mutex
+	var oaSent, gmSent []map[string]any
+	var gmPaths []string
+	const oaKey, gmKey = "sk-proj-openai-good-0123456789abcdef", "AIzaSyGoodGeminiKey0123456789abcdef"
+	oa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer "+oaKey {
+			w.WriteHeader(401)
+			io.WriteString(w, `{"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}`)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/models":
+			io.WriteString(w, `{"data":[{"id":"gpt-4o"},{"id":"gpt-5.5"},{"id":"gpt-5.5-mini"},{"id":"gpt-5.5-2026-08-01"},{"id":"gpt-4o-realtime-preview"},{"id":"text-embedding-3-small"},{"id":"o4-mini"},{"id":"dall-e-3"}]}`)
+		case "/v1/chat/completions":
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			oaSent = append(oaSent, body)
+			mu.Unlock()
+			io.WriteString(w, `{"model":"x","choices":[{"message":{"content":"{\"ok\":1}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":5}}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer oa.Close()
+	gm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("X-Goog-Api-Key") != gmKey {
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}`)
+			return
+		}
+		switch {
+		case r.Method == "GET":
+			io.WriteString(w, `{"models":[{"name":"models/gemini-3-pro","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-3-flash","supportedGenerationMethods":["generateContent","countTokens"]},{"name":"models/gemini-3-flash-lite","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-3.5-flash-preview","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}`)
+		default:
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			gmSent, gmPaths = append(gmSent, body), append(gmPaths, r.URL.Path)
+			mu.Unlock()
+			io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"thinking","thought":true},{"text":"{\"ok\":2}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":4,"thoughtsTokenCount":6}}`)
+		}
+	}))
+	defer gm.Close()
+	oldO, oldG := openaiBaseURL, geminiBaseURL
+	openaiBaseURL, geminiBaseURL = oa.URL, gm.URL
+	defer func() { openaiBaseURL, geminiBaseURL = oldO, oldG }()
+
+	me := &client{t: t, h: h, token: personal.token}
+	app := &client{t: t, h: h, token: "pcx_valid"}
+	for _, bad := range []map[string]string{
+		{"provider": "openai", "key": "sk-ant-api03-" + strings.Repeat("x", 30)},
+		{"provider": "openai", "key": "sk-proj-wrong-0123456789abcdef"},
+		{"provider": "gemini", "key": "sk-proj-openai-good-0123456789abcdef"},
+		{"provider": "gemini", "key": "AIzaSyWrongGeminiKey0123456789abcdef"},
+		{"provider": "nope", "key": "whatever-0123456789abcdef"},
+	} {
+		in, _ := json.Marshal(bad)
+		if code, body := me.do("PUT", "/api/v1/settings/app-api-key", "application/json", in); code != 400 {
+			t.Fatalf("accepted %v: %d %s", bad, code, body)
+		}
+	}
+	in, _ := json.Marshal(map[string]string{"provider": "openai", "key": oaKey})
+	code, body := me.do("PUT", "/api/v1/settings/app-api-key", "application/json", in)
+	var v appAPIKeyView
+	if json.Unmarshal(body, &v); code != 200 || !v.Providers[1].Set || v.Providers[1].Model != "gpt-5.5" || v.Preferred != "openai" ||
+		strings.Join(v.Providers[1].Models, ",") != "gpt-5.5,gpt-5.5-mini,gpt-4o,o4-mini" {
+		t.Fatalf("save OpenAI key: %d %s", code, body)
+	}
+	// only OpenAI: a Claude model (the app default) runs as its default model
+	code, body = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","json":true,"background":true}`))
+	if code != 200 || !strings.Contains(string(body), "openai-api/gpt-5.5") {
+		t.Fatalf("Claude model on the OpenAI key: %d %s", code, body)
+	}
+	in, _ = json.Marshal(map[string]string{"provider": "gemini", "key": gmKey})
+	if code, body = me.do("PUT", "/api/v1/settings/app-api-key", "application/json", in); code != 200 || !strings.Contains(string(body), `"model":"gemini-3-flash"`) {
+		t.Fatalf("save Gemini key: %d %s", code, body)
+	}
+	// a Codex model → OpenAI as that model; a Gemini CLI model → Gemini
+	if code, body = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","model":"codex/gpt-5.5-mini"}`)); code != 200 || !strings.Contains(string(body), "openai-api/gpt-5.5-mini") {
+		t.Fatalf("Codex model: %d %s", code, body)
+	}
+	if code, body = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","model":"codex/gpt-6.1-sol"}`)); code != 200 || !strings.Contains(string(body), "openai-api/gpt-5.5") {
+		t.Fatalf("Codex model the key does not list: %d %s", code, body)
+	}
+	if code, body = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","json":true,"model":"gemini/gemini-3-pro","system":"be brief"}`)); code != 200 || !strings.Contains(string(body), "gemini-api/gemini-3-pro") || !strings.Contains(string(body), `{\"ok\":2}`) || strings.Contains(string(body), "thinking") {
+		t.Fatalf("Gemini model: %d %s", code, body)
+	}
+	// prefer Gemini: a Claude model now runs there; pick its default model
+	if code, body = me.do("PATCH", "/api/v1/settings/app-api-key", "application/json", []byte(`{"preferred":"gemini","models":{"gemini":"gemini-3-pro"}}`)); code != 200 || !strings.Contains(string(body), `"preferred":"gemini"`) {
+		t.Fatalf("prefer Gemini: %d %s", code, body)
+	}
+	if code, body = me.do("PATCH", "/api/v1/settings/app-api-key", "application/json", []byte(`{"models":{"gemini":"gemini-9"}}`)); code != 400 {
+		t.Fatalf("unknown model accepted: %d %s", code, body)
+	}
+	if code, body = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","model":"sonnet"}`)); code != 200 || !strings.Contains(string(body), "gemini-api/gemini-3-pro") {
+		t.Fatalf("Claude model on the preferred Gemini key: %d %s", code, body)
+	}
+	mu.Lock()
+	if len(oaSent) != 3 || oaSent[0]["response_format"] == nil || oaSent[1]["model"] != "gpt-5.5-mini" || len(gmSent) != 2 ||
+		gmPaths[0] != "/v1beta/models/gemini-3-pro:generateContent" || gmSent[0]["systemInstruction"] == nil || gmSent[0]["generationConfig"] == nil {
+		t.Fatalf("sent: openai %v gemini %v %v", oaSent, gmSent, gmPaths)
+	}
+	mu.Unlock()
+	code, body = app.do("GET", "/api/v1/inference/models", "", nil)
+	if code != 200 || !strings.Contains(string(body), `"api_key":true`) || !strings.Contains(string(body), `"codex/gpt-5.5"`) || !strings.Contains(string(body), `"gemini/gemini-3-pro"`) {
+		t.Fatalf("models with keys: %d %s", code, body)
+	}
+	code, body = me.do("GET", "/api/v1/settings/app-api-key", "", nil)
+	if json.Unmarshal(body, &v); v.Providers[1].Usage.Requests != 3 || v.Providers[2].Usage.Requests != 2 || v.Providers[2].Usage.Output != 20 {
+		t.Fatalf("usage: %s", body)
+	}
+	// removing the preferred key falls back to the other one
+	if code, body = me.do("DELETE", "/api/v1/settings/app-api-key?provider=gemini", "", nil); code != 200 || !strings.Contains(string(body), `"preferred":"openai"`) {
+		t.Fatalf("remove Gemini: %d %s", code, body)
+	}
+	me.do("DELETE", "/api/v1/settings/app-api-key?provider=openai", "", nil)
+	if code, _ = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","background":true}`)); code != 403 {
+		t.Fatalf("no keys left but still answered: %d", code)
+	}
+}
+
+func TestPickDefaults(t *testing.T) {
+	if got := pickOpenAIDefault([]string{"gpt-4o", "gpt-5.5-mini", "o4-mini"}); got != "gpt-5.5-mini" {
+		t.Fatalf("openai default without a plain model: %q", got)
+	}
+	if got := pickGeminiDefault([]string{"gemini-3-pro", "gemini-3.5-flash-preview", "gemini-3-flash", "gemini-flash-latest"}); got != "gemini-3-flash" {
+		t.Fatalf("gemini default: %q", got)
+	}
+	if got := pickGeminiDefault([]string{"gemini-3-pro"}); got != "gemini-3-pro" {
+		t.Fatalf("gemini default without flash: %q", got)
 	}
 }

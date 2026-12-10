@@ -81,8 +81,8 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		// an API key runs everything; without one, what runs by itself waits
 		// for a key (app_api_key.go)
-		if key := s.appAPIKey(r.Context(), u.ID); key != "" {
-			s.inferViaAPI(w, r, u.ID, st, slug, key, &body)
+		if keys := s.apiKeys(r.Context(), u.ID); len(keys) > 0 {
+			s.inferViaAPI(w, r, u.ID, st, slug, keys, &body)
 			return
 		}
 		if body.Background {
@@ -107,10 +107,8 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	model := appModelFor(st, slug)
 	models, claudeErr := s.appInferenceModels(r.Context(), u, st, cwd)
 	if r.Method == http.MethodGet {
-		hasKey := s.appAPIKey(r.Context(), u.ID) != ""
-		if len(models) == 0 && hasKey {
-			models = apiOnlyModels()
-		}
+		hasKey := s.hasAPIKey(r.Context(), u.ID)
+		models = append(models, s.apiKeyModels(r.Context(), u.ID, models)...)
 		if len(models) == 0 {
 			if _, err := s.inferenceHome(r.Context(), u, st); err != nil {
 				writeErr(w, 403, err.Error())
@@ -121,7 +119,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 		}
 		out := struct {
 			core.InferenceModels
-			// APIKey: the person has an Anthropic API key here, so what an
+			// APIKey: the person has an API key here, so what an
 			// app does by itself can run; without one such requests are
 			// refused with code api_key_required (app_api_key.go).
 			APIKey   bool   `json:"api_key"`
