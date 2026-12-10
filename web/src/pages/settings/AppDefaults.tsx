@@ -7,6 +7,7 @@ import { accountName, accountNote, accountOptions as engineAccountOptions } from
 import type { ProviderId } from '../../lib/types'
 import { Loading } from '../../components/ui'
 import { Section, useSaveSettings } from './common'
+import { AppAPIKeySection } from './AppAPIKey'
 
 interface ModelCatalog {
   models: { id: string; name: string; description?: string }[]
@@ -86,6 +87,7 @@ export function AppDefaultsTab() {
   const current = value ? models.find(m => m.id === value)?.name || value : catalog?.claude_default_name
   return (
     <div className="stack loose">
+      <AppAPIKeySection />
       <Section title="Connected apps" sub="Your default for text generation in connected apps: Ask AI in Flows, Money, Day, Travel, Bookshelf and more. Claude unless you pick another engine.">
         <div className="stack">
           <div className="field">

@@ -82,6 +82,7 @@ type Server struct {
 	inferenceModelCache map[string]inferenceModelEntry
 
 	accts accountState // logins: status cache, sign-ins in progress (accounts.go)
+	apiUsageMu sync.Mutex // app_api_usage updates (app_api_key.go)
 	terms termHub      // shells in the browser (terminals.go)
 	aw    awayBook     // away from keyboard (away.go)
 }
@@ -339,6 +340,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/remembered-folders", s.handleRememberedFolders)
 			r.Delete("/remembered-folders", s.handleRememberedFolders)
 			r.Get("/settings/app-models", s.handleAppModels)
+			s.appAPIKeyRoutes(r)
 			r.Get("/projects-link", s.handleProjectsLink)
 			r.Get("/projects-issues", s.handleProjectsIssues)
 			r.Get("/projects-projects", s.handleProjectsProjects)

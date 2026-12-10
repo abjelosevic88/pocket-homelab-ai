@@ -32,10 +32,11 @@ type AIStatus struct {
 
 // InferenceClient never holds an upstream key or a cached delegation token.
 type InferenceClient struct {
-	core  *Client
-	email string
-	err   error
-	model string
+	core       *Client
+	email      string
+	err        error
+	model      string
+	background bool
 }
 
 // SelectAI returns nil only when direct OpenAI is selected. A Core outage is
@@ -95,6 +96,41 @@ func (c *InferenceClient) WithModel(model string) *InferenceClient {
 	return &copy
 }
 
+// Background returns a request client for work the app does by itself (a
+// job, every new item) rather than because a person pressed something.
+// Pocket AI runs such requests only on the person's Anthropic API key:
+// without one it refuses them with an *APIKeyRequiredError that says where to
+// add a key, which the app should show the person. nil stays nil (direct
+// OpenAI).
+func (c *InferenceClient) Background() *InferenceClient {
+	if c == nil {
+		return nil
+	}
+	copy := *c
+	copy.background = true
+	return &copy
+}
+
+// APIKeyRequiredError: Pocket AI refused a background request because the
+// person has no Anthropic API key there. Message is a sentence to show;
+// SetupURL opens the steps to add one.
+type APIKeyRequiredError struct {
+	Message  string
+	SetupURL string
+}
+
+func (e *APIKeyRequiredError) Error() string { return e.Message }
+
+// IsAPIKeyRequired reports whether err (or what it wraps) is Pocket AI asking
+// for an API key, and returns it.
+func IsAPIKeyRequired(err error) (*APIKeyRequiredError, bool) {
+	var e *APIKeyRequiredError
+	if errors.As(err, &e) {
+		return e, true
+	}
+	return nil, false
+}
+
 // ValidInferenceModel validates stored identifiers; Pocket AI checks membership
 // in the connected account's discovered model list before running an override.
 func ValidInferenceModel(model string) bool {
@@ -119,6 +155,10 @@ type InferenceModels struct {
 	Models       []InferenceModel `json:"models"`
 	DefaultModel string           `json:"default_model"`
 	DefaultName  string           `json:"default_name"`
+	// APIKey: the person has an Anthropic API key in Pocket AI, so Background
+	// requests run. When false, show SetupURL next to automatic features.
+	APIKey   bool   `json:"api_key"`
+	SetupURL string `json:"setup_url,omitempty"`
 }
 
 func (c *InferenceClient) Models(ctx context.Context) (InferenceModels, error) {
@@ -134,6 +174,8 @@ type InferenceRequest struct {
 	System string `json:"system"`
 	Prompt string `json:"prompt"`
 	JSON   bool   `json:"json"`
+	// Background: see InferenceClient.Background.
+	Background bool `json:"background,omitempty"`
 }
 
 type InferenceReply struct {
@@ -147,7 +189,7 @@ func (c *InferenceClient) Complete(ctx context.Context, system, prompt string, j
 	var out InferenceReply
 	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
-	raw, err := json.Marshal(InferenceRequest{System: system, Prompt: prompt, JSON: jsonMode, Model: c.model})
+	raw, err := json.Marshal(InferenceRequest{System: system, Prompt: prompt, JSON: jsonMode, Model: c.model, Background: c.background})
 	if err != nil {
 		return out, err
 	}
@@ -185,9 +227,14 @@ func (c *InferenceClient) request(ctx context.Context, method, path string, body
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		var e struct {
-			Error string `json:"error"`
+			Error    string `json:"error"`
+			Code     string `json:"code"`
+			SetupURL string `json:"setup_url"`
 		}
 		_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&e)
+		if e.Code == "api_key_required" {
+			return &APIKeyRequiredError{Message: e.Error, SetupURL: e.SetupURL}
+		}
 		return fmt.Errorf("Pocket AI HTTP %d: %s", res.StatusCode, e.Error)
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)

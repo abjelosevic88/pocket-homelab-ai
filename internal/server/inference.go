@@ -78,6 +78,18 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("note inference app", "app", slug, "err", err)
 		}
 	}
+	if r.Method == http.MethodPost {
+		// an API key runs everything; without one, what runs by itself waits
+		// for a key (app_api_key.go)
+		if key := s.appAPIKey(r.Context(), u.ID); key != "" {
+			s.inferViaAPI(w, r, u.ID, st, slug, key, &body)
+			return
+		}
+		if body.Background {
+			s.writeAPIKeyRequired(w)
+			return
+		}
+	}
 	base := filepath.Join(s.cfg.DataDir, "inference")
 	if err := os.MkdirAll(base, 0700); err != nil {
 		s.fail(w, err, "inference workspace")
@@ -95,6 +107,10 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	model := appModelFor(st, slug)
 	models, claudeErr := s.appInferenceModels(r.Context(), u, st, cwd)
 	if r.Method == http.MethodGet {
+		hasKey := s.appAPIKey(r.Context(), u.ID) != ""
+		if len(models) == 0 && hasKey {
+			models = apiOnlyModels()
+		}
 		if len(models) == 0 {
 			if _, err := s.inferenceHome(r.Context(), u, st); err != nil {
 				writeErr(w, 403, err.Error())
@@ -103,7 +119,14 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 503, "Could not load models from your Claude account or another engine; try again shortly")
 			return
 		}
-		out := core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}
+		out := struct {
+			core.InferenceModels
+			// APIKey: the person has an Anthropic API key here, so what an
+			// app does by itself can run; without one such requests are
+			// refused with code api_key_required (app_api_key.go).
+			APIKey   bool   `json:"api_key"`
+			SetupURL string `json:"setup_url"`
+		}{InferenceModels: core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}, APIKey: hasKey, SetupURL: s.apiKeySetupURL()}
 		for _, m := range models {
 			out.Models = append(out.Models, m.InferenceModel)
 			if m.ID == model {
