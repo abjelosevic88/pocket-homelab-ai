@@ -54,10 +54,7 @@ type accountView struct {
 	Home     string `json:"home"`
 	UserID   *int64 `json:"user_id"`
 	Default  bool   `json:"default"`
-	// Shared: a login the owner lends this person, with its allowance.
-	Shared *shareView `json:"shared,omitempty"`
 	acctStatus
-	acct *store.Account
 }
 
 // acctStatus is what the CLI says about a login (cached).
@@ -124,11 +121,6 @@ func (s *Server) homes(ctx context.Context) agent.Homes {
 // gone: the server's own login takes over).
 func (s *Server) accountHome(ctx context.Context, provider string, id int64) (dir string, env []string) {
 	if ag, ok := agent.ACPAgentByID(provider); ok {
-		if id != 0 { // a login the owner lends: its own folder, the relay's key (ai_share_agents.go)
-			if a, err := s.store.GetAccount(ctx, id); err == nil && a.Provider == provider && a.SharedFrom != nil {
-				return a.Home, s.shareEnv(ctx, a)
-			}
-		}
 		// its keys come from Settings; with login folders (Antigravity) the
 		// account says which one, else its sign-in is where it keeps it
 		if ag.Logins {
@@ -143,11 +135,12 @@ func (s *Server) accountHome(ctx context.Context, provider string, id int64) (di
 	if err != nil || a.Provider != provider {
 		return s.defaultHome(provider), nil
 	}
-	env = agent.AccountEnv(provider, a.Home)
-	if a.SharedFrom != nil { // a login the owner lends: through the proxy (ai_share.go)
-		env = append(env, s.shareEnv(ctx, a)...)
-	}
-	return a.Home, env
+	return a.Home, agent.AccountEnv(provider, a.Home)
+}
+
+// homeEnv is the environment of the login whose folder is home.
+func (s *Server) homeEnv(_ context.Context, provider, home string) []string {
+	return agent.AccountEnv(provider, home)
 }
 
 func (s *Server) accountEnv(ctx context.Context, provider string, id int64) []string {
@@ -201,7 +194,7 @@ func (s *Server) checkAccount(ctx context.Context, u *store.User, provider strin
 	if err != nil || a.Provider != provider || !s.mayUseAccount(ctx, u, a) {
 		return badRequest("that account is not available")
 	}
-	if agent.IsACP(provider) && !s.mayUseServerLogin(ctx, u) && a.SharedFrom == nil {
+	if agent.IsACP(provider) && !s.mayUseServerLogin(ctx, u) {
 		return badRequest(signInFirst(provider))
 	}
 	return nil
@@ -230,14 +223,7 @@ func (s *Server) usableAccount(ctx context.Context, u *store.User, provider stri
 		return 0, nil
 	}
 	if agent.IsACP(provider) {
-		// the owner's alone, unless they lend it (ai_share_agents.go)
-		more, _ := s.store.ListAgentAccounts(ctx)
-		for _, a := range more {
-			if a.Provider == provider && a.SharedFrom != nil && s.mayUseAccount(ctx, u, a) {
-				return a.ID, nil
-			}
-		}
-		return 0, badRequest(signInFirst(provider))
+		return 0, badRequest(signInFirst(provider)) // the owner's alone
 	}
 	list, _ := s.store.ListAccounts(ctx)
 	for _, a := range list {
@@ -264,23 +250,10 @@ func (s *Server) accountsFor(ctx context.Context, u *store.User, manage, refresh
 	list, _ := s.store.ListAccounts(ctx)
 	if more, _ := s.store.ListAgentAccounts(ctx); s.mayUseServerLogin(ctx, u) { // the other agents' logins are the owner's alone
 		list = append(list, more...)
-	} else {
-		for _, a := range more { // … unless the owner lends one
-			if a.SharedFrom != nil {
-				list = append(list, a)
-			}
-		}
 	}
 	for _, a := range list {
 		if s.mayUseAccount(ctx, u, a) || (manage && u.Role == "admin") {
-			v := accountView{ID: a.ID, Provider: a.Provider, Label: a.Label, Home: a.Home, UserID: a.UserID}
-			if a.SharedFrom != nil {
-				if sh, err := s.store.GetAIShare(ctx, a.ID); err == nil {
-					sv := s.shareView(ctx, a, sh)
-					v.Shared, v.acct = &sv, a
-				}
-			}
-			out = append(out, v)
+			out = append(out, accountView{ID: a.ID, Provider: a.Provider, Label: a.Label, Home: a.Home, UserID: a.UserID})
 		}
 	}
 	var wg sync.WaitGroup
@@ -288,10 +261,6 @@ func (s *Server) accountsFor(ctx context.Context, u *store.User, manage, refresh
 		wg.Add(1)
 		go func(v *accountView) {
 			defer wg.Done()
-			if v.acct != nil {
-				v.acctStatus = s.sharedStatus(ctx, v.acct)
-				return
-			}
 			v.acctStatus = s.accountStatus(ctx, v.Provider, v.ID, v.Home, refresh)
 		}(&out[i])
 	}
@@ -601,10 +570,6 @@ func (s *Server) adminAccount(w http.ResponseWriter, r *http.Request) *store.Acc
 		return nil
 	}
 	if u.Role == "admin" || (u.MayRun() && a.UserID != nil && *a.UserID == u.ID) {
-		if a.SharedFrom != nil && u.Role != "admin" && r.Method != http.MethodPatch {
-			writeErr(w, http.StatusForbidden, s.ownerName(r.Context())+" shares this login with you; only they can stop sharing it, and it has no sign-in of its own.")
-			return nil
-		}
 		return a
 	}
 	writeErr(w, http.StatusNotFound, "account not found")
@@ -631,10 +596,6 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.UserID != nil {
 		if !s.requireAdmin(w, r) {
-			return
-		}
-		if a.SharedFrom != nil {
-			writeErr(w, http.StatusBadRequest, "a shared login belongs to the person it is shared with; stop sharing it instead")
 			return
 		}
 		if agent.IsACP(a.Provider) {
