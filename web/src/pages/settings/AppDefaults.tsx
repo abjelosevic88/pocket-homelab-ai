@@ -149,7 +149,8 @@ export function AppDefaultsTab() {
           ? <p className="muted small">{loading ? 'Loading…' : 'No app is linked to Pocket AI yet. Apps that generate text ask for the link when they connect to Pocket Core.'}</p>
           : <div className="stack">
             {catalog.apps.map(app => {
-              const cur = settings.app_models?.[app.slug] ?? app.model ?? ''
+              // the saved settings win over the catalog loaded with the page, which goes stale once a choice is cleared
+              const cur = settings.app_models ? (settings.app_models[app.slug] ?? '') : (app.model ?? '')
               const appOptions = [
                 { value: '', label: `Default for all apps${current ? ` · ${current}` : ''}` },
                 ...modelOptions,
