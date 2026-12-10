@@ -11,7 +11,7 @@ import { Section, useSaveSettings } from './common'
 interface ModelCatalog {
   models: { id: string; name: string; description?: string }[]
   model_efforts: Record<string, string[]>
-  /** model id → engine: claude, codex, gemini, opencode, antigravity, qwen */
+  /** model id → engine: claude, codex, gemini, opencode, qwen */
   engines: Record<string, string>
   claude_missing: boolean
   /** apps that asked Pocket AI for text, with their own default ('' = the one for all apps) */
@@ -23,7 +23,7 @@ interface ModelCatalog {
   claude_default_name: string
 }
 
-const ENGINE_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode', antigravity: 'Antigravity CLI', qwen: 'Qwen Code' }
+const ENGINE_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode', qwen: 'Qwen Code' }
 
 export function AppDefaultsTab() {
   const { settings, accounts } = useApp()
@@ -98,7 +98,7 @@ export function AppDefaultsTab() {
               } finally { setSaving(false) }
             }} />
             <span className="help">Changes save automatically and apply to your next request in any app set to “Use Pocket AI default”. A default for one app below, or a model selected in the app itself, takes precedence.</span>
-            <span className="help">Besides Claude you can pick Codex, Gemini CLI, OpenCode, Antigravity or Qwen Code models, when they are installed and signed in (Settings → Agents). They run with no tools, on the login chosen below; Claude remains the default.</span>
+            <span className="help">Besides Claude you can pick Codex, Gemini CLI, OpenCode or Qwen Code models, when they are installed and signed in (Settings → Agents). They run with no tools, on the login chosen below; Claude remains the default.</span>
           </div>
           {engine !== 'claude' && <div className="field">
             <span className="label">{engineLabel} login for apps</span>

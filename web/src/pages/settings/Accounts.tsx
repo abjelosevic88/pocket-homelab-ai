@@ -19,12 +19,11 @@ import { Select } from '../../components/Select'
 import { Icon } from '../../components/icons'
 import { Confirm, CopyField, copyText, errMsg, Field, MenuButton, Modal, Spinner, useAsync, useToast, type MenuItem, useContextMenu } from '../../components/ui'
 import { ago, StatusDot } from './common'
-import { copyLogin, CopyLoginDialog, loginSources, type LoginSource, SignInHow, sourceKey } from './AgentLogins'
 import { LoginList, MachineCard, osIcon, useCLIUpdate, useLatestCLIs } from './MachineParts'
 
 /** "max" → "Max", "PRO" → "Pro". */
 
-export function AccountsSection({ hostLogins = {} }: { hostLogins?: Record<number, HostLogin[]> }) {
+export function AccountsSection() {
   const navigate = useNavigate()
   const { user, reloadAccounts, providers: all, reloadProviders } = useApp()
   // Antigravity CLI: installed here once it says its version (signed in or not)
@@ -45,11 +44,8 @@ export function AccountsSection({ hostLogins = {} }: { hostLogins?: Record<numbe
   const [edit, setEdit] = useState<Account | null>(null)
   const [signIn, setSignIn] = useState<SignInTarget | null>(null)
   const [del, setDel] = useState<Account | null>(null)
-  const [copyTo, setCopyTo] = useState<Account | null>(null)
   const ctx = useContextMenu()
   const done = () => { list.reload(); reloadAccounts().catch(() => {}); reloadProviders().catch(() => {}) }
-  // signed-in Antigravity logins anywhere: a new login can be a copy of one
-  const sources = (p: ProviderId) => isAcp(p) ? loginSources(p, list.data || [], hostLogins) : []
   const latest = useLatestCLIs()
   const upd = useCLIUpdate()
   const mine = (a: Account) => !a.default && a.user_id != null && a.user_id === user?.id
@@ -81,14 +77,11 @@ export function AccountsSection({ hostLogins = {} }: { hostLogins?: Record<numbe
       {!list.data ? <div className="loading"><Spinner /> Checking the logins…</div> : (
         <LoginList onAdd={mayAdd ? setAdding : undefined} providers={[...providers.filter(p => p.available).map(p => p.id), ...(agyHere && isAdmin ? ['antigravity' as ProviderId] : [])]}
           items={[...list.data].sort((x, y) => (x.default ? -1 : y.default ? 1 : 0)).map(a => {
-            const copy: MenuItem[] = isAcp(a.provider) ? [{ label: 'Copy sign-in from…', icon: 'copy', onSelect: () => setCopyTo(a) }] : []
             const more: MenuItem[] = a.default ? [
               { label: a.signed_in ? 'Sign in again…' : 'Sign in…', icon: 'key', onSelect: () => setSignIn(accountSignIn(a)) },
-              ...copy,
               ...(isAcp(a.provider) && a.signed_in ? [{ label: 'Sign out', icon: 'log-out', onSelect: () => signOut(a) }] : []),
             ] : [
               { label: a.signed_in ? 'Sign in again…' : 'Sign in…', icon: 'key', onSelect: () => setSignIn(accountSignIn(a)) },
-              ...copy,
               { label: 'Edit…', icon: 'edit', onSelect: () => setEdit(a) },
               ...(a.signed_in ? [{ label: 'Sign out', icon: 'log-out', onSelect: () => signOut(a) }] : []),
               'sep',
@@ -118,10 +111,8 @@ export function AccountsSection({ hostLogins = {} }: { hostLogins?: Record<numbe
       )}
       {list.error && <p className="danger-text small">{list.error}</p>}
       {(adding || edit) && <AccountDialog account={edit} provider={adding || 'claude'} people={people.data || []} isAdmin={isAdmin} own={!!pi?.jailed} onClose={() => { setAdding(null); setEdit(null) }}
-        machines={[]} onMachine={() => {}} agents={agyHere && isAdmin ? ['claude', 'codex', 'antigravity'] : ['claude', 'codex']} sources={sources}
+        machines={[]} onMachine={() => {}} agents={agyHere && isAdmin ? ['claude', 'codex', 'antigravity'] : ['claude', 'codex']}
         onSaved={a => { const wasNew = !!adding; setAdding(null); setEdit(null); done(); if (wasNew && a) setSignIn(accountSignIn(a)) }} />}
-      {copyTo && <CopyLoginDialog pid={copyTo.provider} to={{ host: 0, hostName: copyTo.default ? 'this server' : copyTo.label, dir: copyTo.default ? '' : copyTo.home }} sources={sources(copyTo.provider)}
-        onClose={() => setCopyTo(null)} onDone={() => { setCopyTo(null); done() }} />}
       {signIn && <SignInDialog target={signIn} onClose={() => { setSignIn(null); done() }} />}
       {del && <Confirm title={`Remove ${del.label}?`} confirmLabel="Remove"
         message={<>Its threads continue on {pi?.jailed ? 'your other login' : 'the server login'} (the conversation is copied over on their next message). The folder <code>{del.home}</code> with the login and session files stays on the server.</>}
@@ -135,12 +126,10 @@ export function AccountsSection({ hostLogins = {} }: { hostLogins?: Record<numbe
 const NEW_LOGIN = '+new'
 const loginSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '')
 
-function AccountDialog({ account, provider: initial, people, isAdmin, own, machines, where: initialWhere = 0, onMachine, onClose, onSaved, agents = ['claude', 'codex'], sources = () => [] }: { account: Account | null; provider: ProviderId; people: User[]; isAdmin: boolean; own: boolean; machines: HostLogin[]; where?: number; onMachine: (h: HostLogin, made: boolean) => void; onClose: () => void; onSaved: (a?: Account) => void
+function AccountDialog({ account, provider: initial, people, isAdmin, own, machines, where: initialWhere = 0, onMachine, onClose, onSaved, agents = ['claude', 'codex'] }: { account: Account | null; provider: ProviderId; people: User[]; isAdmin: boolean; own: boolean; machines: HostLogin[]; where?: number; onMachine: (h: HostLogin, made: boolean) => void; onClose: () => void; onSaved: (a?: Account) => void
   /** the agents a login can be added for here */
-  agents?: ProviderId[]; sources?: (p: ProviderId) => LoginSource[] }) {
+  agents?: ProviderId[] }) {
   const { toast } = useToast()
-  // Antigravity: sign in with Google, or as an account that is signed in somewhere already
-  const [how, setHow] = useState<string | null>(null)
   const [provider, setProvider] = useState<ProviderId>(account?.provider || initial)
   const [label, setLabel] = useState(account?.label || '')
   const [owner, setOwner] = useState<number>(account?.user_id ?? 0)
@@ -160,9 +149,6 @@ function AccountDialog({ account, provider: initial, people, isAdmin, own, machi
   const picked = sel === NEW_LOGIN ? undefined : logins.find(h => (h.dir || '') === sel) || machine
   const hostName = hosts.find(([id]) => id === where)?.[1] || machine?.host
   const runners = people.filter(p => p.role === 'admin' || p.can_run)
-  const from = account ? [] : sources(provider)
-  const pickHow = how ?? (from[0] ? sourceKey(from[0]) : '')
-  const source = from.find(x => sourceKey(x) === pickHow)
   const save = async () => {
     if (machine && sel === NEW_LOGIN) {
       setBusy(true)
@@ -175,14 +161,6 @@ function AccountDialog({ account, provider: initial, people, isAdmin, own, machi
     }
     if (machine) { onMachine(picked || machine, false); return }
     setBusy(true)
-    if (source && !account) { // a new login that is a copy of one signed in already: made and signed in at once
-      try {
-        const r = await copyLogin(provider, source, { host: 0, hostName: 'This server', name: label.trim() })
-        toast(`${label.trim()} is signed in${r.email ? ` as ${r.email}` : ''}`)
-        onSaved()
-      } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
-      return
-    }
     try {
       const body = isAdmin && !isAcp(provider) ? { label: label.trim(), user_id: owner || null } : { label: label.trim() }
       const a = account ? await api.patch<Account>(`${V1}/accounts/${account.id}`, body) : await api.post<Account>(`${V1}/accounts`, { ...body, provider })
@@ -193,10 +171,10 @@ function AccountDialog({ account, provider: initial, people, isAdmin, own, machi
   return (
     <Modal title={account ? `Edit ${account.label}` : 'Add an account'} size="sm" onClose={onClose} footer={<>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={busy || checking || (machine ? !usable || (sel === NEW_LOGIN && !loginSlug(label)) : !label.trim())} onClick={save}>{busy ? <Spinner /> : null}{account ? 'Save' : machine && sel !== NEW_LOGIN ? (picked?.signed_in ? 'Sign in again' : 'Sign in') : source ? 'Add with that sign-in' : 'Add and sign in'}</button>
+      <button type="button" className="btn primary" disabled={busy || checking || (machine ? !usable || (sel === NEW_LOGIN && !loginSlug(label)) : !label.trim())} onClick={save}>{busy ? <Spinner /> : null}{account ? 'Save' : machine && sel !== NEW_LOGIN ? (picked?.signed_in ? 'Sign in again' : 'Sign in') : 'Add and sign in'}</button>
     </>}>
       <div className="stack">
-        {!account && <Field label="Agent" group><ProviderToggle only={agents} value={provider} onChange={v => { if (v) { setProvider(v); setHow(null) } }} /></Field>}
+        {!account && <Field label="Agent" group><ProviderToggle only={agents} value={provider} onChange={v => { if (v) setProvider(v) }} /></Field>}
         {hosts.length > 0 && <Field label="Where" help="This server, or one of your other machines. Threads on a machine run on its login there.">
           <Select label="Where" value={where} onChange={v => { setWhere(v); setPick(null) }}
             options={[{ value: 0, label: 'This server' }, ...hosts.map(([id, name]) => ({ value: id, label: name, description: machines.find(h => h.host_id === id)?.target }))]} />
@@ -222,7 +200,6 @@ function AccountDialog({ account, provider: initial, people, isAdmin, own, machi
         <Field label="Name" help="Shown in the account picker, e.g. “Work Max” or “Second Pro”.">
           <input value={label} onChange={e => setLabel(e.target.value)} autoFocus maxLength={60} placeholder={provider === 'codex' ? 'Second ChatGPT Pro' : provider === 'antigravity' ? 'Work Google' : 'Work Max'} />
         </Field>
-        {!account && <SignInHow sources={from} value={pickHow} onChange={setHow} />}
         {isAcp(provider) && !account && <p className="muted small" style={{ margin: 0 }}>Pocket AI makes a folder for it next to the server’s own login (<code>~/.gemini-…</code>): its own Google sign-in, history and limits. Pick it next to the model when you start a conversation.</p>}
         {isAdmin && !isAcp(provider) && <Field label="Whose login" help="A login belongs to one person. Anyone but the server owner keeps theirs in their own folder, and their agents run sandboxed there.">
           <Select label="Whose login" value={owner} onChange={setOwner}

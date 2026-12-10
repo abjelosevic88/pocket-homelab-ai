@@ -49,7 +49,7 @@ export function SharedAISection() {
 
   const people = data.data?.people || []
   return (
-    <Section title="Shared AI" sub="Let people use your agents (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, Qwen Code), with a limit. Everything they use goes through Pocket AI. Pocket AI keeps your sign-in to itself and counts what they use; they can still add logins of their own and pick one per conversation.">
+    <Section title="Shared AI" sub="Let people use your agents (Claude Code, Codex, Gemini CLI, OpenCode, Qwen Code), with a limit. Everything they use goes through Pocket AI. Pocket AI keeps your sign-in to itself and counts what they use; they can still add logins of their own and pick one per conversation.">
       {!data.data ? (data.error ? <p className="danger-text small">{data.error}</p> : <Loading />) : (
         <div className="stack">
           <div className="aishare-keep">

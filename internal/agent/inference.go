@@ -44,11 +44,15 @@ func CompleteClaudeInput(ctx context.Context, o Options, in Input) (string, Turn
 // CompleteInput runs one text-only turn on any provider: Claude Code as
 // CompleteClaudeInput; Codex in an ephemeral, read-only thread with web
 // search, connectors and the login's MCP servers off; an ACP agent (Gemini
-// CLI, OpenCode, Antigravity, Qwen) in its ask-first mode with no MCP
-// servers. Whatever asks for permission (a command, an edit, a fetch) ends
-// the generation with an error instead of running. The caller supplies a
-// private empty workspace.
+// CLI, OpenCode, Qwen) in its ask-first mode with no MCP servers. Antigravity
+// is refused here: Google's Antigravity Terms of Service prohibit repurposing
+// the Antigravity harness as an inference backend. Whatever asks for
+// permission (a command, an edit, a fetch) ends the generation with an error
+// instead of running. The caller supplies a private empty workspace.
 func CompleteInput(ctx context.Context, provider string, o Options, in Input) (string, TurnInfo, error) {
+	if provider == "antigravity" {
+		return "", TurnInfo{}, errors.New("Antigravity cannot be used as a text-generation backend")
+	}
 	if provider == "claude" || provider == "" {
 		return CompleteClaudeInput(ctx, o, in)
 	}

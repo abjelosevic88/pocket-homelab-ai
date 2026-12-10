@@ -35,7 +35,9 @@ type askModelOption struct {
 // person's default for apps (Settings → App defaults), else Sonnet.
 func askDefaultModel(st store.Settings) string {
 	if st.AppModel != "" {
-		return st.AppModel
+		if p, _ := splitEngineModel(st.AppModel); appEngineAllowed(p) {
+			return st.AppModel
+		}
 	}
 	return "sonnet"
 }
@@ -50,6 +52,9 @@ func (s *Server) askEngine(ctx context.Context, u *store.User, st store.Settings
 		return "", "", badRequest("Choose one of the models Ask offers")
 	}
 	provider, model = splitEngineModel(id)
+	if !appEngineAllowed(provider) {
+		return "", "", badRequest(engineName(provider) + " is not available for Ask or connected apps")
+	}
 	if provider == "claude" {
 		if strings.Contains(model, "/") || model == "" {
 			return "", "", badRequest("Choose one of the models Ask offers")

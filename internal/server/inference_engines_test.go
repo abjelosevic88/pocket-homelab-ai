@@ -105,6 +105,7 @@ for line in sys.stdin:
 	s.provList = []agent.Provider{
 		{ID: "claude", Name: "Claude Code", Available: true},
 		{ID: "codex", Name: "Codex", Available: true, Models: []agent.Model{{ID: "gpt-5.5", Name: "GPT-5.5", Efforts: []string{"low", "medium", "high"}}}},
+		{ID: "antigravity", Name: "Antigravity CLI", Available: true, Models: []agent.Model{{ID: "gemini-4-neon", Name: "Gemini 4 Neon"}}},
 		{ID: "gemini", Name: "Gemini CLI", Available: false, Models: []agent.Model{{ID: "gemini-3-pro", Name: "Gemini 3 Pro"}}},
 	}
 	s.provAt = time.Now()
@@ -131,9 +132,11 @@ for line in sys.stdin:
 	ask(flows, `{"prompt":"hi"}`, `"text":"from claude"`)
 	// the app names another engine's model for one request
 	ask(flows, `{"prompt":"hi","model":"codex/gpt-5.5"}`, `"text":"from codex gpt-5.5 medium","model":"pocket-ai/codex/gpt-5.5"`)
-	// an engine that is not installed is not offered
-	if code, body := flows.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"hi","model":"gemini/gemini-3-pro"}`)); code != 400 {
-		t.Fatalf("unavailable engine: %d %s", code, body)
+	// an engine that is not installed (or Antigravity, excluded by ToS) is not offered
+	for _, m := range []string{"gemini/gemini-3-pro", "antigravity/gemini-4-neon"} {
+		if code, body := flows.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"hi","model":"`+m+`"}`)); code != 400 {
+			t.Fatalf("disallowed engine %s: %d %s", m, code, body)
+		}
 	}
 
 	// the apps that asked are offered a default of their own
@@ -161,8 +164,8 @@ for line in sys.stdin:
 		t.Fatalf("save default: %d %s", code, body)
 	}
 	ask(money, `{"prompt":"hi"}`, `"text":"from codex gpt-5.5 high"`)
-	// back to the default for all apps; unknown models and apps are refused
-	for _, bad := range []string{`{"app_models":{"flows":"codex/gpt-9"}}`, `{"app_models":{"Bad Slug":"sonnet"}}`, `{"phases_model":"codex/gpt-5.5"}`} {
+	// back to the default for all apps; unknown models, apps and Antigravity are refused
+	for _, bad := range []string{`{"app_models":{"flows":"codex/gpt-9"}}`, `{"app_models":{"flows":"antigravity/gemini-4-neon"}}`, `{"app_model":"antigravity/gemini-4-neon"}`, `{"app_models":{"Bad Slug":"sonnet"}}`, `{"phases_model":"codex/gpt-5.5"}`} {
 		if code, body := personal.do("PUT", "/api/v1/settings", "application/json", []byte(bad)); code != 400 {
 			t.Fatalf("accepted %s: %d %s", bad, code, body)
 		}
@@ -180,7 +183,7 @@ for line in sys.stdin:
 		t.Fatalf("save codex login for apps: %d %s", code, body)
 	}
 	ask(flows, `{"prompt":"hi","model":"codex/gpt-5.5"}`, `"text":"from codex gpt-5.5`)
-	for _, bad := range []string{`{"app_accounts":{"claude":0}}`, `{"app_accounts":{"codex":999}}`, `{"app_accounts":{"nope":0}}`} {
+	for _, bad := range []string{`{"app_accounts":{"claude":0}}`, `{"app_accounts":{"antigravity":0}}`, `{"app_accounts":{"codex":999}}`, `{"app_accounts":{"nope":0}}`} {
 		if code, body := personal.do("PUT", "/api/v1/settings", "application/json", []byte(bad)); code != 400 {
 			t.Fatalf("accepted %s: %d %s", bad, code, body)
 		}

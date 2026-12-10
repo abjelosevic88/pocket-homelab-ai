@@ -13,11 +13,18 @@ import (
 )
 
 // Text generation for apps runs on Claude Code by default, and on any other
-// engine Pocket AI has (Codex, Gemini CLI, OpenCode, Antigravity, Qwen) when
-// the person or the app picks one of its models. Claude models keep their
-// plain ids ("sonnet"); another engine's carry it in front ("codex/gpt-5.5",
-// "opencode/openrouter/…"), so apps that already store a model id and show
-// the model list need no change to offer them.
+// permitted engine Pocket AI has (Codex, Gemini CLI, OpenCode, Qwen) when the
+// person or the app picks one of its models. Antigravity is excluded because
+// Google's Antigravity Terms of Service prohibit repurposing its harness as an
+// inference backend. Claude models keep their plain ids ("sonnet"); another
+// engine's carry it in front ("codex/gpt-5.5", "opencode/openrouter/…"), so
+// apps that already store a model id and show the model list need no change to
+// offer them.
+
+// appEngineAllowed reports whether provider may back app text generation / Ask.
+func appEngineAllowed(provider string) bool {
+	return provider != "antigravity"
+}
 
 // splitEngineModel tells an app model id's engine and the id the engine
 // knows the model by.
@@ -83,7 +90,7 @@ func cacheKey(uid int64, home string) string {
 func (s *Server) engineModels(ctx context.Context, u *store.User, st store.Settings) []inferenceModel {
 	var out []inferenceModel
 	for _, p := range s.providers(ctx, false) {
-		if p.ID == "claude" || !p.Available {
+		if p.ID == "claude" || !p.Available || !appEngineAllowed(p.ID) {
 			continue
 		}
 		if _, err := s.appEngineAccount(ctx, u, st, p.ID); err != nil {
@@ -118,6 +125,9 @@ func (s *Server) engineModels(ctx context.Context, u *store.User, st store.Setti
 // in App defaults, else the one new chats with it use (Settings → Agents),
 // else another one the person may use.
 func (s *Server) appEngineAccount(ctx context.Context, u *store.User, st store.Settings, provider string) (int64, error) {
+	if !appEngineAllowed(provider) {
+		return 0, badRequest(engineName(provider) + " cannot be used for connected apps")
+	}
 	if id, ok := st.AppAccounts[provider]; ok && id >= 0 && s.checkAccount(ctx, u, provider, id) == nil {
 		return id, nil
 	}

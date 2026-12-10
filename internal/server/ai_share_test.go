@@ -3,15 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -382,90 +379,28 @@ func TestShareMeterGoogle(t *testing.T) {
 	}
 }
 
-// Antigravity's HTTPS proxy: the share key is the proxy password; its token
-// renewal is answered with the share key; only the few Google calls it needs
-// get the owner's token, anything else on Google is refused.
-func TestSharedAntigravityProxy(t *testing.T) {
-	var gotAuth string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		fmt.Fprint(w, `{"email":"owner@gmail.com"}`)
-	}))
-	defer up.Close()
-	shareGoogleHosts["www.googleapis.com"] = up.URL
-	defer delete(shareGoogleHosts, "www.googleapis.com")
-
+// Antigravity cannot be shared across users (Google's Antigravity ToS forbid
+// sharing individual entitlements, extracting OAuth tokens or proxying it).
+func TestSharedAntigravityRefused(t *testing.T) {
 	s, h, root := testServer(t)
 	t.Setenv("ANTIGRAVITY_BIN", "/bin/true")
 	admin, _ := person(t, s, h, "owner@example.com", "admin", false)
 	_, mu := person(t, s, h, "kid@example.com", "member", false)
-	ctx := context.Background()
 	_ = os.MkdirAll(filepath.Join(root, ".gemini", "antigravity-cli"), 0o700)
 	tokFile := fmt.Sprintf(`{"token":{"access_token":"ya29.owner","expiry":%q},"auth_method":"consumer"}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
 	if err := os.WriteFile(filepath.Join(root, ".gemini", "antigravity-cli", "antigravity-oauth-token"), []byte(tokFile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var row shareRow
-	admin.want("POST", "/api/v1/ai-shares", map[string]any{"user_id": mu.ID, "provider": "antigravity", "from": 0, "minutes_day": 30}, 201, &row)
-	a, _ := s.store.GetAccount(ctx, row.AccountID)
-	dir, env := s.accountHome(ctx, "antigravity", a.ID)
-	if dir != a.Home || strings.Contains(strings.Join(env, " "), "ya29.owner") {
-		t.Fatalf("dir %s env %v", dir, env)
+	admin.want("POST", "/api/v1/ai-shares", map[string]any{"user_id": mu.ID, "provider": "antigravity", "from": 0, "minutes_day": 30}, 400, nil)
+	var list struct {
+		Logins []struct {
+			Provider string `json:"provider"`
+		} `json:"logins"`
 	}
-	ph, _ := os.ReadFile(filepath.Join(a.Home, "antigravity-cli", "antigravity-oauth-token"))
-	if strings.Contains(string(ph), "ya29.owner") || !strings.Contains(string(ph), "psh_") {
-		t.Fatalf("placeholder %s", ph)
-	}
-	var proxy, bundle string
-	for _, e := range env {
-		if v, ok := strings.CutPrefix(e, "HTTPS_PROXY="); ok {
-			proxy = v
-		}
-		if v, ok := strings.CutPrefix(e, "SSL_CERT_FILE="); ok {
-			bundle = v
+	admin.want("GET", "/api/v1/ai-shares", nil, 200, &list)
+	for _, l := range list.Logins {
+		if l.Provider == "antigravity" {
+			t.Fatal("antigravity offered in lendable logins")
 		}
 	}
-	pem, err := os.ReadFile(bundle)
-	if err != nil || !strings.Contains(proxy, "psh_") {
-		t.Fatalf("proxy %q bundle %v", proxy, err)
-	}
-	pool := x509.NewCertPool()
-	pool.AppendCertsFromPEM(pem)
-	pu, _ := url.Parse(proxy)
-	c := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu), TLSClientConfig: &tls.Config{RootCAs: pool}}}
-	get := func(method, u, body string) (int, string) {
-		req, _ := http.NewRequest(method, u, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer psh_whatever")
-		res, err := c.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(res.Body)
-		res.Body.Close()
-		return res.StatusCode, string(b)
-	}
-	if code, b := get("POST", "https://oauth2.googleapis.com/token", "grant_type=refresh_token"); code != 200 || !strings.Contains(b, row.shareViewToken(s, t)) {
-		t.Fatalf("renewal: %d %s", code, b)
-	}
-	if code, b := get("GET", "https://www.googleapis.com/oauth2/v2/userinfo", ""); code != 200 || gotAuth != "Bearer ya29.owner" || !strings.Contains(b, "owner@gmail.com") {
-		t.Fatalf("userinfo: %d %s (upstream saw %q)", code, b, gotAuth)
-	}
-	gotAuth = ""
-	if code, _ := get("GET", "https://www.googleapis.com/drive/v3/files", ""); code != 403 || gotAuth != "" {
-		t.Fatalf("Drive with the owner's token: %d %q", code, gotAuth)
-	}
-	// a wrong password: no proxy at all
-	bad, _ := url.Parse(strings.Replace(proxy, "psh_", "psh_x", 1))
-	c2 := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(bad), TLSClientConfig: &tls.Config{RootCAs: pool}}}
-	if _, err := c2.Get("https://oauth2.googleapis.com/token"); err == nil {
-		t.Fatal("the proxy let a wrong share key in")
-	}
-}
-
-func (r shareRow) shareViewToken(s *Server, t *testing.T) string {
-	sh, err := s.store.GetAIShare(context.Background(), r.AccountID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sh.Token
 }

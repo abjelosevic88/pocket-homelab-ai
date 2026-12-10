@@ -95,4 +95,7 @@ func TestCompleteInputUnknownProvider(t *testing.T) {
 	if _, _, err := CompleteInput(context.Background(), "nope", Options{}, Input{Text: "x"}); err == nil {
 		t.Fatal("unknown provider accepted")
 	}
+	if _, _, err := CompleteInput(context.Background(), "antigravity", Options{}, Input{Text: "x"}); err == nil {
+		t.Fatal("antigravity inference backend accepted")
+	}
 }

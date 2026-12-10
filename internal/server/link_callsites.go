@@ -23,14 +23,10 @@ package server
 // | hosts.go listRemoteDirs            | remoteDirs (folder picker)             | Repeatable   | lists folders |
 // | host_logins.go hostLogins          | hostStatusScript (the logins check)    | StatusScript | reads `auth status` of each login |
 // | host_logins.go handleHostLoginStart| token file there? (`[ -s …]`)          | Repeatable   | a test |
-// | host_logins.go hostLoginViaServer  | RunInput writeTokenScript              | default      | writes a sign-in (upload) |
 // | host_logins.go handleHostLoginAdd  | hostAddLoginScript                     | default      | makes a login folder |
 // | host_logins.go handleHostLogout    | rm the token file                      | default      | deletes |
 // | host_logins.go handleHostLogout    | the CLI's logout                       | default      | signs out |
 // | host_logins.go handleHostLoginRemove | hostRemoveLoginScript                | default      | moves a folder away |
-// | acp.go copy a sign-in              | readTokenScript                        | Repeatable   | reads a file |
-// | acp.go copy a sign-in              | hostAddLoginScript                     | default      | makes a login folder |
-// | acp.go copy a sign-in              | RunInput writeTokenScript              | default      | writes a sign-in (upload) |
 // | held.go installHolder              | uname, "is it there", Put, chmod       | PlainSSH     | the pocket-hold upload: the relay is part of it, so it comes first |
 // | held.go holderStatus               | `pocket-hold status`                   | Repeatable   | reads; not StatusScript: it decides adoption, phase 1 keeps to the two checks |
 // | held.go stopHolder                 | `pocket-hold stop`                     | default      | ends an agent |

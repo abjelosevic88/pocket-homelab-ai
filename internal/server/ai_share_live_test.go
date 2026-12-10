@@ -86,28 +86,20 @@ func TestSharedCodexLive(t *testing.T) {
 }
 
 // POCKET_SHARE_LIVE=1 REAL_HOME=~ : the other agents for a member, in their
-// jail, through the relay, on the owner's real sign-in (Antigravity) and
-// OpenCode's free models; Gemini CLI with a made-up key shows the request
-// reaching Google with the owner's key, not the share key.
+// jail, through the relay, on OpenCode's free models; Gemini CLI with a
+// made-up key shows the request reaching Google with the owner's key, not the
+// share key.
 func TestSharedAgentsLive(t *testing.T) {
 	if os.Getenv("POCKET_SHARE_LIVE") == "" || os.Getenv("REAL_HOME") == "" {
 		t.Skip("live")
 	}
-	real := os.Getenv("REAL_HOME")
-	s, h, root := testServer(t)
-	for _, id := range []string{"ANTIGRAVITY", "GEMINI", "OPENCODE", "QWEN"} {
+	s, h, _ := testServer(t)
+	for _, id := range []string{"GEMINI", "OPENCODE", "QWEN"} {
 		t.Setenv(id+"_BIN", "") // the real ones
 	}
 	admin, _ := person(t, s, h, "owner@example.com", "admin", false)
 	_, mu := person(t, s, h, "kid@example.com", "member", false)
 	ctx := context.Background()
-	// the owner's Antigravity sign-in: its default login here is <AGENT_HOME>/.gemini
-	if err := os.MkdirAll(filepath.Join(root, ".gemini", "antigravity-cli"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(real, ".gemini", "antigravity-cli", "antigravity-oauth-token"), filepath.Join(root, ".gemini", "antigravity-cli", "antigravity-oauth-token")); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.store.SetACPEnv(ctx, "gemini", map[string]string{"GEMINI_API_KEY": "AIzaFAKE-owner-key"}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,9 +110,6 @@ func TestSharedAgentsLive(t *testing.T) {
 		_, env := s.accountHome(ctx, provider, a.ID)
 		if strings.Contains(strings.Join(env, " "), "AIzaFAKE") {
 			t.Fatalf("%s: the owner's key is in the member's environment", provider)
-		}
-		if provider == "antigravity" { // print mode reads ~/.gemini only
-			_ = os.Symlink(a.Home, filepath.Join(s.personHome(mu.ID), ".gemini"))
 		}
 		dir := filepath.Join(s.personProjects(mu.ID), provider)
 		_ = os.MkdirAll(dir, 0o700)
@@ -141,9 +130,6 @@ func TestSharedAgentsLive(t *testing.T) {
 		u, _ := s.store.ShareUsageSince(ctx, a.ID, time.Now().Add(-time.Hour))
 		t.Logf("%s (err %v): %s\nusage %+v", provider, err, tailLines(string(out), 6), u)
 		return string(out)
-	}
-	if out := run("antigravity", "agy", "-p", "Reply with just the word pong"); !strings.Contains(strings.ToLower(out), "pong") {
-		t.Error("Antigravity did not answer through the relay")
 	}
 	run("opencode", "opencode", "run", "-m", "opencode/big-pickle", "Reply with just the word pong")
 	if out := run("gemini", "gemini", "-p", "Reply with just the word pong", "--skip-trust"); !strings.Contains(out, "API key not valid") && !strings.Contains(out, "API_KEY_INVALID") {

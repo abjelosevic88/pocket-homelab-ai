@@ -378,8 +378,6 @@ func (a ACPAgent) authMethod(env []string, methods []acpAuthMethod) string {
 			return "gemini-api-key"
 		case a.ID == "qwen" && has("openai"):
 			return "openai"
-		case a.LoginArgs != nil && has("oauth-personal"):
-			return "oauth-personal"
 		}
 		return ""
 	}

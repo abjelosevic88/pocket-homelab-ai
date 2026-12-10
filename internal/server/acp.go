@@ -5,8 +5,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,7 +18,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
-	"github.com/abjelosevic88/pocket-homelab-ai/internal/store"
 )
 
 func (s *Server) acpRoutes(r chi.Router) {
@@ -32,7 +29,6 @@ func (s *Server) acpRoutes(r chi.Router) {
 	r.Post("/agents/acp/{id}/login/code", s.handleACPLoginCode)
 	r.Delete("/agents/acp/{id}/login", s.handleACPLoginCancel)
 	r.Post("/agents/acp/{id}/logout", s.handleACPLogout)
-	r.Post("/agents/acp/{id}/copy-login", s.handleACPCopyLogin)
 }
 
 // acpEnv is what an ACP agent is given in its environment (its keys).
@@ -401,205 +397,3 @@ func (s *Server) handleACPLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
-// ---------- one sign-in on many machines ----------
-//
-// An Antigravity login is its token file. Copying it from a login that is
-// signed in (here or on a machine) into another login folder (here or on a
-// machine, an existing one or a new one) signs that one in as the same
-// Google account, without another trip through Google's page. The token
-// goes from file to file: over ssh on stdin, never on a command line, never
-// to the browser.
-
-// loginRef names a login folder: Host 0 = this server. Dir "" = the default
-// login; Name (to only) makes a new login folder first.
-type loginRef struct {
-	Host int64  `json:"host"`
-	Dir  string `json:"dir"`
-	Name string `json:"name"`
-}
-
-const (
-	readTokenScript  = `d=${1:-$HOME/$3}; cat -- "$d/$2"`
-	writeTokenScript = `set -e; umask 077; d=${1:-$HOME/$3}; f="$d/$2"; mkdir -p -- "${f%/*}"; t="$f.part.$$"; cat > "$t"; mv -f -- "$t" "$f"`
-)
-
-// localLoginDir checks that dir is a login folder of the agent on this
-// server: "" (its default) or one of its accounts.
-func (s *Server) localLoginDir(ctx context.Context, ag agent.ACPAgent, dir string) (*int64, error) {
-	if dir == "" {
-		return nil, nil
-	}
-	list, _ := s.store.ListAgentAccounts(ctx)
-	for _, a := range list {
-		if a.Provider == ag.ID && a.Home == dir {
-			return &a.ID, nil
-		}
-	}
-	return nil, badRequest(dir + " is not a " + ag.Name + " login on this server")
-}
-
-func (s *Server) handleACPCopyLogin(w http.ResponseWriter, r *http.Request) {
-	ag, ok := s.acpAgent(w, r)
-	if !ok {
-		return
-	}
-	if !ag.Logins || ag.TokenFile == "" {
-		writeErr(w, http.StatusBadRequest, ag.Name+" has no logins to copy")
-		return
-	}
-	var in struct {
-		From loginRef `json:"from"`
-		To   loginRef `json:"to"`
-	}
-	if err := decode(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	ctx := r.Context()
-	u := userFrom(ctx)
-	if in.From.Host == in.To.Host && in.From.Dir == in.To.Dir && in.To.Name == "" {
-		writeErr(w, http.StatusBadRequest, "that is the same login")
-		return
-	}
-
-	// read the token where it is
-	var token []byte
-	var fromHost, toHost *store.Host
-	var err error
-	if in.From.Host == 0 {
-		if _, err = s.localLoginDir(ctx, ag, in.From.Dir); err != nil {
-			s.fail(w, err, "copy login")
-			return
-		}
-		token, _ = os.ReadFile(ag.TokenPath(in.From.Dir))
-	} else {
-		if fromHost, err = s.checkHostUse(ctx, u, in.From.Host); err != nil {
-			s.fail(w, err, "host")
-			return
-		}
-		if in.From.Dir != "" && !agent.ValidHostHome(ag.ID, fromHost.Info.Home, in.From.Dir) {
-			writeErr(w, http.StatusBadRequest, in.From.Dir+" is not a "+ag.Name+" login folder on "+fromHost.Name)
-			return
-		}
-		out, errOut, rerr := remoteOf(fromHost).Run(agent.Repeatable(ctx), 30*time.Second, readTokenScript, in.From.Dir, ag.TokenFile, ag.LoginPrefix())
-		if rerr != nil && strings.TrimSpace(out) == "" && !strings.Contains(errOut, "No such file") {
-			writeErr(w, http.StatusBadGateway, fromHost.Name+": "+sshError(errOut, rerr))
-			return
-		}
-		token = []byte(out)
-	}
-	var tok struct {
-		Email string `json:"id_token_email"`
-	}
-	if len(strings.TrimSpace(string(token))) == 0 || json.Unmarshal(token, &tok) != nil {
-		writeErr(w, http.StatusBadRequest, "that login is not signed in, so there is nothing to copy: sign it in first")
-		return
-	}
-
-	// where it goes: an existing login folder, or a new one
-	if in.To.Host != 0 {
-		if toHost, err = s.checkHostUse(ctx, u, in.To.Host); err != nil {
-			s.fail(w, err, "host")
-			return
-		}
-	}
-	dir := in.To.Dir
-	slug := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(oneLine(in.To.Name, 60)), "-"), "-")
-	if len(slug) > 40 {
-		slug = strings.Trim(slug[:40], "-")
-	}
-	switch {
-	case in.To.Name != "" && slug == "":
-		writeErr(w, http.StatusBadRequest, "give the login a name")
-		return
-	case toHost == nil && slug != "":
-		a, cerr := s.newAgentAccount(ctx, ag, oneLine(in.To.Name, 60), slug)
-		if cerr != nil {
-			s.fail(w, cerr, "create account")
-			return
-		}
-		dir = a.Home
-	case toHost == nil:
-		if _, err = s.localLoginDir(ctx, ag, dir); err != nil {
-			s.fail(w, err, "copy login")
-			return
-		}
-	case slug != "":
-		out, errOut, rerr := remoteOf(toHost).Run(ctx, 45*time.Second, hostAddLoginScript, ag.ID, slug)
-		lines := strings.Split(strings.TrimSpace(out), "\n")
-		dir = strings.TrimSpace(lines[len(lines)-1])
-		if rerr != nil || !agent.ValidHostHome(ag.ID, toHost.Info.Home, dir) {
-			why := "it answered " + firstNonEmpty(strings.TrimSpace(out), "nothing")
-			if rerr != nil {
-				why = sshError(errOut, rerr)
-			}
-			writeErr(w, http.StatusBadGateway, "could not make the login on "+toHost.Name+": "+oneLine(stripANSI(why), 300))
-			return
-		}
-	case dir != "" && !agent.ValidHostHome(ag.ID, toHost.Info.Home, dir):
-		writeErr(w, http.StatusBadRequest, dir+" is not a "+ag.Name+" login folder on "+toHost.Name)
-		return
-	}
-
-	// write it there
-	if toHost == nil {
-		p := ag.TokenPath(dir)
-		if err = os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
-			tmp := p + ".part"
-			if err = os.WriteFile(tmp, token, 0o600); err == nil {
-				err = os.Rename(tmp, p)
-			}
-		}
-		if err != nil {
-			s.fail(w, err, "copy login")
-			return
-		}
-		id := int64(0)
-		if aid, _ := s.localLoginDir(ctx, ag, dir); aid != nil {
-			id = *aid
-		}
-		s.accountStatus(ctx, ag.ID, id, ag.LoginHome(dir), true)
-		s.forgetProviders()
-	} else {
-		if _, errOut, rerr := remoteOf(toHost).RunInput(ctx, 45*time.Second, strings.NewReader(string(token)), writeTokenScript, dir, ag.TokenFile, ag.LoginPrefix()); rerr != nil {
-			writeErr(w, http.StatusBadGateway, "could not write the login on "+toHost.Name+": "+oneLine(stripANSI(sshError(errOut, rerr)), 300))
-			return
-		}
-		s.dropHostStatus(toHost.ID)
-		s.afterHostLogin(toHost.ID)
-	}
-	from, to := "this server", "this server"
-	if fromHost != nil {
-		from = fromHost.Name
-	}
-	if toHost != nil {
-		to = toHost.Name
-	}
-	s.log.Info("login copied", "agent", ag.ID, "from", from, "to", to, "login", firstNonEmpty(dir, "default"))
-	s.rt.publishAccounts()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email": tok.Email, "host": in.To.Host, "dir": dir})
-}
-
-// newAgentAccount makes another login folder of an ACP agent on this server
-// (~/.gemini-<slug>) and its account.
-func (s *Server) newAgentAccount(ctx context.Context, ag agent.ACPAgent, label, slug string) (*store.Account, error) {
-	base := filepath.Join(s.cfg.Home, ag.LoginPrefix()+"-"+slug)
-	home := base
-	for i := 2; ; i++ {
-		if _, err := os.Lstat(home); os.IsNotExist(err) {
-			break
-		}
-		home = fmt.Sprintf("%s-%d", base, i)
-	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return nil, err
-	}
-	a := &store.Account{Provider: ag.ID, Label: label, Home: home}
-	if err := s.store.CreateAccount(ctx, a); err != nil {
-		_ = os.Remove(home)
-		return nil, err
-	}
-	s.log.Info("account added", "provider", a.Provider, "label", a.Label, "home", home)
-	return a, nil
-}

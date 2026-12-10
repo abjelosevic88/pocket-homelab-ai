@@ -148,6 +148,9 @@ func (s *Server) homeEnv(ctx context.Context, provider, home string) []string {
 // config.toml (written here, so a new port is picked up) whose key is in
 // the environment.
 func (s *Server) shareEnv(ctx context.Context, a *store.Account) []string {
+	if !shareable(a.Provider) {
+		return nil
+	}
 	sh, err := s.store.GetAIShare(ctx, a.ID)
 	if err != nil {
 		return nil
@@ -227,9 +230,6 @@ func (s *Server) routeShare(ctx context.Context, r *http.Request) shareRoute {
 		if (post && (rest == "/responses" || rest == "/responses/compact")) || (r.Method == http.MethodGet && rest == "/models") {
 			return shareRoute{provider: "codex", upURL: shareCodexUpstream + rest, metered: post, fail: codexErr, meter: "responses"}
 		}
-	case strings.HasPrefix(path, "/gca/v1internal:"):
-		rest := strings.TrimPrefix(path, "/gca")
-		return shareRoute{provider: "antigravity", upURL: shareGCAUpstream + rest, metered: strings.Contains(rest, "enerateContent"), fail: googleErr, meter: "google"}
 	case strings.HasPrefix(path, "/gemini/"):
 		rest := strings.TrimPrefix(path, "/gemini")
 		return shareRoute{provider: "gemini", upURL: shareGeminiUpstream + rest, metered: strings.Contains(rest, "enerateContent"), fail: googleErr, meter: "google"}
@@ -279,10 +279,6 @@ func shareKeyOf(r *http.Request) string {
 }
 
 func (s *Server) handleShareProxy(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodConnect { // a lent Antigravity login's HTTPS proxy
-		s.handleShareConnect(w, r)
-		return
-	}
 	if r.URL.Path == "/api/hello" { // Claude Code's "is it there" check
 		w.WriteHeader(http.StatusOK)
 		return
@@ -377,7 +373,7 @@ func (s *Server) handleShareProxy(w http.ResponseWriter, r *http.Request) {
 		default:
 			up.Header.Set("Authorization", "Bearer "+token)
 		}
-	default: // antigravity, qwen
+	default: // qwen
 		up.Header.Set("Authorization", "Bearer "+token)
 	}
 	start := time.Now()

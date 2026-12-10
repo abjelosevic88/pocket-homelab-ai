@@ -149,6 +149,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "invalid app default model")
 			return
 		}
+		if p, _ := splitEngineModel(*in.AppModel); !appEngineAllowed(p) {
+			writeErr(w, 400, engineName(p)+" cannot be used for connected apps")
+			return
+		}
 		st.AppModel = *in.AppModel
 	}
 	if in.AppEffort != nil {
@@ -215,7 +219,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for provider, id := range in.AppAccounts {
-		if provider == "claude" || !agent.KnownProvider(provider) || id < -1 {
+		if provider == "claude" || !agent.KnownProvider(provider) || !appEngineAllowed(provider) || id < -1 {
 			writeErr(w, 400, "that account is not available")
 			return
 		}
@@ -242,6 +246,12 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			if !validAppSlug(slug) || (model != "" && !core.ValidInferenceModel(model)) {
 				writeErr(w, 400, "invalid app or model")
 				return
+			}
+			if model != "" {
+				if p, _ := splitEngineModel(model); !appEngineAllowed(p) {
+					writeErr(w, 400, engineName(p)+" cannot be used for connected apps")
+					return
+				}
 			}
 			if model == "" {
 				delete(st.AppModels, slug)
