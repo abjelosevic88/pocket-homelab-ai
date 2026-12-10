@@ -25,15 +25,15 @@ interface Attachment {
 export interface ComposerHandle { focus: () => void; setText: (t: string) => void; addFiles: (f: File[]) => void; restoreDraft: (text: string, uploads: Upload[]) => void }
 
 const MAX_EDGE = 2000
-const MAX_BYTES = 20 * 1024 * 1024
+export const MAX_BYTES = 20 * 1024 * 1024
 // Read as plain text by the server (internal/documenttext textExt); keep in sync.
 const TEXT_EXT = 'txt md csv tsv json xml html htm yaml yml toml ini conf cfg log py js mjs cjs ts tsx jsx go rs java kt swift c h cpp rb php sh bash zsh sql css scss diff patch srt vtt ass ssa ics vcf eml svg'.split(' ')
 // Converted to text on the server; .doc/.xls/.ppt through Collabora.
 const OFFICE_EXT = 'pdf docx xlsx pptx odt ods odp doc xls ppt'.split(' ')
 const DOC_EXT = [...OFFICE_EXT, ...TEXT_EXT]
-const DOC_RE = new RegExp(`(\\.(${DOC_EXT.join('|')})|\\.env\\.example)$`, 'i')
+export const DOC_RE = new RegExp(`(\\.(${DOC_EXT.join('|')})|\\.env\\.example)$`, 'i')
 // MIME types next to the extensions: iOS greys files out on unknown extensions alone
-const DOC_TYPES = DOC_EXT.map(e => '.' + e).join(',') + ',.example,text/*,application/json,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint'
+export const DOC_TYPES = DOC_EXT.map(e => '.' + e).join(',') + ',.example,text/*,application/json,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint'
 
 /** Big photos are scaled down in the browser before upload: faster on mobile data, and
  *  the CLIs refuse very large images anyway. Screenshots under the limit pass as they are. */

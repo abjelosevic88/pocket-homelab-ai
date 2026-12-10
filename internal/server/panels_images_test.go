@@ -27,12 +27,7 @@ func TestPanelPicturesReachEveryone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := s.saveUpload(ctx, u.ID, "notes.txt", []byte("some text"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	seats := []map[string]any{{"provider": "claude", "model": "default"}, {"provider": "claude", "model": "default"}}
-	c.want("POST", "/api/v1/panels", map[string]any{"kind": "ask", "question": "Redesign it", "depth": "quick", "seats": seats, "upload_ids": []string{doc.ID}}, 400, nil)
 
 	var started struct {
 		ID string `json:"id"`
@@ -117,4 +112,50 @@ func copiesKey(m map[string]bool) string {
 		return k
 	}
 	return ""
+}
+
+// A file attached to a panel's question (a PDF, a Word file, a text file)
+// joins the material as its text, the same for every participant; the
+// upload goes once the panel has it. A picture beside it stays a picture.
+func TestPanelFilesJoinTheMaterial(t *testing.T) {
+	fastPanels(t)
+	s, h, root := testServer(t)
+	c, u := person(t, s, h, "files@example.test", "admin", true)
+	fakeClaude(t, s, root)
+	if err := os.WriteFile(s.cfg.ClaudeBin, []byte(panelClaude), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	doc, err := s.saveUpload(ctx, u.ID, "Izvod.md", []byte("JIB 4405080580007, sjediste Banja Luka"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82")
+	pic, err := s.saveUpload(ctx, u.ID, "logo.png", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seats := []map[string]any{{"provider": "claude", "model": "default"}, {"provider": "claude", "model": "default"}}
+	var started struct {
+		ID string `json:"id"`
+	}
+	c.want("POST", "/api/v1/panels", map[string]any{"kind": "brainstorm", "question": "Ideas for the website", "depth": "quick", "seats": seats, "upload_ids": []string{doc.ID, pic.ID}}, 201, &started)
+	p := panelDone(t, s, started.ID)
+	if !strings.Contains(p.Material, "## Attached file: Izvod.md") || !strings.Contains(p.Material, "4405080580007") {
+		t.Fatalf("material %q", p.Material)
+	}
+	if len(p.Spec.Images) != 1 || p.Spec.Images[0].ID != pic.ID {
+		t.Fatalf("pictures %+v", p.Spec.Images)
+	}
+	if _, err := s.store.GetUpload(ctx, u.ID, doc.ID); err == nil {
+		t.Fatal("the file's upload was kept after its text joined the material")
+	}
+	// it cannot be used twice
+	c.want("POST", "/api/v1/panels", map[string]any{"kind": "ask", "question": "Again", "depth": "quick", "seats": seats, "upload_ids": []string{doc.ID}}, 400, nil)
+	// only a file, no question: still a panel
+	doc2, _ := s.saveUpload(ctx, u.ID, "plan.txt", []byte("Refine this plan"))
+	c.want("POST", "/api/v1/panels", map[string]any{"kind": "refine", "depth": "quick", "seats": seats, "upload_ids": []string{doc2.ID}}, 201, &started)
+	if p := panelDone(t, s, started.ID); !strings.Contains(p.Material, "Refine this plan") {
+		t.Fatalf("refine material %q", p.Material)
+	}
 }

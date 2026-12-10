@@ -7,6 +7,7 @@ func TestPocketItemsFlattenEachAppsResultShape(t *testing.T) {
 		{Tool: "pocket_files_search", Data: map[string]any{"result": map[string]any{"entries": []any{
 			map[string]any{"name": "notes.md", "path": "/notes.md", "mime": "text/markdown", "size": 120.0},
 			map[string]any{"name": "Order.pdf", "path": "/Order.pdf", "mime": "application/pdf", "size": 82467.0},
+			map[string]any{"name": "Backup.zip", "path": "/Backup.zip", "mime": "application/zip", "size": 1024.0},
 			map[string]any{"name": "Photos", "path": "/Photos", "is_dir": true},
 		}}}},
 		{Tool: "pocket_notes_list", Data: map[string]any{"result": []any{
@@ -19,14 +20,15 @@ func TestPocketItemsFlattenEachAppsResultShape(t *testing.T) {
 		{Tool: "pocket_contacts_list", Error: "This source could not be read."},
 	}
 	got := pocketItems(sections, mentionApps, pocketItemsPerApp)
-	if len(got) != 4 {
-		t.Fatalf("want 4 items, got %d: %+v", len(got), got)
+	if len(got) != 5 {
+		t.Fatalf("want 5 items, got %d: %+v", len(got), got)
 	}
 	want := []pocketItem{
 		{App: "notes", ID: "401595", Title: "AS-7 plan", Subtitle: "Projects/Athena", URL: "https://notes/note/401595", Attachable: true},
 		{App: "tasks", ID: "82", Title: "Provjeri ugovore", Subtitle: "Athena Studio · due 2026-10-28"},
 		{App: "files", ID: "/notes.md", Title: "notes.md", Subtitle: "/notes.md", Attachable: true},
-		{App: "files", ID: "/Order.pdf", Title: "Order.pdf", Subtitle: "/Order.pdf"},
+		{App: "files", ID: "/Order.pdf", Title: "Order.pdf", Subtitle: "/Order.pdf", Attachable: true}, // Files reads its text
+		{App: "files", ID: "/Backup.zip", Title: "Backup.zip", Subtitle: "/Backup.zip"},
 	}
 	for i := range want {
 		if got[i] != want[i] {

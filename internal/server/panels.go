@@ -98,7 +98,9 @@ type panelStart struct {
 	// Items: things picked from the person's other Pocket apps (a note, a
 	// document, a task…): their text is read once and joins the material.
 	Items []panelItem `json:"items"`
-	// UploadIDs: pictures pasted or attached to the question (POST /uploads first).
+	// UploadIDs: pictures and files pasted or attached to the question (POST
+	// /uploads first): pictures go to every participant as pictures, the text of
+	// a file (PDF, Word, Excel, text…) joins the material (panelFiles).
 	UploadIDs []string `json:"upload_ids"`
 	// Draw: every participant also draws its ideas (panels_draw.go).
 	Draw bool `json:"draw"`
@@ -350,6 +352,14 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 		return nil, errForbidden("an admin has not allowed you to run agents on this server")
 	}
 	in.Question, in.Material = strings.TrimSpace(in.Question), strings.TrimSpace(in.Material)
+	files, pictures, used, err := s.panelFiles(ctx, u, in.UploadIDs)
+	if err != nil {
+		return nil, err
+	}
+	in.UploadIDs = pictures
+	if files != "" {
+		in.Material = strings.TrimSpace(in.Material + "\n\n" + files)
+	}
 	if len(in.Items) > 0 {
 		more, err := s.panelItemsText(ctx, u, in.Items)
 		if err != nil {
@@ -566,6 +576,10 @@ func (s *Server) startPanel(ctx context.Context, u *store.User, in panelStart) (
 	}
 	if draft != nil {
 		_ = s.store.DeletePanelDraft(ctx, u.ID, draft.ID)
+	}
+	for _, up := range used { // their text is in the material now
+		_ = s.store.DeleteUpload(ctx, u.ID, up.ID)
+		s.removeUploadFile(up.Path)
 	}
 	if hasVersions(p) && p.Material != "" {
 		_ = s.store.AddPanelVersion(ctx, &store.PanelVersion{PanelID: p.ID, Text: p.Material, Source: "original", Stage: -1})

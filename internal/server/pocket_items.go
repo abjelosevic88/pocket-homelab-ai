@@ -42,6 +42,13 @@ var textFileExt = map[string]bool{
 	".go": true, ".py": true, ".swift": true, ".ts": true, ".tsx": true, ".js": true, ".rs": true, ".java": true, ".kt": true,
 }
 
+// documentFileExt: files Pocket Files takes the text out of (pocket_files_read_text
+// with Files 0.19.0 / Core 0.66.2): PDFs, Office, OpenDocument, EPUB.
+var documentFileExt = map[string]bool{".pdf": true, ".docx": true, ".xlsx": true, ".pptx": true, ".odt": true, ".ods": true, ".odp": true, ".epub": true}
+
+// documentFileMax: a bigger document is mostly pictures; its text still fits.
+const documentFileMax = 200 << 20
+
 // GET /pocket/items?q=: one search across mentionApps. With app= ("@documents
 // #tax" in the composer) only that app is searched, and an empty q lists what
 // its search returns without one.
@@ -190,7 +197,8 @@ func toPocketItem(app string, row map[string]any) (pocketItem, bool) {
 		item.Subtitle = item.ID
 		size, _ := row["size"].(float64)
 		mime := firstString(row, "mime")
-		item.Attachable = size <= pocketTextMax && (strings.HasPrefix(mime, "text/") || textFileExt[strings.ToLower(filepath.Ext(item.ID))])
+		ext := strings.ToLower(filepath.Ext(item.ID))
+		item.Attachable = (size <= pocketTextMax && (strings.HasPrefix(mime, "text/") || textFileExt[ext])) || (size <= documentFileMax && documentFileExt[ext])
 	case "contacts":
 		item.Subtitle = firstString(row, "email", "company", "organization", "phone")
 	case "photos":
@@ -217,7 +225,7 @@ func firstString(row map[string]any, keys ...string) string {
 	return ""
 }
 
-// handlePocketText returns the readable text of one note, document or text file.
+// handlePocketText returns the readable text of one note, document or file.
 func (s *Server) handlePocketText(w http.ResponseWriter, r *http.Request) {
 	text, status, err := s.pocketText(r.Context(), me(r), r.URL.Query().Get("app"), r.URL.Query().Get("id"), pocketTextMax)
 	if err != nil {
@@ -257,6 +265,12 @@ func (s *Server) pocketText(ctx context.Context, uid int64, app, id string, max 
 	}
 	raw := s.readApp(ctx, uid, "", tool, args)
 	if toolFailed(raw) {
+		// the app's own reason (a scanned PDF, a picture) says more than a generic failure
+		if env, ok := toolData(raw).(map[string]any); ok {
+			if msg, _ := env["application_error"].(string); strings.TrimSpace(msg) != "" {
+				return "", 422, errors.New(msg)
+			}
+		}
 		return "", 502, errors.New("Could not read it from Pocket " + app + ". Open the app or reconnect Ask.")
 	}
 	env, _ := toolData(raw).(map[string]any)

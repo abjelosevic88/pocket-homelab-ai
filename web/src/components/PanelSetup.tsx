@@ -7,7 +7,7 @@ import { useApp } from '../lib/app-context'
 import { planName, providerName, resetsIn, shortProviderName } from '../lib/format'
 import { ACCESS, DEPTHS, WORKTREE_KINDS, KIND_ICON, loginQuota, panelRuns, sameLogin, type Access, type Depth, type Lineup, type OwnKind, type Panel, type PanelDraft, type PanelLogin, type PanelOptions, type PanelStage, type SeatSpec } from '../lib/panels'
 import type { Provider, ProviderId, Upload } from '../lib/types'
-import { shrink } from './Composer'
+import { DOC_RE, DOC_TYPES, MAX_BYTES, shrink } from './Composer'
 import { effortLabel, effortOptions } from './AgentPicker'
 import { FolderButton } from './FolderPicker'
 import { HostPicker } from './HostPicker'
@@ -17,8 +17,9 @@ import { PickedChips, PocketPicker, type PickedItem } from './PocketPicker'
 import { type Option, Select } from './Select'
 import { Confirm, errMsg, Field, Loading, MenuButton, Modal, Segmented, Spinner, Switch, useToast, type MenuItem, noGrammarly } from './ui'
 
-/** A picture pasted, dropped or picked for the question: uploaded at once, sent with Start. */
-interface Pic { lid: string; name: string; preview: string; progress: number; upload?: Upload; error?: string; abort?: () => void }
+/** A picture or a file (PDF, Word, Excel, text…) pasted, dropped or picked for the question:
+ *  uploaded at once, sent with Start. A file's text joins the material on the server. */
+interface Pic { lid: string; name: string; preview: string; progress: number; upload?: Upload; error?: string; abort?: () => void; doc?: boolean }
 let picSeq = 0
 const PICS_MAX = 8
 const isPicture = (f: File) => f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|hei[cf])$/i.test(f.name)
@@ -437,30 +438,37 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
     setPicks(l => l.some(p => p.app === it.app && p.id === it.id) ? l.filter(p => !(p.app === it.app && p.id === it.id)) : [...l, { app: it.app, id: it.id, title: it.title, subtitle: it.subtitle, url: it.url, attachable: it.attachable }])
   }
   const addPics = async (files: File[]) => {
-    const ok = files.filter(isPicture)
-    if (ok.length < files.length) toast('Panels take pictures here; add documents from your apps', 'err')
-    const room = PICS_MAX - pics.length
-    if (ok.length > room) toast(`At most ${PICS_MAX} pictures per panel`, 'err')
-    for (const raw of ok.slice(0, Math.max(0, room))) {
+    const isDoc = (f: File) => !isPicture(f) && DOC_RE.test(f.name)
+    const ok = files.filter(f => isPicture(f) || isDoc(f))
+    if (ok.length < files.length) toast('Pictures, PDFs, Office and text files can be added', 'err')
+    const big = ok.filter(f => isDoc(f) && f.size > MAX_BYTES)
+    if (big.length) toast(`${big[0].name} is larger than ${MAX_BYTES >> 20} MB`, 'err')
+    const usable = ok.filter(f => !big.includes(f))
+    const picRoom = PICS_MAX - pics.filter(p => !p.doc).length, docRoom = PICS_MAX - pics.filter(p => p.doc).length
+    const pictures = usable.filter(isPicture), docs = usable.filter(isDoc)
+    if (pictures.length > picRoom) toast(`At most ${PICS_MAX} pictures per panel`, 'err')
+    if (docs.length > docRoom) toast(`At most ${PICS_MAX} files per panel`, 'err')
+    for (const raw of [...pictures.slice(0, Math.max(0, picRoom)), ...docs.slice(0, Math.max(0, docRoom))]) {
       const lid = 'p' + ++picSeq
-      const named = raw.name && raw.name !== 'image.png' ? raw : new File([raw], `pasted-${Date.now()}-${picSeq}.${(raw.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: raw.type })
-      setPics(l => [...l, { lid, name: named.name, preview: URL.createObjectURL(named), progress: 0 }])
-      const file = await shrink(named)
+      const doc = isDoc(raw)
+      const named = doc || (raw.name && raw.name !== 'image.png') ? raw : new File([raw], `pasted-${Date.now()}-${picSeq}.${(raw.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: raw.type })
+      setPics(l => [...l, { lid, name: named.name, preview: doc ? '' : URL.createObjectURL(named), progress: 0, doc }])
+      const file = doc ? named : await shrink(named)
       const up = uploadWithProgress<Upload[] | Upload>(`${V1}/uploads`, 'file', [file], p => setPics(l => l.map(x => x.lid === lid ? { ...x, progress: p } : x)))
       setPics(l => l.map(x => x.lid === lid ? { ...x, abort: up.abort } : x))
       up.promise.then(r => {
         const u = Array.isArray(r) ? r[0] : r
         setPics(l => l.map(x => x.lid === lid ? { ...x, upload: u, progress: 1, abort: undefined } : x))
-      }).catch(e => setPics(l => l.map(x => x.lid === lid ? { ...x, error: errMsg(e), abort: undefined } : x)))
+      }).catch(e => { setPics(l => l.map(x => x.lid === lid ? { ...x, error: errMsg(e), abort: undefined } : x)); if (doc) toast(errMsg(e), 'err') })
     }
   }
   const removePic = (p: Pic) => {
     p.abort?.()
     if (p.upload) api.del(`${V1}/uploads/${p.upload.id}`).catch(() => {})
-    URL.revokeObjectURL(p.preview)
+    if (p.preview.startsWith('blob:')) URL.revokeObjectURL(p.preview)
     setPics(l => l.filter(x => x.lid !== p.lid))
   }
-  // a picture pasted into either box joins the question; text pastes as usual
+  // a picture or file pasted into either box joins the question; text pastes as usual
   const pasted = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(e.clipboardData.items).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter((f): f is File => !!f)
     if (!files.length) return
@@ -524,15 +532,15 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
             onDrop={e => { if (!hasFiles(e)) return; e.preventDefault(); setDragging(false); void addPics(Array.from(e.dataTransfer.files)) }}>
             <div className="row wrap">
               <button type="button" className="btn sm" onClick={() => setPicking('button')}><Icon name="grid" size={13} />Add from your apps</button>
-              <button type="button" className="btn sm" onClick={() => picInput.current?.click()} disabled={pics.length >= PICS_MAX}><Icon name="image" size={13} />Add pictures</button>
-              <input ref={picInput} type="file" accept="image/*" multiple hidden onChange={e => { void addPics(Array.from(e.target.files || [])); e.target.value = '' }} />
-              <span className="muted xsmall">A note, a task… — type <kbd>@</kbd>, or paste a picture in a box above</span>
+              <button type="button" className="btn sm" onClick={() => picInput.current?.click()} disabled={pics.length >= 2 * PICS_MAX} title="Pictures, PDFs, Word, Excel, PowerPoint or text files: every participant gets them"><Icon name="paperclip" size={13} />Add files</button>
+              <input ref={picInput} type="file" accept={'image/*,' + DOC_TYPES} multiple hidden onChange={e => { void addPics(Array.from(e.target.files || [])); e.target.value = '' }} />
+              <span className="muted xsmall">A note, a task… — type <kbd>@</kbd>, or paste or drop a picture or file</span>
             </div>
             <PickedChips items={picks} onRemove={it => setPicks(l => l.filter(p => !(p.app === it.app && p.id === it.id)))} />
             {pics.length > 0 && <div className="att-row pn-pics">
               {pics.map(p => (
-                <div key={p.lid} className={`att ${p.error ? 'err' : ''}`} title={p.error || p.name}>
-                  <img src={p.preview} alt={p.name} />
+                <div key={p.lid} className={`att ${p.doc ? 'pn-doc' : ''} ${p.error ? 'err' : ''}`} title={p.error || p.name}>
+                  {p.doc ? <span className="pn-doc-name"><Icon name="file" size={16} /><span>{p.name}</span></span> : <img src={p.preview} alt={p.name} />}
                   {!p.upload && !p.error && <div className="att-progress"><span style={{ height: `${Math.round((1 - p.progress) * 100)}%` }} /><Spinner size={16} /></div>}
                   {p.error && <div className="att-error"><Icon name="alert" size={16} /></div>}
                   <button type="button" className="att-x" aria-label={`Remove ${p.name}`} onClick={() => removePic(p)}><Icon name="x" size={12} /></button>

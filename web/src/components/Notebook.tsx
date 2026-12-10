@@ -249,7 +249,7 @@ function PocketDialog({ nbId, app: first, onClose, onAdded }: { nbId: number; ap
         {items === null ? <Loading /> : error ? <p className="callout error" role="alert">{error}</p>
           : items.length === 0 ? <p className="muted small center" style={{ padding: 18 }}>{dq ? 'Nothing found.' : 'Type to search.'}</p>
           : items.map(it => (
-            <label key={key(it)} className={`nb-pick ${it.attachable ? '' : 'off'}`} title={it.attachable ? undefined : 'Only notes, documents and text files can be added'}>
+            <label key={key(it)} className={`nb-pick ${it.attachable ? '' : 'off'}`} title={it.attachable ? undefined : 'Only notes, documents and files with text (PDF, Office, text) can be added'}>
               <input type="checkbox" disabled={!it.attachable} checked={picked.has(key(it))} onChange={() => toggle(it)} />
               <span className="grow" style={{ minWidth: 0 }}><span className="ellipsis nb-pick-title">{it.title}</span>{it.subtitle && <span className="ellipsis muted xsmall">{it.subtitle}</span>}</span>
             </label>
