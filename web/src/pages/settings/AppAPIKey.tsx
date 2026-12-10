@@ -44,12 +44,13 @@ const TIP: Record<ProviderID, string> = {
 const ENGINE: Record<ProviderID, string> = { anthropic: 'Claude', openai: 'Codex/GPT', gemini: 'Gemini' }
 
 /** Settings → App defaults → "API keys for apps": why, the steps to get a key from each provider, and where to paste it. */
-export function AppAPIKeySection() {
+export function AppAPIKeySection({ appModel }: { appModel?: string }) {
   const [view, setView] = useState<KeysView | null>(null)
   const [tab, setTab] = useState<ProviderID | null>(null)
   const [err, setErr] = useState('')
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { api.get<KeysView>(`${V1}/settings/app-api-key`).then(setView).catch(e => setErr(errMsg(e))) }, [])
+  // again when the default model for apps (below) changes: what it runs as is shown here
+  useEffect(() => { api.get<KeysView>(`${V1}/settings/app-api-key`).then(setView).catch(e => setErr(errMsg(e))) }, [appModel])
   // apps link here (…/settings/app-defaults#api-key) when something needs a key
   useEffect(() => { if (view && window.location.hash === '#api-key') ref.current?.scrollIntoView({ block: 'start' }) }, [view])
 
@@ -64,8 +65,8 @@ export function AppAPIKeySection() {
         <div className="stack">
           {view && (saved.length ? (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <span className="badge ok">Apps run on {view.runs_on || saved.map(p => p.name).join(', ')}</span>
-              <span className="muted small">Apps use your key{saved.length > 1 ? 's' : ''} for everything they ask, including buttons you press.</span>
+              <span className="badge ok">Default model for apps runs as {view.runs_on || saved.map(p => p.name).join(', ')}</span>
+              <span className="muted small">That is your <a href="#app-model" onClick={e => { e.preventDefault(); document.getElementById('app-model')?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }}>Default model for apps</a> below; change it there (Sonnet costs about half of Opus). Apps use your key{saved.length > 1 ? 's' : ''} for everything they ask, including buttons you press.</span>
             </div>
           ) : (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -75,7 +76,7 @@ export function AppAPIKeySection() {
           ))}
           {saved.length > 0 && (
             <p className="muted small" style={{ margin: 0 }}>
-              Which key answers: an app's model decides. Claude models use the Anthropic key, Codex/GPT models the OpenAI key, Gemini models the Google key. When that one has no key, the preferred key answers with its default model.
+              Which key answers: an app's model decides. Claude models use the Anthropic key, Codex/GPT models the OpenAI key, Gemini models the Google key. When that one has no key, the preferred key answers with its stand-in model.
             </p>
           )}
           {view && saved.length > 1 && (
@@ -83,7 +84,7 @@ export function AppAPIKeySection() {
               <select value={view.preferred} onChange={async e => {
                 try { setView(await api.patch<KeysView>(`${V1}/settings/app-api-key`, { preferred: e.target.value })) } catch (x) { setErr(errMsg(x)) }
               }}>
-                {saved.map(p => <option key={p.id} value={p.id}>{p.name} · {p.model}</option>)}
+                {saved.map(p => <option key={p.id} value={p.id}>{p.name} · stand-in {p.model}</option>)}
               </select>
             </Field>
           )}
@@ -150,7 +151,7 @@ function ProviderPanel({ p, onView }: { p: ProviderView; onView: (v: KeysView) =
       {err && <p className="small" style={{ margin: 0, color: 'var(--danger)' }}>{err}</p>}
 
       {p.set && p.models.length > 0 && (
-        <Field label="Default model on this key" help={`${ENGINE[p.id]} models an app picks run as themselves; this one answers apps whose model has no key of its own.`}>
+        <Field label="Stand-in model on this key" help={`Only used when an app asks for a model from a provider you have no key for (say, a ${p.id === 'openai' ? 'Claude' : 'Codex/GPT'} model). ${ENGINE[p.id]} models, like your default for apps when it is one, run as themselves.`}>
           <select value={p.model} onChange={e => pickModel(e.target.value)}>
             {p.models.map(m => <option key={m} value={m}>{m}</option>)}
           </select>

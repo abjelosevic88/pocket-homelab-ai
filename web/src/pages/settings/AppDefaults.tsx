@@ -87,7 +87,8 @@ export function AppDefaultsTab() {
   const current = value ? models.find(m => m.id === value)?.name || value : catalog?.claude_default_name
   return (
     <div className="stack loose">
-      <AppAPIKeySection />
+      <AppAPIKeySection appModel={value} />
+      <div id="app-model" />
       <Section title="Connected apps" sub="Your default for text generation in connected apps: Ask AI in Flows, Money, Day, Travel, Bookshelf and more. Claude unless you pick another engine.">
         <div className="stack">
           <div className="field">
