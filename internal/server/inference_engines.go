@@ -13,17 +13,19 @@ import (
 )
 
 // Text generation for apps runs on Claude Code by default, and on any other
-// permitted engine Pocket AI has (Codex, Gemini CLI, OpenCode, Qwen) when the
-// person or the app picks one of its models. Antigravity is excluded because
-// Google's Antigravity Terms of Service prohibit repurposing its harness as an
-// inference backend. Claude models keep their plain ids ("sonnet"); another
+// permitted engine Pocket AI has (Codex, OpenCode, Qwen) when the person or
+// the app picks one of its models. Antigravity is excluded because Google's
+// Antigravity Terms of Service prohibit repurposing its harness as an
+// inference backend, and the Gemini CLI likewise (its Google sign-in is for
+// the person's own coding use); Gemini models reach apps only on a Gemini API
+// key (app_api_key.go). Claude models keep their plain ids ("sonnet"); another
 // engine's carry it in front ("codex/gpt-5.5", "opencode/openrouter/…"), so
 // apps that already store a model id and show the model list need no change to
 // offer them.
 
 // appEngineAllowed reports whether provider may back app text generation / Ask.
 func appEngineAllowed(provider string) bool {
-	return provider != "antigravity"
+	return provider != "antigravity" && provider != "gemini"
 }
 
 // splitEngineModel tells an app model id's engine and the id the engine

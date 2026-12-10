@@ -137,6 +137,9 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	if body.Model != "" {
 		model = body.Model
 	}
+	if p, _ := splitEngineModel(model); !appEngineAllowed(p) {
+		model = claudeDefaultModel(st) // an engine apps may not use (no API key for it): Claude instead
+	}
 	var selected *inferenceModel
 	for i := range models {
 		if models[i].ID == model {

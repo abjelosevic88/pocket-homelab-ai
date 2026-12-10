@@ -106,7 +106,7 @@ for line in sys.stdin:
 		{ID: "claude", Name: "Claude Code", Available: true},
 		{ID: "codex", Name: "Codex", Available: true, Models: []agent.Model{{ID: "gpt-5.5", Name: "GPT-5.5", Efforts: []string{"low", "medium", "high"}}}},
 		{ID: "antigravity", Name: "Antigravity CLI", Available: true, Models: []agent.Model{{ID: "gemini-4-neon", Name: "Gemini 4 Neon"}}},
-		{ID: "gemini", Name: "Gemini CLI", Available: false, Models: []agent.Model{{ID: "gemini-3-pro", Name: "Gemini 3 Pro"}}},
+		{ID: "gemini", Name: "Gemini CLI", Available: true, Models: []agent.Model{{ID: "gemini-3-pro", Name: "Gemini 3 Pro"}}},
 	}
 	s.provAt = time.Now()
 	s.provBins = s.cliTargets()
@@ -132,11 +132,10 @@ for line in sys.stdin:
 	ask(flows, `{"prompt":"hi"}`, `"text":"from claude"`)
 	// the app names another engine's model for one request
 	ask(flows, `{"prompt":"hi","model":"codex/gpt-5.5"}`, `"text":"from codex gpt-5.5 medium","model":"pocket-ai/codex/gpt-5.5"`)
-	// an engine that is not installed (or Antigravity, excluded by ToS) is not offered
+	// Antigravity and the Gemini CLI are never offered (their sign-ins are for
+	// the person's own use): a request naming one runs on Claude instead
 	for _, m := range []string{"gemini/gemini-3-pro", "antigravity/gemini-4-neon"} {
-		if code, body := flows.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"hi","model":"`+m+`"}`)); code != 400 {
-			t.Fatalf("disallowed engine %s: %d %s", m, code, body)
-		}
+		ask(flows, `{"prompt":"hi","model":"`+m+`"}`, `"text":"from claude"`)
 	}
 
 	// the apps that asked are offered a default of their own
