@@ -551,8 +551,9 @@ func (s *Server) inferViaAPI(w http.ResponseWriter, r *http.Request, uid int64, 
 	}
 	s.noteAPIUse(r.Context(), uid, p, ti, "")
 	if body.JSON {
-		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(text), "```json"), "```"), "```"))
-		if !json.Valid([]byte(text)) {
+		var ok bool
+		if text, ok = jsonReply(text); !ok {
+			s.log.Warn("app inference (API key): no JSON in the answer", "app", slug, "model", id, "answer", oneLine(text, 300))
 			writeErr(w, 502, p.Name+" returned invalid JSON")
 			return
 		}
