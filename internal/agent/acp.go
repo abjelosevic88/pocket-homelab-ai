@@ -232,7 +232,7 @@ type ACPSignInError struct {
 
 func (e *ACPSignInError) Error() string {
 	if e.Agent.Logins { // its logins, here and on machines, are on the Machines page
-		return e.Agent.Name + " is not signed in on this login (" + oneLine(e.Why, 200) + "). Sign it in, or copy a sign-in to it, in Settings → Machines."
+		return e.Agent.Name + " is not signed in on this login (" + oneLine(e.Why, 200) + "). Sign it in under Settings → Machines."
 	}
 	return e.Agent.Name + " is not signed in (" + oneLine(e.Why, 200) + "). Set it up in Settings → Agents → " + e.Agent.Name + "."
 }

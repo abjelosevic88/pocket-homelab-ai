@@ -67,8 +67,31 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "AI settings")
 		return
 	}
+	slug := ""
+	if in.App != nil {
+		slug = in.App.Slug
+	}
+	hasKey := false
+	if r.Method == http.MethodPost {
+		// an API key runs everything; without one, what runs by itself waits
+		// for a key (app_api_key.go)
+		if keys := s.apiKeys(r.Context(), u.ID); len(keys) > 0 {
+			s.inferViaAPI(w, r, u.ID, st, slug, keys, &body)
+			return
+		}
+		if body.Background {
+			s.writeAPIKeyRequired(w)
+			return
+		}
+	} else {
+		hasKey = s.hasAPIKey(r.Context(), u.ID)
+	}
 	home, err := s.inferenceHome(r.Context(), u, st)
 	if err != nil {
+		if hasKey { // no Claude Code login for apps, but the key runs them
+			s.writeInferenceCatalog(w, appDefaultModel(st), s.apiKeyModels(r.Context(), u.ID, nil), true)
+			return
+		}
 		writeErr(w, 403, err.Error())
 		return
 	}
@@ -86,19 +109,18 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	cwd, _ = filepath.Abs(cwd)
 	model := appDefaultModel(st)
 	models, err := s.inferenceModels(r.Context(), fmt.Sprintf("%d:%s", u.ID, home), home, cwd)
+	if err != nil && hasKey {
+		models, err = nil, nil
+	}
 	if err != nil {
 		writeErr(w, 503, "Could not load models from your Claude account; try again shortly")
 		return
 	}
 	if r.Method == http.MethodGet {
-		out := core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}
-		for _, m := range models {
-			out.Models = append(out.Models, m.InferenceModel)
-			if m.ID == model {
-				out.DefaultName = m.Name
-			}
+		if hasKey {
+			models = append(models, s.apiKeyModels(r.Context(), u.ID, models)...)
 		}
-		writeJSON(w, 200, out)
+		s.writeInferenceCatalog(w, model, models, hasKey)
 		return
 	}
 	if body.Model != "" {
@@ -147,6 +169,24 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, core.InferenceReply{Text: text, Model: "pocket-ai/" + model, InputTokens: int(usage.InputTokens), OutputTokens: int(usage.OutputTokens)})
 }
 
+// writeInferenceCatalog answers GET /inference/models. APIKey: the person
+// has an API key here (Anthropic, OpenAI or Gemini), so what an app does by itself can run; without one
+// such requests are refused with code api_key_required (app_api_key.go).
+func (s *Server) writeInferenceCatalog(w http.ResponseWriter, model string, models []inferenceModel, hasKey bool) {
+	out := struct {
+		core.InferenceModels
+		APIKey   bool   `json:"api_key"`
+		SetupURL string `json:"setup_url"`
+	}{InferenceModels: core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}, APIKey: hasKey, SetupURL: s.apiKeySetupURL()}
+	for _, m := range models {
+		out.Models = append(out.Models, m.InferenceModel)
+		if m.ID == model {
+			out.DefaultName = m.Name
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
 // inferenceRequest is core.InferenceRequest with optional pictures: an app
 // may send up to four (JPEG, PNG, WebP or GIF, base64, 5 MB each) for the
 // model to look at with the prompt — a photo of a piece of clothing, a
@@ -188,7 +228,23 @@ func (b *inferenceRequest) checkImages() string {
 
 type inferenceModel struct {
 	core.InferenceModel
-	efforts []string
+	efforts  []string
+	provider string // claude, or the engine an API key's model belongs to
+	model    string // the id the engine itself knows it by
+}
+
+// splitEngineModel: "codex/gpt-5" → codex, gpt-5; a plain id is Claude's.
+func splitEngineModel(id string) (provider, model string) {
+	if p, m, ok := strings.Cut(id, "/"); ok && m != "" && agent.KnownProvider(p) {
+		return p, m
+	}
+	return "claude", id
+}
+
+// appModelFor is the model an app gets when it does not name one. This line
+// has no per-app defaults, so it is the person's default for all apps.
+func appModelFor(st store.Settings, _ string) string {
+	return appDefaultModel(st)
 }
 
 type inferenceModelEntry struct {
@@ -212,7 +268,7 @@ func (s *Server) inferenceModels(ctx context.Context, key, home, cwd string) ([]
 	for _, m := range provider.Models {
 		// "default" is represented by the explicit follow-Pocket-AI option.
 		if m.ID != "default" && m.ID != "" && core.ValidInferenceModel(m.ID) {
-			models = append(models, inferenceModel{InferenceModel: core.InferenceModel{ID: m.ID, Name: m.Name, Description: m.Description}, efforts: m.Efforts})
+			models = append(models, inferenceModel{InferenceModel: core.InferenceModel{ID: m.ID, Name: m.Name, Description: m.Description}, efforts: m.Efforts, provider: "claude", model: m.ID})
 		}
 	}
 	if !provider.Available || len(models) == 0 {

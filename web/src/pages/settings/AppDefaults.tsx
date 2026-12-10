@@ -6,6 +6,7 @@ import { Select } from '../../components/Select'
 import { accountName, accountNote } from '../../components/AgentPicker'
 import { Loading } from '../../components/ui'
 import { Section, useSaveSettings } from './common'
+import { AppAPIKeySection } from './AppAPIKey'
 
 interface ModelCatalog {
   models: { id: string; name: string; description?: string }[]
@@ -68,6 +69,7 @@ export function AppDefaultsTab() {
   const current = value ? models.find(m => m.id === value)?.name || value : catalog?.claude_default_name
   return (
     <div className="stack loose">
+      <AppAPIKeySection />
       <Section title="Connected apps" sub="Your default for text generation in Travel, Money, Day, and Bookshelf.">
         <div className="stack">
           <div className="field">
