@@ -43,7 +43,15 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 24<<20)
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil || strings.TrimSpace(body.Prompt) == "" || len(body.Prompt)+len(body.System) > 300000 {
+		if err := dec.Decode(&body); err != nil {
+			writeErr(w, 400, inferenceDecodeError(err))
+			return
+		}
+		if strings.TrimSpace(body.Prompt) == "" {
+			writeErr(w, 400, "provide a prompt")
+			return
+		}
+		if len(body.Prompt)+len(body.System) > 300000 {
 			writeErr(w, 400, "provide a prompt and system instructions totaling at most 300,000 bytes")
 			return
 		}
@@ -441,4 +449,19 @@ func inferenceEffort(preferred string, supported []string) string {
 		return "medium"
 	}
 	return ""
+}
+
+// inferenceDecodeError says why a request could not be read. A field this
+// Pocket AI does not know means the app is newer than it (an older Pocket AI
+// answered every unreadable request "at most 300,000 bytes", which sent
+// people looking at their prompt size; Pocket Flows GitHub issue #2).
+func inferenceDecodeError(err error) string {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return "the request is larger than 24 MB"
+	}
+	if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		return "this Pocket AI does not know the field " + field + " the app sent; the app is newer than Pocket AI, so update Pocket AI"
+	}
+	return "the request is not valid JSON: " + err.Error()
 }

@@ -93,6 +93,18 @@ for line in sys.stdin:
 		}
 	}
 
+	// an unreadable request says why, not that it is too long (Flows issue #2)
+	for req, want := range map[string]string{
+		`{"prompt":"x","from_the_future":true}`: `does not know the field \"from_the_future\"`,
+		`{"prompt":`:                            "not valid JSON",
+		`{"prompt":" "}`:                        "provide a prompt",
+	} {
+		code, body = c.do("POST", "/api/v1/inference", "application/json", []byte(req))
+		if code != 400 || !strings.Contains(string(body), want) || strings.Contains(string(body), "300,000") {
+			t.Fatalf("bad request %s: %d %s", req, code, body)
+		}
+	}
+
 	code, body = c.do("GET", "/api/v1/inference/models", "", nil)
 	var catalog core.InferenceModels
 	if err := json.Unmarshal(body, &catalog); err != nil || code != 200 || len(catalog.Models) != 3 || catalog.DefaultModel != "sonnet" || catalog.DefaultName != "Test Sonnet" {
