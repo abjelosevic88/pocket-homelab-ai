@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/abjelosevic88/pocket-homelab-ai/internal/sessionfile"
 	"os"
 	"path/filepath"
 	"strings"
@@ -446,5 +448,69 @@ func TestCheckpointMatchesPocketCommands(t *testing.T) {
 		if SamePrompt(Item{Text: c.sent}, Item{Text: c.shown}) {
 			t.Fatalf("%q taken for %q", c.shown, c.sent)
 		}
+	}
+}
+
+// A session file on another machine is cut from the lines of it that can be
+// a person's message (sessionfile.Prompts there): at the same byte RewindClaude
+// cuts a file that is here, for every message rewound to.
+func TestClaudeRewindOffsetCutsWhereRewindClaudeDoes(t *testing.T) {
+	home := t.TempDir()
+	sid := "original"
+	path := filepath.Join(home, "projects", "-tmp", sid+".jsonl")
+	records := []map[string]any{
+		{"type": "user", "uuid": "one", "message": map[string]any{"content": "first"}},
+		{"type": "assistant", "uuid": "r1", "message": map[string]any{"content": []map[string]any{{"type": "tool_use", "id": "tu", "name": "Bash", "input": map[string]any{}}}}},
+		{"type": "user", "uuid": "t1", "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": "tu", "content": strings.Repeat("output ", 2000)}}}},
+		{"type": "attachment", "uuid": "q1", "attachment": map[string]any{"type": "queued_command", "prompt": "sent meanwhile"}},
+		{"type": "attachment", "uuid": "f1", "attachment": map[string]any{"type": "file", "content": "a file"}},
+		{"type": "assistant", "uuid": "r2", "message": map[string]any{"stop_reason": "end_turn", "content": []map[string]any{{"type": "text", "text": "REPLY"}}}},
+		{"type": "user", "uuid": "sum", "isCompactSummary": true, "message": map[string]any{"content": "summary of the above"}},
+		{"type": "user", "uuid": "meta", "isMeta": true, "message": map[string]any{"content": "from another session"}},
+		{"type": "user", "uuid": "three", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "third\nNo saved preferences are currently enabled."}}}},
+		{"type": "assistant", "uuid": "r3", "message": map[string]any{"stop_reason": "end_turn", "content": []map[string]any{{"type": "text", "text": "LATER"}}}},
+	}
+	var original strings.Builder
+	for _, row := range records {
+		row["sessionId"] = sid
+		data, _ := json.Marshal(row)
+		original.Write(data)
+		original.WriteByte('\n')
+	}
+	writeFile(t, path, original.String())
+	var listed bytes.Buffer
+	if err := sessionfile.Prompts(strings.NewReader(original.String()), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if listed.Len() > original.Len()/2 {
+		t.Fatalf("the list is %d of the file's %d bytes: tool output went along", listed.Len(), original.Len())
+	}
+	lines, end, err := sessionfile.ReadPrompts(&listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := []Item{{Key: "p1", Kind: "user", Text: "first"}, {Key: "p2", Kind: "user", Text: "sent meanwhile"}, {Key: "p3", Kind: "user", Text: "third"}, {Key: "p4", Kind: "user", Text: "never reached the agent"}}
+	for n := 1; n <= len(visible); n++ {
+		limit, err := ClaudeRewindOffset(lines, end, visible[:n])
+		id, copyPath, hereErr := RewindClaude(home, sid, visible[:n])
+		if err != nil || hereErr != nil {
+			t.Fatalf("message %d: %v, here %v", n, err, hereErr)
+		}
+		if (limit == 0) != (id == "") {
+			t.Fatalf("message %d: cut at %d there, session %q here", n, limit, id)
+		}
+		if id == "" {
+			continue
+		}
+		var there bytes.Buffer
+		if err := sessionfile.CopyPrefix(strings.NewReader(original.String()), &there, limit, id); err != nil {
+			t.Fatal(err)
+		}
+		if here, _ := os.ReadFile(copyPath); !bytes.Equal(here, there.Bytes()) || there.Len() == 0 {
+			t.Fatalf("message %d: the copies differ (%d bytes there, %d here)", n, there.Len(), len(here))
+		}
+	}
+	if _, err := ClaudeRewindOffset(lines, end, []Item{{Key: "x", Kind: "user", Text: "something else"}, {Key: "y", Kind: "user", Text: "third"}}); err == nil {
+		t.Fatal("a history that does not match was cut")
 	}
 }

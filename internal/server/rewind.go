@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
+	"github.com/abjelosevic88/pocket-homelab-ai/internal/sessionfile"
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/store"
 	"github.com/google/uuid"
 )
@@ -216,16 +218,70 @@ func (s *Server) writeRewindUpload(ctx context.Context, t *store.Thread, name, m
 	return uploadOut{Upload: up, URL: "/api/v1/uploads/" + id}, nil
 }
 
+// errCutHere: pocket-hold on the machine could not do its part of a rewind
+// (it is not there, or it did not answer whole): the file is copied here.
+var errCutHere = errors.New("the machine did not cut the session")
+
+// rewindClaudeThere makes the cut copy of a Claude session on the machine it
+// lives on, without the file crossing the connection (megabytes, twice, took
+// a rewind there a quarter of a minute): pocket-hold (bin) lists the lines
+// that can be a person's message, the cut is worked out here from them, and
+// pocket-hold writes the copy next to the original. errCutHere: do it the
+// other way.
+func (s *Server) rewindClaudeThere(ctx context.Context, h *store.Host, rm *agent.Remote, bin string, t *store.Thread, users []agent.Item) (string, error) {
+	out, errOut, err := rm.Run(agent.Repeatable(ctx), 2*time.Minute, inLogin("claude", t.HostHome, `for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do [ -f "$f" ] && { printf '%s\n' "$f"; exec "$2" claude-prompts "$f"; }; done; exit 3`), t.ProviderSessionID, bin)
+	if code := exitCode(err); code == 3 {
+		return "", fmt.Errorf("the session file is not on %s", h.Name)
+	} else if err != nil {
+		return "", fmt.Errorf("%w: %s", errCutHere, sshError(errOut, err))
+	}
+	src, list, _ := strings.Cut(out, "\n")
+	if !strings.HasPrefix(src, "/") {
+		return "", fmt.Errorf("%w: it answered %.80q", errCutHere, src)
+	}
+	lines, end, err := sessionfile.ReadPrompts(strings.NewReader(list))
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", errCutHere, err)
+	}
+	limit, err := agent.ClaudeRewindOffset(lines, end, users)
+	if err != nil || limit == 0 {
+		return "", err // 0: no earlier context, a fresh session
+	}
+	sid := uuid.NewString()
+	if _, errOut, err := rm.Run(ctx, time.Minute, `exec "$1" claude-cut "$2" "$3" "$4"`, bin, src, fmt.Sprint(limit), sid); err != nil {
+		return "", fmt.Errorf("could not write the copy on %s: %s", h.Name, sshError(errOut, err))
+	}
+	return sid, nil
+}
+
+// exitCode is the code a command on another machine ended with (over the
+// link or ssh), -1 when it did not end by itself.
+func exitCode(err error) int {
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+	return -1
+}
+
 // rewindRemoteClaude makes the cut copy of a Claude session that lives on
-// another machine: the file comes here over ssh, RewindClaude cuts it in a
-// scratch folder, and the copy goes back next to the original. "" when the
-// copy starts with no earlier context (a fresh session).
+// another machine, there when pocket-hold is (rewindClaudeThere). Else the
+// file comes here over ssh, RewindClaude cuts it in a scratch folder, and
+// the copy goes back next to the original. "" when the copy starts with no
+// earlier context (a fresh session).
 func (s *Server) rewindRemoteClaude(ctx context.Context, t *store.Thread, users []agent.Item) (string, error) {
 	h, err := s.host(ctx, t.HostID)
 	if err != nil || h == nil {
 		return "", fmt.Errorf("the server this conversation runs on is gone")
 	}
 	rm := remoteOf(h)
+	if bin := s.rt.holder(ctx, h); bin != "" {
+		sid, err := s.rewindClaudeThere(ctx, h, rm, bin, t, users)
+		if !errors.Is(err, errCutHere) {
+			return sid, err
+		}
+		s.log.Warn("rewind: the session file is copied here and back", "machine", h.Name, "err", err)
+	}
 	out, errOut, err := rm.Run(agent.Repeatable(ctx), 30*time.Second, inLogin("claude", t.HostHome, `for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do [ -f "$f" ] && { printf '%s\n' "$f"; exit 0; }; done; exit 3`), t.ProviderSessionID)
 	src := strings.TrimSpace(out)
 	if err != nil || src == "" {

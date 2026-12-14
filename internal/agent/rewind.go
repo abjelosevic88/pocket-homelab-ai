@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/abjelosevic88/pocket-homelab-ai/internal/sessionfile"
 	"github.com/google/uuid"
 )
 
@@ -235,6 +235,29 @@ func RewindClaude(home, sessionID string, visible []Item) (id, path string, err 
 	return copyClaudeSession(f, src, offsets[index])
 }
 
+// ClaudeRewindOffset is RewindClaude's cut for a session file that is not
+// here: lines are the lines of it that can be a person's message and end its
+// size (sessionfile.Prompts, run where the file is). It answers how many
+// bytes of the file the rewound session keeps, 0 when it starts fresh.
+func ClaudeRewindOffset(lines []sessionfile.Line, end int64, visible []Item) (int64, error) {
+	var native []Item
+	var offsets []int64
+	log := &ClaudeLog{}
+	for _, l := range lines {
+		for _, op := range log.Feed(l.Data) {
+			if op.Item != nil && op.Item.Kind == "user" {
+				native = append(native, *op.Item)
+				offsets = append(offsets, l.Offset)
+			}
+		}
+	}
+	index, err := promptCheckpoint(native, visible, nil)
+	if err != nil || index == 0 {
+		return 0, err
+	}
+	return append(offsets, end)[index], nil
+}
+
 // ForkClaude freezes the log now, rather than deferring --fork-session until
 // the first prompt (which would include later changes to the original).
 func ForkClaude(home, sessionID string) (string, string, error) {
@@ -273,25 +296,8 @@ func copyClaudeSession(f *os.File, src string, limit int64) (id, path string, er
 	if _, err = f.Seek(0, 0); err != nil {
 		return "", path, err
 	}
-	sc := bufio.NewScanner(io.LimitReader(f, limit))
-	sc.Buffer(make([]byte, 64<<10), 64<<20)
-	for sc.Scan() {
-		line := sc.Bytes()
-		var row map[string]json.RawMessage
-		if err = json.Unmarshal(line, &row); err != nil {
-			return "", path, err
-		}
-		// Keep message UUIDs and parent links intact for resume and embedded images.
-		row["sessionId"], _ = json.Marshal(id)
-		var data []byte
-		if data, err = json.Marshal(row); err != nil {
-			return "", path, err
-		}
-		if _, err = out.Write(append(data, '\n')); err != nil {
-			return "", path, err
-		}
-	}
-	if err = sc.Err(); err != nil {
+	// Keep message UUIDs and parent links intact for resume and embedded images.
+	if err = sessionfile.CopyPrefix(f, out, limit, id); err != nil {
 		return "", path, err
 	}
 	if err = out.Close(); err != nil {
