@@ -259,7 +259,7 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
   const hostAcp = useHostAcpModels(onHost, ACP_IDS.filter(hostHas), id => id === pid ? value.host_home || '' : '')
   const providers = useMemo(() => serverProviders.map(x => {
     const m = hostAcp[x.id]
-    return m ? { ...x, models: m.models, default_model: m.default_model, modes: m.modes.length ? m.modes : x.modes, default_mode: m.default_mode || x.default_mode } : x
+    return m ? { ...x, models: m.models, default_model: m.default_model, efforts: m.efforts || [], default_effort: m.default_effort || '', modes: m.modes.length ? m.modes : x.modes, default_mode: m.default_mode || x.default_mode } : x
   }), [serverProviders, hostAcp])
   const p = providers.find(x => x.id === pid)
   const accts = allowDefault || noAccount || host ? [] : accountOptions(accounts, pid, value.account_id || 0)
@@ -277,6 +277,7 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
   const efforts = effortOptions(p, value.model, allowDefault)
   // a machine's ACP agent left on its own default: show which model that is there
   const shownModel = value.model || (hostAcp[pid] ? hostAcp[pid]!.default_model : '')
+  const shownEffort = value.effort || (isAcp(pid) ? p?.default_effort || '' : '')
   const modes = ask ? [] : modeOptions(p, allowDefault)
   const speeds = ask ? [] : speedOptions(p, value.model, allowDefault)
   const size = compact ? 'sm' : ''
@@ -292,7 +293,7 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
       {models.length > 0 && named('Model', <Select size={size} className={cls} label={both ? 'Agent and model' : 'Model'} value={both ? `${pid}:${shownModel}` : shownModel} options={models} onChange={pickModel} width={compact ? 280 : 'trigger'}
         tabs={both} groupIcon={both ? g => { const id = providers.find(x => x.name === g)?.id; return id && <Icon name={id} size={13} className={`prov-glyph ${id}`} /> } : undefined}
         renderValue={compact ? o => <span className="ellipsis"><Icon name={pid} size={14} className={`inline-ico prov-glyph ${pid}`} />{shortLabel(String(o?.label ?? 'Model'))}</span> : undefined} />)}
-      {efforts.length > 0 && named('Effort', <Select size={size} className={cls} label="Effort" value={value.effort} options={efforts} onChange={v => onChange({ effort: v })} width={compact ? 180 : 'trigger'}
+      {efforts.length > 0 && named('Effort', <Select size={size} className={cls} label="Effort" value={allowDefault ? value.effort : shownEffort} options={efforts} onChange={v => onChange({ effort: v })} width={compact ? 180 : 'trigger'}
         renderValue={o => <span className="ellipsis">{compact ? <Icon name="brain" size={12} className="inline-ico" /> : null}{o?.label ?? 'Effort'}</span>} />)}
       {modes.length > 0 && named('Permissions', <Select size={size} className={cls} label="Permissions" value={value.mode} options={modes} onChange={v => onChange({ mode: v })} width={compact ? 300 : 'trigger'}
         renderValue={compact ? o => <span className="ellipsis"><Icon name="shield" size={12} className="inline-ico" />{o?.label ?? 'Mode'}</span> : undefined} />)}

@@ -500,6 +500,7 @@ func probeACPSession(ctx context.Context, ag ACPAgent, o Options, p *Provider) (
 	p.Available = true
 	p.Models, p.DefaultModel = info.models()
 	p.Modes, p.DefaultMode = info.modes()
+	p.Efforts, p.DefaultEffort = info.efforts()
 	if ag.Modes != nil {
 		p.Modes = nil
 		for _, m := range ag.Modes {

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -125,6 +126,21 @@ func (in *acpSessionInfo) modes() (list []Mode, current string) {
 		}
 		current = in.Modes.CurrentModeID
 	}
+	return list, current
+}
+
+// efforts are the agent's thinking levels (the ACP "thought_level" config
+// option: Antigravity's low … xhigh), with the current one; none when it has
+// no such choice.
+func (in *acpSessionInfo) efforts() (list []string, current string) {
+	o := in.option("thought_level")
+	if o == nil {
+		return []string{}, ""
+	}
+	for _, v := range o.Options {
+		list = append(list, v.Value)
+	}
+	current, _ = o.CurrentValue.(string)
 	return list, current
 }
 
@@ -413,6 +429,10 @@ func StartACP(ctx context.Context, ag ACPAgent, o Options, sink Sink) (Session, 
 			s.notice("warn", "Could not switch "+ag.Name+" to model "+o.Model+": "+err.Error())
 		}
 	}
+	// after the model: a model may have levels of its own
+	if err := s.setEffort(ictx, o.Effort); err != nil {
+		s.notice("warn", "Could not set "+ag.Name+"'s thinking level to "+o.Effort+": "+err.Error())
+	}
 	sink.SessionID(s.sessionID)
 	s.watch(ctx)
 	return s, nil
@@ -436,14 +456,43 @@ func (s *acpSession) setMode(ctx context.Context, mode string) error {
 
 func (s *acpSession) setModel(ctx context.Context, model string) error {
 	if o := s.info.option("model"); o != nil {
-		_, err := s.c.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.sessionID, "configId": o.ID, "value": model})
-		return err
+		return s.setConfig(ctx, o.ID, model)
 	}
 	if s.info.Models == nil {
 		return errors.New("it does not let a client choose the model")
 	}
 	_, err := s.c.call(ctx, "session/set_model", map[string]any{"sessionId": s.sessionID, "modelId": model})
 	return err
+}
+
+// setEffort sets the thinking level ("" or the current one: nothing to do).
+// An agent without levels, or a level the model does not have (the thread
+// moved to another agent or model), leaves it on its own: no error.
+func (s *acpSession) setEffort(ctx context.Context, effort string) error {
+	list, cur := s.info.efforts()
+	if effort == "" || effort == cur || !slices.Contains(list, effort) {
+		return nil
+	}
+	return s.setConfig(ctx, s.info.option("thought_level").ID, effort)
+}
+
+// setConfig sets a config option; the answer lists the options as they are
+// now (a model's thinking levels after switching models), kept for the next.
+// Only while the session starts: nothing else reads them then.
+func (s *acpSession) setConfig(ctx context.Context, id, value string) error {
+	res, err := s.c.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.sessionID, "configId": id, "value": value})
+	if err != nil {
+		return err
+	}
+	var r struct {
+		ConfigOptions []acpConfigOption `json:"configOptions"`
+	}
+	if json.Unmarshal(res, &r) == nil && len(r.ConfigOptions) > 0 {
+		s.mu.Lock()
+		s.info.ConfigOptions = r.ConfigOptions
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 func (s *acpSession) notice(level, text string) {
