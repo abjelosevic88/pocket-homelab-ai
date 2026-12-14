@@ -1,5 +1,5 @@
 // Provider / model / effort / mode pickers, fed by GET /providers.
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { planName } from '../lib/format'
@@ -177,6 +177,36 @@ function useHostLogins(host: number, changed: unknown) {
   return list
 }
 
+/** An ACP agent's models on a machine (GET /hosts/{id}/models/{provider}), cached for a few
+ *  minutes per machine, agent and login. This server's provider list is its own probe: an agent
+ *  installed only on the machine (Antigravity) has no models in it. */
+const hostModelCache = new Map<string, { at: number; p: Promise<Provider | null> }>()
+function useHostAcpModels(host: number, ids: ProviderId[], home: (id: ProviderId) => string) {
+  const [got, setGot] = useState<Partial<Record<ProviderId, Provider>>>({})
+  const keys = host ? ids.map(id => `${host}|${id}|${home(id)}`) : []
+  const sig = keys.join(',')
+  useEffect(() => {
+    if (!sig) { setGot({}); return }
+    let live = true
+    for (const key of sig.split(',')) {
+      const [, id, h] = key.split('|') as [string, ProviderId, string]
+      let c = hostModelCache.get(key)
+      if (!c || Date.now() - c.at > 5 * 60e3) {
+        const q = h ? `?home=${encodeURIComponent(h)}` : ''
+        c = { at: Date.now(), p: api.get<Provider>(`${V1}/hosts/${host}/models/${id}${q}`).catch(() => null) }
+        hostModelCache.set(key, c)
+      }
+      c.p.then(p => {
+        if (!p?.available) hostModelCache.delete(key) // not signed in, away: ask again next time
+        if (live) setGot(g => ({ ...g, [id]: p?.available ? p : undefined }))
+      })
+    }
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, sig])
+  return got
+}
+
 /** The logins of one CLI on a machine, the default first. */
 export function machineLoginOptions(list: HostLogin[], pid: ProviderId, current: string): Option<string>[] {
   const all = list.filter(h => h.provider === pid && !h.missing)
@@ -221,9 +251,16 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
   /** the chat has not started: the model menu also lists the other CLI's models */
   switchProvider?: boolean
 }) {
-  const { providers, settings, accounts, hosts } = useApp()
+  const { providers: serverProviders, settings, accounts, hosts } = useApp()
   const hostHas = (id: ProviderId) => !!hosts.find(h => h.id === host)?.info.versions?.[id]
   const pid = (value.provider || settings?.default_provider || 'claude') as ProviderId
+  // on a machine, an ACP agent's models and modes are the ones it has there
+  const onHost = allowDefault || noAccount || ask ? 0 : host
+  const hostAcp = useHostAcpModels(onHost, ACP_IDS.filter(hostHas), id => id === pid ? value.host_home || '' : '')
+  const providers = useMemo(() => serverProviders.map(x => {
+    const m = hostAcp[x.id]
+    return m ? { ...x, models: m.models, default_model: m.default_model, modes: m.modes.length ? m.modes : x.modes, default_mode: m.default_mode || x.default_mode } : x
+  }), [serverProviders, hostAcp])
   const p = providers.find(x => x.id === pid)
   const accts = allowDefault || noAccount || host ? [] : accountOptions(accounts, pid, value.account_id || 0)
   const machineLogins = machineLoginOptions(useHostLogins(allowDefault || noAccount ? 0 : host, accounts), pid, value.host_home || '')
@@ -238,6 +275,8 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
     onChange({ provider: np, ...defaultsFor(providers.find(x => x.id === np), settings), ...(model ? { model } : {}) })
   }
   const efforts = effortOptions(p, value.model, allowDefault)
+  // a machine's ACP agent left on its own default: show which model that is there
+  const shownModel = value.model || (hostAcp[pid] ? hostAcp[pid]!.default_model : '')
   const modes = ask ? [] : modeOptions(p, allowDefault)
   const speeds = ask ? [] : speedOptions(p, value.model, allowDefault)
   const size = compact ? 'sm' : ''
@@ -250,7 +289,7 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
         renderValue={o => <span className="ellipsis">{compact && <Icon name="user" size={12} className="inline-ico" />}{o?.label ?? 'Account'}</span>} />)}
       {machineLogins.length > 1 && named('Login', <Select size={size} className={cls} label="Login on that machine" value={value.host_home || ''} options={machineLogins} onChange={v => onChange({ host_home: v })} width={compact ? 320 : 'trigger'}
         renderValue={o => <span className="ellipsis">{compact && <Icon name="server" size={12} className="inline-ico" />}{o?.label ?? 'Login'}</span>} />)}
-      {models.length > 0 && named('Model', <Select size={size} className={cls} label={both ? 'Agent and model' : 'Model'} value={both ? `${pid}:${value.model}` : value.model} options={models} onChange={pickModel} width={compact ? 280 : 'trigger'}
+      {models.length > 0 && named('Model', <Select size={size} className={cls} label={both ? 'Agent and model' : 'Model'} value={both ? `${pid}:${shownModel}` : shownModel} options={models} onChange={pickModel} width={compact ? 280 : 'trigger'}
         tabs={both} groupIcon={both ? g => { const id = providers.find(x => x.name === g)?.id; return id && <Icon name={id} size={13} className={`prov-glyph ${id}`} /> } : undefined}
         renderValue={compact ? o => <span className="ellipsis"><Icon name={pid} size={14} className={`inline-ico prov-glyph ${pid}`} />{shortLabel(String(o?.label ?? 'Model'))}</span> : undefined} />)}
       {efforts.length > 0 && named('Effort', <Select size={size} className={cls} label="Effort" value={value.effort} options={efforts} onChange={v => onChange({ effort: v })} width={compact ? 180 : 'trigger'}

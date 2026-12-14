@@ -448,20 +448,54 @@ func ProbeACP(ctx context.Context, ag ACPAgent, bin, dir string, env []string, l
 		p.Error = err.Error()
 		return p
 	}
+	info, closeSession, err := probeACPSession(ctx, ag, Options{Cwd: dir, Env: env, Bin: bin, LoginDir: login}, &p)
+	if err != nil {
+		p.Error = oneLine(err.Error(), 300)
+		return p
+	}
+	defer closeSession()
+	if ag.ID == "gemini" && ag.GoogleSignedIn() {
+		p.Account = firstNonEmpty(ag.GoogleAccount(), "Google account")
+	}
+	if ag.TokenFile != "" {
+		email, _ := ag.LoginStatus(login)
+		p.Account = firstNonEmpty(email, "Google account")
+	}
+	p.Plan = info.Meta.Antigravity.Tier.Name
+	return p
+}
+
+// ProbeACPOn asks an ACP agent installed on another machine for its models
+// and modes, as ProbeACP does here: a session opened in cwd there (its home)
+// with no prompt. The server's own probe knows nothing of a machine's agent
+// (it may not even be installed here), so a chat on a machine asks this.
+func ProbeACPOn(ctx context.Context, ag ACPAgent, r *Remote, bin, cwd string, env []string, loginDir string) Provider {
+	p := Provider{ID: ag.ID, Name: ag.Name, Models: []Model{}, Efforts: []string{}, Modes: []Mode{}, Speeds: []Speed{}}
+	info, closeSession, err := probeACPSession(ctx, ag, Options{Cwd: cwd, Env: env, Bin: firstNonEmpty(bin, ag.Command()), LoginDir: loginDir, Remote: r}, &p)
+	if err != nil {
+		p.Error = oneLine(err.Error(), 300)
+		return p
+	}
+	closeSession()
+	p.Plan = info.Meta.Antigravity.Tier.Name
+	return p
+}
+
+// probeACPSession starts the agent, opens a session in o.Cwd and fills p's
+// models and modes from it. closeSession ends the session and the agent.
+func probeACPSession(ctx context.Context, ag ACPAgent, o Options, p *Provider) (info acpSessionInfo, closeSession func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	a, err := openACP(ctx, Options{Cwd: dir, Env: env, Bin: bin, LoginDir: login}, ag, nil)
+	a, err := openACP(ctx, o, ag, nil)
 	if err != nil {
-		p.Error = oneLine(err.Error(), 300)
-		return p
+		cancel()
+		return info, nil, err
 	}
-	defer a.c.close()
-	res, err := a.open(ctx, "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}, env)
+	res, err := a.open(ctx, "session/new", map[string]any{"cwd": o.Cwd, "mcpServers": []any{}}, o.Env)
 	if err != nil {
-		p.Error = oneLine(err.Error(), 300)
-		return p
+		a.c.close()
+		cancel()
+		return info, nil, err
 	}
-	var info acpSessionInfo
 	_ = json.Unmarshal(res, &info)
 	p.Available = true
 	p.Models, p.DefaultModel = info.models()
@@ -489,18 +523,14 @@ func ProbeACP(ctx context.Context, ag ACPAgent, bin, dir string, env []string, l
 		p.DefaultModel = "default"
 		p.Models = append([]Model{{ID: "default", Name: "Default", Efforts: []string{}}}, p.Models...)
 	}
-	if ag.ID == "gemini" && ag.GoogleSignedIn() {
-		p.Account = firstNonEmpty(ag.GoogleAccount(), "Google account")
+	closeSession = func() {
+		if a.caps.Session.Close != nil && info.SessionID != "" {
+			cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+			_, _ = a.c.call(cctx, "session/close", map[string]any{"sessionId": info.SessionID})
+			ccancel()
+		}
+		a.c.close()
+		cancel()
 	}
-	if ag.TokenFile != "" {
-		email, _ := ag.LoginStatus(login)
-		p.Account = firstNonEmpty(email, "Google account")
-	}
-	p.Plan = info.Meta.Antigravity.Tier.Name
-	if a.caps.Session.Close != nil && info.SessionID != "" {
-		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
-		_, _ = a.c.call(cctx, "session/close", map[string]any{"sessionId": info.SessionID})
-		ccancel()
-	}
-	return p
+	return info, closeSession, nil
 }

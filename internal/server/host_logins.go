@@ -31,6 +31,7 @@ func (s *Server) hostLoginRoutes(r chi.Router) {
 	r.Post("/hosts/{id}/logout/{provider}", s.handleHostLogout)
 	r.Post("/hosts/{id}/logins/{provider}", s.handleHostLoginAdd)
 	r.Delete("/hosts/{id}/logins/{provider}", s.handleHostLoginRemove)
+	r.Get("/hosts/{id}/models/{provider}", s.handleHostModels) // host_models.go
 }
 
 // hostLoginView is one login of one CLI on a machine: the default
@@ -272,6 +273,7 @@ func (s *Server) forgetHostLogins(id int64) {
 }
 
 func (s *Server) dropHostStatus(id int64) {
+	forgetHostModels(id) // a login signed in or out, or the agent new there: ask its models again
 	hostLoginsMu.Lock()
 	defer hostLoginsMu.Unlock()
 	delete(hostLoginsCache, id)
