@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // execShim runs the script handed over in execScriptEnv, which it takes out
@@ -67,6 +70,130 @@ func (w frameWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// execLinger: how long a command's output may stay open, with nothing more
+// in it, after the command itself ended (a background child holds it) before
+// the exit is sent anyway.
+var execLinger = 2 * time.Second
+
+// outPipe is the reading end of a command's stdout or stderr: pump sends
+// what comes out of it as frames. When the command ends, everything it
+// printed is already in the pipe: all of that is sent, however long the link
+// takes (a file of a megabyte over a slow connection takes longer than
+// execLinger, and a cut there would hand the server the start of the file as
+// if it were all of it). Only then does execLinger count, for a background
+// child that keeps the pipe open.
+type outPipe struct {
+	r    *os.File
+	done chan struct{} // pump returned
+
+	mu    sync.Mutex
+	ended bool        // the command ended
+	t     *time.Timer // closes r, where it takes no read deadline
+}
+
+func newOutPipe() (*outPipe, *os.File, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	return &outPipe{r: r, done: make(chan struct{})}, w, nil
+}
+
+// readWithin ends reads d from now (0: no limit). With mu held.
+func (o *outPipe) readWithin(d time.Duration) {
+	if o.t != nil {
+		o.t.Stop()
+		o.t = nil
+	}
+	var at time.Time
+	if d > 0 {
+		at = time.Now().Add(d)
+	}
+	if o.r.SetReadDeadline(at) != nil && d > 0 {
+		o.t = time.AfterFunc(d, func() { o.r.Close() })
+	}
+}
+
+// end: the command ended. A pump waiting on an empty pipe that a background
+// child still holds stops waiting execLinger from now.
+func (o *outPipe) end() {
+	o.mu.Lock()
+	o.ended = true
+	o.readWithin(execLinger)
+	o.mu.Unlock()
+}
+
+// queued is how many bytes are in the pipe now, -1 when it cannot be told.
+func (o *outPipe) queued() int {
+	rc, err := o.r.SyscallConn()
+	if err != nil {
+		return -1
+	}
+	n := -1
+	if ioctlQueued == 0 || rc.Control(func(fd uintptr) {
+		if v, err := unix.IoctlGetInt(int(fd), ioctlQueued); err == nil {
+			n = v
+		}
+	}) != nil {
+		return -1
+	}
+	return n
+}
+
+func (o *outPipe) pump(w io.Writer) {
+	defer close(o.done)
+	defer o.r.Close() // a command still writing is not left blocked on it
+	buf := make([]byte, execChunk)
+	const (
+		running = iota // the command runs
+		rest           // it ended: left bytes of its output are in the pipe
+		idle           // the same, when the pipe cannot say how many: while they come
+		linger         // all sent: what a background child still prints, until execLinger
+	)
+	phase, left := running, 0
+	for {
+		p := buf
+		o.mu.Lock()
+		if phase == running && o.ended {
+			switch left = o.queued(); {
+			case left > 0:
+				// it is there to read at once; the time goes into sending it
+				phase = rest
+				o.readWithin(0)
+			case left < 0:
+				phase = idle
+			default:
+				phase = linger
+				o.readWithin(execLinger)
+			}
+		}
+		if phase == idle {
+			o.readWithin(execLinger)
+		}
+		o.mu.Unlock()
+		if phase == rest && left < len(p) {
+			p = p[:left]
+		}
+		n, err := o.r.Read(p)
+		if n > 0 {
+			if _, werr := w.Write(p[:n]); werr != nil {
+				return
+			}
+			if phase == rest {
+				if left -= n; left <= 0 {
+					phase = linger
+					o.mu.Lock()
+					o.readWithin(execLinger)
+					o.mu.Unlock()
+				}
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
 // serveExec runs /bin/sh -c script sh args… (the script by way of the
 // environment: execShim) in its own process group:
 // stdin from i frames (closed on E), output as o/e frames, the exit last.
@@ -93,14 +220,39 @@ func (r *relay) serveExec(s net.Conn, h openHeader) {
 	cmd := exec.Command("/bin/sh", append([]string{"-c", execShim, "sh"}, h.Args...)...)
 	cmd.Env = append(os.Environ(), execScriptEnv+"="+h.Script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stdout = frameWriter{&wmu, s, xOut}
-	cmd.Stderr = frameWriter{&wmu, s, xErr}
-	// a background child that keeps the output open must not hold the exit
-	cmd.WaitDelay = 2 * time.Second
+	// the output goes through pipes of our own (outPipe), not exec's: its
+	// WaitDelay drops what is still in the pipe when the time is up
+	var outs []*outPipe
+	var outW []*os.File
+	closeOut := func() {
+		for _, w := range outW {
+			w.Close()
+		}
+	}
+	for _, std := range []*io.Writer{&cmd.Stdout, &cmd.Stderr} {
+		o, w, err := newOutPipe()
+		if err != nil {
+			closeOut()
+			for _, o := range outs {
+				o.r.Close()
+			}
+			_ = send(xExit, execExit{Code: 127, Error: err.Error()})
+			return
+		}
+		outs, outW = append(outs, o), append(outW, w)
+		*std = w
+	}
 	var stdinW *os.File
+	closePipes := func() {
+		closeOut()
+		for _, o := range outs {
+			o.r.Close()
+		}
+	}
 	if h.Stdin {
 		pr, pw, err := os.Pipe()
 		if err != nil {
+			closePipes()
 			_ = send(xExit, execExit{Code: 127, Error: err.Error()})
 			return
 		}
@@ -108,15 +260,19 @@ func (r *relay) serveExec(s net.Conn, h openHeader) {
 		defer pr.Close()
 	}
 	if err := cmd.Start(); err != nil {
+		closePipes()
 		if stdinW != nil {
 			stdinW.Close()
 		}
 		_ = send(xExit, execExit{Code: 127, Error: err.Error()})
 		return
 	}
+	closeOut() // the child has them
 	if f, ok := cmd.Stdin.(*os.File); ok {
 		f.Close() // the child has it
 	}
+	go outs[0].pump(frameWriter{&wmu, s, xOut})
+	go outs[1].pump(frameWriter{&wmu, s, xErr})
 	e := &execRun{stream: s, pgid: cmd.Process.Pid, gone: make(chan struct{})}
 	defer close(e.gone)
 	r.mu.Lock()
@@ -138,6 +294,12 @@ func (r *relay) serveExec(s net.Conn, h openHeader) {
 
 	err := cmd.Wait()
 	close(exited)
+	for _, o := range outs {
+		o.end()
+	}
+	for _, o := range outs {
+		<-o.done
+	}
 	x := execExit{}
 	if ps := cmd.ProcessState; ps != nil {
 		if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
@@ -148,7 +310,7 @@ func (r *relay) serveExec(s net.Conn, h openHeader) {
 	} else if err != nil {
 		x.Code, x.Error = 1, err.Error()
 	}
-	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+	if err != nil {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) && x.Error == "" {
 			x.Error = err.Error()
