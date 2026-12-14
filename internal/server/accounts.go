@@ -311,6 +311,14 @@ func (s *Server) accountStatus(ctx context.Context, provider string, id int64, h
 			return st
 		}
 	}
+	if provider == "claude" && claudeRenewDue(claudeHome(home, id, s.defaultHome("claude"))) {
+		if ok {
+			return cur // asking now would renew the login: what is known stands
+		}
+		if st, ok := claudeFileStatus(claudeHome(home, id, s.defaultHome("claude"))); ok {
+			return st // not kept: asked properly once it is renewed
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	var st acctStatus
@@ -325,6 +333,35 @@ func (s *Server) accountStatus(ctx context.Context, provider string, id int64, h
 	s.accts.status[k] = st
 	s.accts.mu.Unlock()
 	return st
+}
+
+// claudeHome is the folder of a Claude login: the account's, or the server's
+// own login for id 0.
+func claudeHome(home string, id int64, def string) string {
+	if id == 0 || home == "" {
+		return def
+	}
+	return home
+}
+
+// claudeFileStatus is what a Claude login file says without asking Claude
+// Code (which would renew it): signed in and the plan, no email.
+func claudeFileStatus(home string) (acctStatus, bool) {
+	var f struct {
+		OAuth struct {
+			SubscriptionType string `json:"subscriptionType"`
+		} `json:"claudeAiOauth"`
+	}
+	path := filepath.Join(home, ".credentials.json")
+	if _, ok := readLogin(path); !ok {
+		return acctStatus{}, false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &f) != nil {
+		return acctStatus{}, false
+	}
+	at := time.Now()
+	return acctStatus{SignedIn: true, Plan: f.OAuth.SubscriptionType, CheckedAt: store.FormatTime(at), at: at}, true
 }
 
 // loginChanged reports whether the CLI wrote its login since t: a sign-in

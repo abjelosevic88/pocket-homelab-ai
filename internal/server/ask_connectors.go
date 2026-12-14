@@ -108,7 +108,16 @@ func (s *Server) handleGetAskConnectors(w http.ResponseWriter, r *http.Request) 
 	connectorsMu.Lock()
 	e, ok := connectorsCache[key]
 	connectorsMu.Unlock()
-	if !ok || time.Since(e.at) > 5*time.Minute || r.URL.Query().Get("refresh") == "1" {
+	home, _ := s.accountHome(ctx, "claude", acct)
+	// Listing them starts Claude Code, which would renew a login that is due
+	// (claudeRenewDue) beside the Ask conversation that is about to: the last
+	// list stands until the conversation has renewed it.
+	due := claudeRenewDue(home)
+	if !ok && due {
+		writeJSON(w, 200, out)
+		return
+	}
+	if !due && (!ok || time.Since(e.at) > 5*time.Minute || r.URL.Query().Get("refresh") == "1") {
 		e = connectorsEntry{at: time.Now()}
 		env, err := s.askClaudeEnv(ctx, u.ID, acct)
 		if err == nil {

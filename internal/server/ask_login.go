@@ -71,6 +71,31 @@ func readLogin(path string) (l claudeLogin, ok bool) {
 	return l, l.RefreshToken != "" && l.LoginEnded == "" && live
 }
 
+// renewMargin: how long before its access token ends a Claude login counts
+// as about to be renewed.
+const renewMargin = 15 * time.Minute
+
+// claudeRenewDue reports whether the Claude login in home is about to be
+// renewed: its access token has ended or ends within renewMargin. A check
+// in the background (who is signed in, plan limits) must not start Claude
+// Code on it then: that run would renew the login itself, and when a
+// conversation on the same login (Ask runs in a folder of its own) renews it
+// at the same time, or still holds the refresh token the check just used up,
+// Anthropic sees one refresh token used twice and ends the whole login, and
+// the person has to sign in again in Settings → Machines every few days. The
+// next conversation renews it; the checks read it again after that. A login
+// without an end time (claude setup-token) or without a file is never due.
+func claudeRenewDue(home string) bool {
+	if home == "" {
+		return false
+	}
+	l, ok := readLogin(filepath.Join(home, ".credentials.json"))
+	if !ok || l.ExpiresAt == 0 {
+		return false
+	}
+	return time.Until(time.UnixMilli(l.ExpiresAt)) < renewMargin
+}
+
 // newerLogin: a can sign in and b cannot, or a is a later sign-in, or the
 // same sign-in renewed later (its refresh token is the one still good).
 func newerLogin(a, b string) bool {

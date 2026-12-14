@@ -100,3 +100,52 @@ func TestShareLogin(t *testing.T) {
 		}
 	})
 }
+
+// A background check must not start Claude Code on a login whose access
+// token is about to end: it would renew the login beside a conversation that
+// renews it too, and Anthropic ends a login whose refresh token is used twice.
+func TestClaudeRenewDue(t *testing.T) {
+	now := time.Now().UnixMilli()
+	min := int64(time.Minute / time.Millisecond)
+	day := 24 * 60 * min
+	cases := []struct {
+		name    string
+		refresh string
+		expires int64
+		ended   string
+		want    bool
+	}{
+		{"fresh access token", "r", now + 3*60*min, "", false},
+		{"ends within the margin", "r", now + 5*min, "", true},
+		{"already ended", "r", now - 60*min, "", true},
+		{"setup-token (no end time)", "r", 0, "", false},
+		{"no refresh token", "", now - 60*min, "", false},
+		{"login ended: nothing to renew", "r", now - 60*min, "x", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeLogin(t, filepath.Join(dir, ".credentials.json"), c.refresh, c.expires, now+20*day, c.ended)
+			if got := claudeRenewDue(dir); got != c.want {
+				t.Fatalf("claudeRenewDue = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if claudeRenewDue(t.TempDir()) || claudeRenewDue("") {
+		t.Fatal("no login file must never be due")
+	}
+}
+
+func TestClaudeFileStatus(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := claudeFileStatus(dir); ok {
+		t.Fatal("no file: no status")
+	}
+	b, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
+		"accessToken": "a", "refreshToken": "r", "expiresAt": time.Now().UnixMilli(), "subscriptionType": "team"}})
+	os.WriteFile(filepath.Join(dir, ".credentials.json"), b, 0600)
+	st, ok := claudeFileStatus(dir)
+	if !ok || !st.SignedIn || st.Plan != "team" || st.Email != "" {
+		t.Fatalf("got %+v %v", st, ok)
+	}
+}

@@ -57,6 +57,7 @@ func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	var probe func(context.Context) ([]agent.Skill, []agent.Skill, error)
 	var key string
+	localHome := "" // a Claude login here: its list is not read again behind the scenes while it is due for renewal
 	if id := queryInt64(r, "host"); id != 0 {
 		h, err := s.checkHostUse(ctx, u, id)
 		if err != nil || h == nil {
@@ -93,6 +94,9 @@ func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
 		}
 		home, env := s.accountHome(ctx, provider, acct)
 		key = fmt.Sprintf("%s|%s|%s", provider, home, cwd)
+		if provider == "claude" {
+			localHome = home
+		}
 		probe = func(ctx context.Context) ([]agent.Skill, []agent.Skill, error) {
 			if provider == "codex" {
 				l, err := agent.ListCodexSkills(ctx, s.cfg.CodexBin, cwd, env)
@@ -108,7 +112,7 @@ func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !ok || q.Get("refresh") == "1":
 		e = s.loadSkills(ctx, key, probe) // nothing to show yet: wait for it
-	case time.Since(e.at) > skillsFresh:
+	case time.Since(e.at) > skillsFresh && !claudeRenewDue(localHome):
 		go s.loadSkills(s.rt.ctx, key, probe) // show the last list, refresh behind it
 	}
 	if e.skills == nil {

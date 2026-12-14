@@ -1796,6 +1796,10 @@ func (rt *engine) refreshLimits(wait bool) {
 				continue
 			}
 			if l.provider == "claude" {
+				if l.remote == nil && claudeRenewDue(claudeHome(l.home, l.id, rt.s.defaultHome("claude"))) {
+					wg.Done() // reading the limits now would renew the login (claudeRenewDue): keep what is known
+					continue
+				}
 				go func() {
 					defer wg.Done()
 					bin := rt.s.cfg.ClaudeBin
