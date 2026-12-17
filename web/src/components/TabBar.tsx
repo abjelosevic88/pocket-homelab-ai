@@ -448,14 +448,16 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
           )
         })}
         {projShown.length > 0 && (
-          <div className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''}`} role="group" aria-label="Pocket Projects tabs">
+          <div className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''} ${projCollapsed && projShown.includes(active) ? 'has-active' : ''}`} role="group" aria-label="Pocket Projects tabs">
             <button type="button" className="tab-proj-head" aria-expanded={!projCollapsed}
-              title={`Pocket Projects (${projShown.length}) — click to ${projCollapsed ? 'expand' : 'collapse'}`}
+              title={projCollapsed ? `Show ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}` : `Hide ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}`}
               onClick={() => setProjCollapsed(c => !c)}>
               <Icon name="layers" size={12} />
+              <span>Projects</span>
               {projCollapsed && <span className="tab-proj-n tnum">{projShown.length}</span>}
+              <Icon name={projCollapsed ? 'chevron-right' : 'chevron-left'} size={11} className="tab-proj-caret" />
             </button>
-            {projShown.filter(id => !projCollapsed || id === active).map(id => {
+            {!projCollapsed && projShown.map(id => {
               const t = byId.get(id)
               const runItem = running.find(r => r.thread_id === id || (!!t?.provider_session_id && r.session_id === t.provider_session_id))
               const ref = projRefs[id] || ''
@@ -492,6 +494,11 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
       <button type="button" className="tab-new" onClick={() => navigate('/')} aria-label="New thread" title="New thread"><Icon name="plus" size={16} /></button>
       {(user?.role === 'admin' || user?.can_run) && <MenuButton label="New terminal" className="tab-new" width={240} items={machines}><Icon name="terminal" size={15} /></MenuButton>}
       <MenuButton label="Tab options" className="tab-more" align="right" width={250} items={[
+        ...(projShown.length > 0 ? [{
+          label: projCollapsed ? `Show Projects tabs (${projShown.length})` : `Hide Projects tabs (${projShown.length})`,
+          icon: projCollapsed ? 'eye' : 'eye-off',
+          onSelect: () => setProjCollapsed(c => !c),
+        }, 'sep' as const] : []),
         { label: 'Close this tab', icon: 'x', disabled: i < 0, onSelect: () => close([active]) },
         { label: 'Close other tabs', disabled: i < 0 || shown.length < 2, onSelect: () => close(shown.filter(x => x !== active)) },
         { label: 'Close tabs to the right', disabled: i < 0 || i === shown.length - 1, onSelect: () => close(shown.slice(i + 1)) },
