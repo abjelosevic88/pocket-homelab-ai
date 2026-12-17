@@ -41,6 +41,42 @@ func TestDeploys(t *testing.T) {
 	if r, _ := s.RunningDeploys(ctx); len(r) != 0 {
 		t.Fatalf("running: %+v", r)
 	}
+	if got.Result != nil || got.Outcome() != "" {
+		t.Fatalf("no result yet: %q", got.Result)
+	}
+
+	// a run's result is kept as it came; one that left the target alone, or
+	// was skipped, is not the last good deploy
+	for _, result := range []string{`{"v":1,"outcome":"passed","deployed":false,"label":"Passed"}`, `{"outcome":"skipped"}`} {
+		t2 := &Deploy{UserID: u.ID, Project: "github.com/o/r", Branch: "as-9", Status: "running"}
+		if err := s.CreateDeploy(ctx, t2); err != nil {
+			t.Fatal(err)
+		}
+		t2.Status, t2.Result = "ok", []byte(result)
+		if err := s.UpdateDeploy(ctx, t2); err != nil {
+			t.Fatal(err)
+		}
+		if back, err := s.GetDeploy(ctx, t2.ID); err != nil || string(back.Result) != result {
+			t.Fatalf("result: %+v %v", back, err)
+		}
+		if g, err := s.LastGoodDeploy(ctx, "github.com/o/r"); err != nil || g == nil || g.ID != d.ID {
+			t.Fatalf("last good after %s: %+v %v", result, g, err)
+		}
+		if l, _ := s.LatestDeploy(ctx, "github.com/o/r"); l == nil || l.ID != t2.ID {
+			t.Fatalf("latest: %+v", l)
+		}
+	}
+	t3 := &Deploy{UserID: u.ID, Project: "github.com/o/r", Branch: "as-10", Status: "running"}
+	if err := s.CreateDeploy(ctx, t3); err != nil {
+		t.Fatal(err)
+	}
+	t3.Status, t3.Result = "ok", []byte(`{"outcome":"look","deployed":true}`)
+	if err := s.UpdateDeploy(ctx, t3); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.LastGoodDeploy(ctx, "github.com/o/r"); g == nil || g.ID != t3.ID || g.Outcome() != "look" {
+		t.Fatalf("last good: %+v", g)
+	}
 }
 
 func TestListItemsTail(t *testing.T) {

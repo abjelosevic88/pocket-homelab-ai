@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -23,8 +24,15 @@ const gitEnv = `export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 LC_ALL=C
 
 // shOn runs a sh script here (h nil) or on h; $1… are args.
 func shOn(ctx context.Context, h *store.Host, timeout time.Duration, script string, args ...string) (string, string, error) {
+	return shOnInput(ctx, h, timeout, nil, script, args...)
+}
+
+// shOnInput is shOn with something on stdin (a file's text: an argument
+// carries only some tens of KB over ssh). On another machine it is never
+// tried twice: the input is read once.
+func shOnInput(ctx context.Context, h *store.Host, timeout time.Duration, stdin io.Reader, script string, args ...string) (string, string, error) {
 	if h != nil {
-		return remoteOf(h).Run(ctx, timeout, script, args...)
+		return remoteOf(h).RunInput(ctx, timeout, stdin, script, args...)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -34,7 +42,7 @@ func shOn(ctx context.Context, h *store.Host, timeout time.Duration, script stri
 		return "", err.Error(), err
 	}
 	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &out, &errb
 	err = cmd.Run()
 	return out.String(), strings.TrimSpace(errb.String()), err
 }

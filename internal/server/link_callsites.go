@@ -53,6 +53,8 @@ package server
 // | runtime.go CLI there?              | command -v                             | Repeatable   | a test |
 // | runtime.go remoteEnsureSession     | copies a session between logins        | default      | writes |
 // | worktree_git.go shOn               | every worktree script                  | default      | they create, archive and remove worktrees |
+// | link_deploy.go start               | RunInput wtDeployRef (the item's text) | default      | writes (upload); tried twice by the caller, it only replaces ref.new |
+// | link_deploy_result.go deployFile   | wtDeployFile (base64 of a report file) | Repeatable   | reads a file |
 // | skills_sync.go remoteSkills        | RunInput skillsViewSh                  | Repeatable   | lists |
 // | skills_sync.go push                | RunInput skillsPushSh                  | default      | writes (upload) |
 // | skills_sync.go remove              | RunInput skillsRemoveSh                | default      | deletes |

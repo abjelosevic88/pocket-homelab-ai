@@ -296,6 +296,7 @@ func (s *Server) Router() http.Handler {
 		r.Put("/link/deploy/config", s.handleLinkDeployConfig)
 		r.Post("/link/deploys", s.handleLinkStartDeploy)
 		r.Get("/link/deploys/{id}", s.handleLinkGetDeploy)
+		r.Get("/link/deploys/{id}/file", s.handleLinkDeployFile) // a file of the run's report: link_deploy_result.go
 		r.Get("/link/deploy/server", s.handleLinkDeployServer)
 
 		r.Group(func(r chi.Router) {

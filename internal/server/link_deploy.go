@@ -31,7 +31,27 @@ import (
 // POCKET_PROJECT, POCKET_DEPLOY_ID, POCKET_DEPLOYED_BY, POCKET_REF_URL and
 // POCKET_REF_TITLE (the item's address and title, when the app sent them),
 // POCKET_QUICK=1 for a quick redeploy (the project's "quick" commands) and
-// POCKET_TEST=1 for a UI test (the project's "test" commands).
+// POCKET_TEST=1 for a UI test (the project's "test" commands). Two more come
+// only when the app sent them: POCKET_REF_FILE, the full path of a file on the
+// target with the item's text as markdown (its title, description, what
+// "done" means; "ref_text", at most 64 KB, kept as ref.md in the slot's state
+// folder until the slot's next run), and POCKET_AUTO=1 when the run was
+// started automatically, not by a person's click ("auto").
+//
+// A run may say how it went in ONE line among the last of its log,
+//
+//	pocket-result: {"v":1,"outcome":"look","label":"Needs a look","reason":"…","deployed":true,"dir":"/work/uitest-runs/…", …}
+//
+// outcome is passed, look (passed, but a person should look), failed or
+// skipped (nothing was run); anything else is kept as it is. The object is
+// stored with the deploy and given back as "result" (and "outcome" beside
+// it). The status stays what the exit code says: look and skipped come with
+// exit 0. deployed: false means the run left what runs on the target alone (a
+// test that served its builds next to it), so, like a skipped one, it never
+// becomes the slot's current deploy. dir is the folder of the run's report on
+// the target: GET /link/deploys/{id}/file?path= reads its files
+// (link_deploy_result.go). The address of the report is still the very last
+// line.
 //
 // A person may also set up a deploy of their own for a project (their own
 // staging box): it wins over the shared one for them and is a slot of its
@@ -269,6 +289,9 @@ type deployView struct {
 	Mine     bool   `json:"mine"`
 	By       string `json:"by,omitempty"` // who deployed it
 	HostName string `json:"host_name,omitempty"`
+	// Outcome: the outcome of the run's result (passed, look, failed, skipped),
+	// "" when it gave none; the whole result is the deploy's "result"
+	Outcome string `json:"outcome"`
 }
 
 func (s *Server) viewDeploy(ctx context.Context, u *store.User, d *store.Deploy) *deployView {
@@ -276,7 +299,7 @@ func (s *Server) viewDeploy(ctx context.Context, u *store.User, d *store.Deploy)
 		return nil
 	}
 	s.watchDeploy(d)
-	v := &deployView{Deploy: d, Mine: d.UserID == u.ID, Test: isTestRun(d)}
+	v := &deployView{Deploy: d, Mine: d.UserID == u.ID, Test: isTestRun(d), Outcome: d.Outcome()}
 	if !v.Mine {
 		cp := *d
 		cp.Log = "" // the output is the person's who deployed
@@ -726,6 +749,11 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 		Quick bool `json:"quick"`
 		// Test: run the project's UI test commands (deploy and test the branch)
 		Test bool `json:"test"`
+		// RefText: the item as markdown (title, description, what "done" means),
+		// for the commands to read (POCKET_REF_FILE); at most 64 KB
+		RefText string `json:"ref_text"`
+		// Auto: started automatically, not by a person's click (POCKET_AUTO=1)
+		Auto bool `json:"auto"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -845,22 +873,30 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "deploy")
 		return
 	}
-	who := firstNonEmpty(u.Name, u.Username, u.Email)
-	env := [][2]string{{"POCKET_DEPLOY", "1"}, {"POCKET_DEPLOY_ID", strconv.FormatInt(d.ID, 10)}, {"POCKET_BRANCH", d.Branch}, {"POCKET_SHA", d.SHA},
-		{"POCKET_REF", d.Ref}, {"POCKET_SOURCE", d.Source}, {"POCKET_PROJECT", info.ProjectID}, {"POCKET_DEPLOYED_BY", who},
-		{"POCKET_REF_URL", oneLine(strings.TrimSpace(in.RefURL), 500)}, {"POCKET_REF_TITLE", oneLine(strings.TrimSpace(in.RefLabel), 200)}}
-	if in.Quick {
-		env = append(env, [2]string{"POCKET_QUICK", "1"})
+	noStart := func(msg string) {
+		d.Status, d.Error, d.FinishedAt = "failed", "could not start: "+msg, store.Now()
+		_ = s.store.UpdateDeploy(ctx, d)
+		writeErr(w, http.StatusBadGateway, d.Error)
 	}
-	if in.Test {
-		env = append(env, [2]string{"POCKET_TEST", "1"})
+	// the item's text goes ahead as a file: the start takes it into the slot
+	refText := deployRefText(in.RefText)
+	hasRef := "0"
+	if refText != "" {
+		hasRef = "1"
+		var serr string
+		for try := 0; try < 2; try++ { // writing it twice does no harm
+			if _, serr, err = shOnInput(ctx, th, 45*time.Second, strings.NewReader(refText), wtDeployRef, deployDir(d.Project)); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			noStart("the item's text did not reach the machine: " + oneLine(firstNonEmpty(strings.TrimSpace(serr), err.Error()), 300))
+			return
+		}
 	}
-	var run strings.Builder
-	for _, e := range env {
-		run.WriteString("export " + e[0] + "=" + deployQuote(e[1]) + "\n")
-	}
-	run.WriteString(deployCdScript(cfg.Dir) + "set -e\n" + strings.Join(commands, "\n") + "\n")
-	sout, serr, err := shOn(ctx, th, 45*time.Second, wtDeployStart, deployDir(d.Project), strconv.FormatInt(d.ID, 10), run.String())
+	run := deployRunScript(d, deployRun{Project: info.ProjectID, By: firstNonEmpty(u.Name, u.Username, u.Email), RefURL: in.RefURL, RefTitle: in.RefLabel,
+		Quick: in.Quick, Test: in.Test, Auto: in.Auto, RefFile: refText != ""}, cfg.Dir, commands)
+	sout, serr, err := shOn(ctx, th, 45*time.Second, wtDeployStart, deployDir(d.Project), strconv.FormatInt(d.ID, 10), run, hasRef)
 	sm := kv(sout)
 	if err != nil || sm["started"] == "" {
 		msg := firstNonEmpty(sm["busy"], strings.TrimSpace(serr), oneLine(sout, 300))
@@ -869,9 +905,7 @@ func (s *Server) handleLinkStartDeploy(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil && msg == "" {
 			msg = err.Error()
 		}
-		d.Status, d.Error, d.FinishedAt = "failed", "could not start: "+msg, store.Now()
-		_ = s.store.UpdateDeploy(ctx, d)
-		writeErr(w, http.StatusBadGateway, d.Error)
+		noStart(msg)
 		return
 	}
 	s.log.Info("deploy started", "id", d.ID, "project", d.Project, "branch", d.Branch, "ref", d.Ref, "host", cfg.HostID)
@@ -919,13 +953,80 @@ else
 fi
 `
 
-// wtDeployStart: $1 slot folder name, $2 deploy id, $3 the script. Starts it
-// detached — through systemd-run when the account has a user manager (it
-// outlives ssh and a restart of whatever started it), else setsid/nohup.
+// deployRun is what the commands of one run are told beside the deploy itself.
+type deployRun struct {
+	Project          string // the project (a person's own slot is still that project)
+	By               string // who started it
+	RefURL, RefTitle string // the item's address and title
+	Quick, Test      bool
+	Auto             bool // started automatically, not by a person's click
+	RefFile          bool // the item's text is in the slot's ref.md
+}
+
+// deployRunScript is the run.sh of a deploy: what the commands are told, the
+// folder, then the commands, stopping at the first that fails.
+func deployRunScript(d *store.Deploy, in deployRun, dir string, commands []string) string {
+	env := [][2]string{{"POCKET_DEPLOY", "1"}, {"POCKET_DEPLOY_ID", strconv.FormatInt(d.ID, 10)}, {"POCKET_BRANCH", d.Branch}, {"POCKET_SHA", d.SHA},
+		{"POCKET_REF", d.Ref}, {"POCKET_SOURCE", d.Source}, {"POCKET_PROJECT", in.Project}, {"POCKET_DEPLOYED_BY", in.By},
+		{"POCKET_REF_URL", oneLine(strings.TrimSpace(in.RefURL), 500)}, {"POCKET_REF_TITLE", oneLine(strings.TrimSpace(in.RefTitle), 200)}}
+	if in.Quick {
+		env = append(env, [2]string{"POCKET_QUICK", "1"})
+	}
+	if in.Test {
+		env = append(env, [2]string{"POCKET_TEST", "1"})
+	}
+	if in.Auto {
+		env = append(env, [2]string{"POCKET_AUTO", "1"})
+	}
+	var run strings.Builder
+	for _, e := range env {
+		run.WriteString("export " + e[0] + "=" + deployQuote(e[1]) + "\n")
+	}
+	if in.RefFile {
+		// the target's own home: the full path is only known there
+		run.WriteString(`export POCKET_REF_FILE="$HOME/.pocket-ai/deploys/` + deployDir(d.Project) + `/ref.md"` + "\n")
+	}
+	run.WriteString(deployCdScript(dir) + "set -e\n" + strings.Join(commands, "\n") + "\n")
+	return run.String()
+}
+
+// deployRefMax: the most of an item's text a run is given.
+const deployRefMax = 64 << 10
+
+// deployRefText is the item's text as it is written on the target: at most
+// deployRefMax bytes (cut between characters), "" when there is nothing in it.
+func deployRefText(t string) string {
+	t = strings.ReplaceAll(t, "\x00", "")
+	if strings.TrimSpace(t) == "" {
+		return ""
+	}
+	if len(t) > deployRefMax {
+		t = t[:deployRefMax]
+	}
+	return strings.ToValidUTF8(t, "")
+}
+
+// wtDeployRef: $1 slot folder name; stdin the item's text. It waits as
+// ref.new: a run still going in the slot keeps its own ref.md, and the start
+// takes the new one once it knows the slot is free.
+const wtDeployRef = `d="$HOME/.pocket-ai/deploys/$1"
+mkdir -p "$d" || exit 3
+umask 077
+cat > "$d/ref.new" || exit 3
+`
+
+// wtDeployStart: $1 slot folder name, $2 deploy id, $3 the script, $4 "1" =
+// the item's text was sent ahead (wtDeployRef). Starts it detached — through
+// systemd-run when the account has a user manager (it outlives ssh and a
+// restart of whatever started it), else setsid/nohup.
 const wtDeployStart = `d="$HOME/.pocket-ai/deploys/$1"
 mkdir -p "$d" || exit 3
 p=$(cat "$d/pid" 2>/dev/null)
 if [ -n "$p" ] && [ ! -f "$d/exit" ] && kill -0 "$p" 2>/dev/null; then echo "busy=$(cat "$d/id" 2>/dev/null)"; exit 0; fi
+# the item's text of this run, never an earlier run's
+rm -f "$d/ref.md"
+if [ "$4" = 1 ]; then mv -f "$d/ref.new" "$d/ref.md" 2>/dev/null || { echo "the item's text could not be kept on the machine" >&2; exit 3; }; fi
+rm -f "$d/ref.new"
 printf '%s' "$3" > "$d/run.sh"
 rm -f "$d/exit" "$d/pid"
 : > "$d/log"
@@ -944,15 +1045,33 @@ else
 fi
 `
 
-// wtDeployPoll: $1 slot folder name, $2 deploy id.
+// wtDeployPoll: $1 slot folder name, $2 deploy id. The end of the log; more
+// of it once the run is over, so a long result line (up to 64 KB, with the
+// report's address after it) comes whole.
 const wtDeployPoll = `d="$HOME/.pocket-ai/deploys/$1"
 [ "$(cat "$d/id" 2>/dev/null)" = "$2" ] || { echo "gone=1"; exit 0; }
-[ -f "$d/exit" ] && echo "exit=$(cat "$d/exit")"
+n=60000
+[ -f "$d/exit" ] && { echo "exit=$(cat "$d/exit")"; n=200000; }
 p=$(cat "$d/pid" 2>/dev/null)
 if [ -z "$p" ]; then echo "nopid=1"; elif kill -0 "$p" 2>/dev/null; then echo "alive=1"; fi
 echo "@@log"
-tail -c 60000 "$d/log" 2>/dev/null
+tail -c "$n" "$d/log" 2>/dev/null
 `
+
+// deployLogKeep: how much of a finished run's log is kept.
+const deployLogKeep = 60000
+
+// logEnd is the end of a log, at most max bytes of it, starting at a line.
+func logEnd(log string, max int) string {
+	if len(log) <= max {
+		return log
+	}
+	log = log[len(log)-max:]
+	if i := strings.IndexByte(log, '\n'); i >= 0 && i < len(log)-1 {
+		return log[i+1:]
+	}
+	return strings.ToValidUTF8(log, "")
+}
 
 func deployDir(project string) string {
 	return strings.Map(func(r rune) rune {
@@ -1065,10 +1184,13 @@ func (s *Server) watchDeploy(d *store.Deploy) {
 				if u := lastURL(logText); u != "" && isTestRun(d) {
 					d.URL = u
 				}
+				// what the run said about itself, whatever its status
+				d.Result = deployResult(body)
+				d.Log = logEnd(body, deployLogKeep)
 				d.FinishedAt = store.Now()
 				_ = s.store.UpdateDeploy(ctx, d)
 				deployNowCache.Delete(d.Project + "|now")
-				s.log.Info("deploy finished", "id", d.ID, "status", d.Status, "error", d.Error)
+				s.log.Info("deploy finished", "id", d.ID, "status", d.Status, "outcome", d.Outcome(), "error", d.Error)
 				return
 			}
 			if changed {
@@ -1086,12 +1208,13 @@ var (
 
 // failureReason: the line of a failed deploy's log that says why, so the
 // person sees the cause rather than an exit code. Read from the end: the last
-// error line that is not a package manager's wrapper around it.
+// error line that is not a package manager's wrapper around it, nor the
+// run's result line (data: "failed" is one of its words).
 func failureReason(log string) string {
 	lines := strings.Split(log, "\n")
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-80; i-- {
 		l := strings.TrimSpace(lines[i])
-		if l == "" || !failureLineRe.MatchString(l) || failureNoiseRe.MatchString(l) {
+		if l == "" || !failureLineRe.MatchString(l) || failureNoiseRe.MatchString(l) || isResultLine(l) {
 			continue
 		}
 		l = failureKeyRe.ReplaceAllString(l, "")
