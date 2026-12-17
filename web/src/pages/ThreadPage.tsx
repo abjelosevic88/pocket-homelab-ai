@@ -590,7 +590,9 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
         const issue = projectsLink?.issues?.[issueRef]
         const key = refKey(issueRef)
         const host = refHost(issueRef)
-        const issueUrl = issue?.url || (host ? `https://${host}/issue/${key}` : projectsLink?.projects_url ? `${projectsLink.projects_url}/issue/${key}` : '')
+        const issueUrl = issue?.url || (projectsLink?.projects_url
+          ? (host ? `${projectsLink.projects_url.replace(/\/$/, '')}/r/${host}/issue/${key}` : `${projectsLink.projects_url.replace(/\/$/, '')}/issue/${key}`)
+          : host ? `https://${host}/issue/${key}` : '')
         const area = [issue?.workspace_name || host || 'Pocket Projects', issue?.team_name].filter(Boolean).join(' · ')
         const where = [hostName || 'This server', t.cwd ? shortPath(t.cwd) : ''].filter(Boolean).join(' · ')
         const prNum = (u: string) => { const m = /\/pulls?\/(\d+)(?:[/?#]|$)/.exec(u); return m ? Number(m[1]) : 0 }

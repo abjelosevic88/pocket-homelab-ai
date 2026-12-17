@@ -148,21 +148,17 @@
 .tab-x:hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }
 .tab-new, .tab-more { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; flex-shrink: 0; }
 .tab-new:hover, .tab-more:hover { background: var(--surface-2); color: var(--text); }
-.tab-more { margin-left: auto; }
+.tab-more { margin-left: auto; position: relative; }
+.tab-more.has-proj-hidden::after { content: ''; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--proj); box-shadow: 0 0 0 2px var(--sidebar, var(--bg)); }
 .tab-proj-group { display: flex; align-items: flex-end; gap: 2px; flex-shrink: 0; padding: 2px 3px 0; margin-left: 6px;
   border-radius: 11px 11px 0 0; border: 1.5px solid color-mix(in srgb, var(--proj) 68%, var(--border)); border-bottom: 0;
   background: color-mix(in srgb, var(--proj) 8%, transparent);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--proj) 28%, transparent), 0 -1px 10px -2px color-mix(in srgb, var(--proj) 38%, transparent); }
 .tab-proj-group:first-child { margin-left: 0; }
-.tab-proj-group.collapsed { align-self: center; padding: 0; margin-bottom: 4px; border-radius: 8px; border-bottom: 1.5px solid color-mix(in srgb, var(--proj) 68%, var(--border));
-  box-shadow: 0 0 8px -2px color-mix(in srgb, var(--proj) 35%, transparent); }
-.tab-proj-group.collapsed.has-active { border-color: var(--proj); background: color-mix(in srgb, var(--proj) 15%, transparent); }
 .tab-proj-head { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: center; height: 24px; margin: 0 2px 3px; padding: 0 4px; border: 0; border-radius: 6px;
   background: transparent; color: var(--proj-ink); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
-.tab-proj-group.collapsed .tab-proj-head { margin: 0; height: 26px; padding: 0 6px; border-radius: 6px; background: transparent; }
 .tab-proj-head:hover { background: color-mix(in srgb, var(--proj) 20%, transparent); }
 .tab-proj-ico { width: 16px; height: 16px; display: block; flex-shrink: 0; }
-.tab-proj-n { min-width: 16px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--proj) 22%, transparent); font-size: 10.5px; font-weight: 700; text-align: center; }
 .tab.is-project { width: auto; max-width: 148px; height: 31px; padding: 0 5px 0 8px; gap: 6px; border-radius: 8px 8px 0 0; color: var(--proj-ink); }
 .tab.is-project:hover { background: color-mix(in srgb, var(--proj) 14%, var(--surface-2)); color: var(--text); }
 .tab.is-project.on { background: var(--bg); color: var(--text); margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--proj) 75%, var(--border)); border-bottom-color: transparent; padding-bottom: 1px;

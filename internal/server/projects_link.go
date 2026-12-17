@@ -78,11 +78,13 @@ func parseProjectsRef(raw string) (canonical, host, key string, ok bool) {
 func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	out := map[string]any{"configured": s.core.Configured(), "on": false, "issues": map[string]projectsIssue{}}
+	projectsPublicURL := ""
 	if s.core.Configured() {
 		if o := s.core.OIDC(); o.Issuer != "" {
 			out["core_links_url"] = strings.TrimRight(o.Issuer, "/") + "/links"
 		}
 		if app, err := s.core.Resolve(r.Context(), "projects"); err == nil && app != nil {
+			projectsPublicURL = strings.TrimRight(app.PublicURL, "/")
 			out["projects_url"] = app.PublicURL
 		}
 	}
@@ -154,12 +156,12 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(refs) > 0 {
-		out["issues"] = s.projectsIssues(r.Context(), u.Email, refs, ws)
+		out["issues"] = s.projectsIssues(r.Context(), u.Email, refs, ws, projectsPublicURL)
 	}
 	writeJSON(w, 200, out)
 }
 
-func (s *Server) projectsIssues(ctx context.Context, email string, refs []string, ws []projectsWorkspace) map[string]projectsIssue {
+func (s *Server) projectsIssues(ctx context.Context, email string, refs []string, ws []projectsWorkspace, publicURL string) map[string]projectsIssue {
 	got := map[string]projectsIssue{}
 	missing := []string{}
 	for _, ref := range refs {
@@ -195,6 +197,10 @@ func (s *Server) projectsIssues(ctx context.Context, email string, refs []string
 		}
 		endpoint := base + "/api/v1/issues/" + url.PathEscape(key)
 		wsName := ""
+		appIssueURL := ""
+		if publicURL != "" {
+			appIssueURL = publicURL + "/issue/" + url.PathEscape(key)
+		}
 		if host != "" {
 			rem, found := remoteByHost[host]
 			if !found {
@@ -202,16 +208,24 @@ func (s *Server) projectsIssues(ctx context.Context, email string, refs []string
 			}
 			endpoint = base + "/r/" + strconv.FormatInt(rem.ID, 10) + "/api/v1/issues/" + url.PathEscape(key)
 			wsName = rem.Name
+			if publicURL != "" {
+				appIssueURL = publicURL + "/r/" + strconv.FormatInt(rem.ID, 10) + "/issue/" + url.PathEscape(key)
+			}
 		}
 		wg.Add(1)
-		go func(ref, endpoint, wsName string) {
+		go func(ref, endpoint, wsName, appIssueURL string) {
 			defer wg.Done()
 			is, err := projectsGetIssue(ctx, endpoint, tok.AccessToken)
 			if err != nil && is == nil { // network trouble: try again next time
 				return
 			}
-			if is != nil && wsName != "" {
-				is.WorkspaceName = wsName
+			if is != nil {
+				if wsName != "" {
+					is.WorkspaceName = wsName
+				}
+				if appIssueURL != "" {
+					is.URL = appIssueURL
+				}
 			}
 			projectsCache.Store(email+"\x00"+ref, projectsCached{at: time.Now(), issue: is})
 			if is != nil {
@@ -219,7 +233,7 @@ func (s *Server) projectsIssues(ctx context.Context, email string, refs []string
 				got[ref] = *is
 				mu.Unlock()
 			}
-		}(ref, endpoint, wsName)
+		}(ref, endpoint, wsName, appIssueURL)
 	}
 	wg.Wait()
 	return got
