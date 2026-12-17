@@ -122,6 +122,19 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 	// Pocket AI: the conversations about the others are paused (Projects
 	// refuses their tool calls)
 	ws := s.projectsWorkspaces(r.Context(), u.Email)
+	if len(ws) > 0 {
+		wsMap := map[string]map[string]any{}
+		for _, w := range ws {
+			if addr := strings.ToLower(strings.TrimSpace(w.Address)); addr != "" {
+				entry := map[string]any{"name": w.Name}
+				if w.ID > 0 {
+					entry["id"] = w.ID
+				}
+				wsMap[addr] = entry
+			}
+		}
+		out["workspaces"] = wsMap
+	}
 	if len(ws) > 1 {
 		active, own, open := []string{}, "", ""
 		for _, w := range ws {

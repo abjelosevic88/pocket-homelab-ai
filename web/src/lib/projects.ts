@@ -7,6 +7,7 @@ import type { Thread } from './types'
 
 export interface ProjectsPR { number: number; url: string; title?: string; state?: string }
 export interface ProjectsIssue { title: string; state_type: string; url: string; team_name?: string; workspace_name?: string; prs?: ProjectsPR[] }
+export interface ProjectsWorkspace { id?: number; name: string }
 export interface ProjectsLink {
   configured: boolean
   on: boolean
@@ -16,6 +17,8 @@ export interface ProjectsLink {
   threads?: Record<string, string>
   core_links_url?: string
   projects_url?: string
+  /** lowercase host → { id, name } from Pocket Projects workspaces */
+  workspaces?: Record<string, ProjectsWorkspace>
   /** the Projects workspace open to Pocket AI (only with several) */
   agent_workspace?: string
   /** thread id → why it is paused: its issue lives in another workspace */
@@ -31,6 +34,28 @@ export const projectsRef = (t?: Thread) => !t ? '' : state?.threads?.[t.id] || (
  * instance's host/ATH-12 (the host goes in tooltips). */
 export const refKey = (ref: string) => ref.slice(ref.lastIndexOf('/') + 1)
 export const refHost = (ref: string) => ref.includes('/') ? ref.slice(0, ref.lastIndexOf('/')).toLowerCase() : ''
+
+/** Friendly workspace name for an issue ref (e.g. "Athena" instead of raw domain). */
+export const projectsWorkspaceName = (link: ProjectsLink | null | undefined, ref: string) => {
+  const host = refHost(ref)
+  return link?.issues?.[ref]?.workspace_name || (host ? link?.workspaces?.[host]?.name || host : 'Pocket Projects')
+}
+
+/** In-app Pocket Projects URL for an issue ref, routing connected instances through /r/{id}/issue/{key}. */
+export const projectsIssueURL = (link: ProjectsLink | null | undefined, ref: string) => {
+  if (!ref) return ''
+  const key = refKey(ref)
+  const host = refHost(ref)
+  const base = link?.projects_url?.replace(/\/$/, '') || ''
+  if (host) {
+    const rid = link?.workspaces?.[host]?.id
+    if (base && rid) return `${base}/r/${rid}/issue/${encodeURIComponent(key)}`
+    if (base) return `${base}/r/${host}/issue/${encodeURIComponent(key)}`
+  }
+  if (link?.issues?.[ref]?.url) return link.issues[ref].url
+  if (base) return `${base}/issue/${encodeURIComponent(key)}`
+  return host ? `https://${host}/issue/${encodeURIComponent(key)}` : ''
+}
 
 /** Why a conversation is paused (its Projects workspace isn't the one open), else ''. */
 export const projectsPaused = (t?: Thread) => (t && state?.paused?.[t.id]) || ''

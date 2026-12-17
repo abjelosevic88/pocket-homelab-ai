@@ -26,7 +26,7 @@ import { BatchReview, ThreadEvidence } from '../components/AppEvidence'
 import { RequestCard } from '../components/RequestCard'
 import { Select } from '../components/Select'
 import { ThreadRefChip } from '../components/ThreadRefChip'
-import { projectsPaused, projectsRef, refHost, refKey, reloadProjectsLink, useProjectsLink, type ProjectsPR } from '../lib/projects'
+import { projectsPaused, projectsRef, refKey, reloadProjectsLink, useProjectsLink, type ProjectsPR } from '../lib/projects'
 import { AttachIssueDialog } from '../components/AttachIssueDialog'
 import { Timeline } from '../components/Timeline'
 import { PanelParentChip, PanelsChip, PhaseChip, reviewMaterial } from '../components/PanelChips'
@@ -562,6 +562,24 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
             <PrivacyBadge thread={t} access={access} onShare={owner ? () => setSharing(true) : undefined} />
             <ProviderBadge provider={t.provider} size="xs" />
             <ThreadRefChip threadId={t.id} source={t.source} owner={owner} attached={!!issueRef} rev={refRev} />
+            {(() => {
+              const prNum = (u: string) => { const m = /\/pulls?\/(\d+)(?:[/?#]|$)/.exec(u); return m ? Number(m[1]) : 0 }
+              const prMap = new Map<string, ProjectsPR>()
+              const issue = issueRef ? projectsLink?.issues?.[issueRef] : undefined
+              for (const pr of issue?.prs || []) if (pr.url) prMap.set(pr.url, { ...pr, number: pr.number || prNum(pr.url) })
+              const wtPR = t.worktree_id ? worktrees.find(w => w.id === t.worktree_id)?.pr_url : ''
+              if (wtPR && !prMap.has(wtPR)) prMap.set(wtPR, { number: prNum(wtPR), url: wtPR })
+              for (const u of threadPRs) if (u && !prMap.has(u)) prMap.set(u, { number: prNum(u), url: u })
+              const prs = [...prMap.values()]
+              return prs.map(pr => (
+                <a key={pr.url} className={`proj-pr-chip ${pr.state || ''}`} href={pr.url} target="_blank" rel="noreferrer"
+                  title={[pr.number ? `PR #${pr.number}` : 'Pull request', pr.title, pr.state].filter(Boolean).join(' · ')}>
+                  <Icon name="merge" size={11} />
+                  <span className="tnum">{pr.number ? `PR #${pr.number}` : 'PR'}</span>
+                  <Icon name="external" size={10} />
+                </a>
+              ))
+            })()}
             <ParentChip t={t} />
             <PanelParentChip t={t} />
             <PhaseChip t={t} />
@@ -585,53 +603,6 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
           <MenuButton items={menu} label="Thread menu" align="right"><Icon name="more" size={17} /></MenuButton>
         </div>
       </header>
-
-      {!embedded && issueRef && (() => {
-        const issue = projectsLink?.issues?.[issueRef]
-        const key = refKey(issueRef)
-        const host = refHost(issueRef)
-        const issueUrl = issue?.url || (projectsLink?.projects_url
-          ? (host ? `${projectsLink.projects_url.replace(/\/$/, '')}/r/${host}/issue/${key}` : `${projectsLink.projects_url.replace(/\/$/, '')}/issue/${key}`)
-          : host ? `https://${host}/issue/${key}` : '')
-        const area = [issue?.workspace_name || host || 'Pocket Projects', issue?.team_name].filter(Boolean).join(' · ')
-        const where = [hostName || 'This server', t.cwd ? shortPath(t.cwd) : ''].filter(Boolean).join(' · ')
-        const prNum = (u: string) => { const m = /\/pulls?\/(\d+)(?:[/?#]|$)/.exec(u); return m ? Number(m[1]) : 0 }
-        const prMap = new Map<string, ProjectsPR>()
-        for (const pr of issue?.prs || []) if (pr.url) prMap.set(pr.url, { ...pr, number: pr.number || prNum(pr.url) })
-        const wtPR = t.worktree_id ? worktrees.find(w => w.id === t.worktree_id)?.pr_url : ''
-        if (wtPR && !prMap.has(wtPR)) prMap.set(wtPR, { number: prNum(wtPR), url: wtPR })
-        for (const u of threadPRs) if (u && !prMap.has(u)) prMap.set(u, { number: prNum(u), url: u })
-        const prs = [...prMap.values()]
-        return (
-          <div className="proj-ticket-bar" role="region" aria-label="Pocket Projects ticket">
-            <span className="proj-ticket-id tnum"><Icon name="layers" size={12} />{key}</span>
-            {issueUrl ? (
-              <a className="proj-ticket-name ellipsis" href={issueUrl} target="_blank" rel="noreferrer" title={`Open ${key} in Pocket Projects`}>
-                <span className="ellipsis">{issue?.title || threadTitle(t)}</span>
-                <Icon name="external" size={11} />
-              </a>
-            ) : (
-              <span className="proj-ticket-name ellipsis">{issue?.title || threadTitle(t)}</span>
-            )}
-            {prs.length > 0 && (
-              <span className="proj-ticket-prs">
-                {prs.map(pr => (
-                  <a key={pr.url} className={`proj-pr-chip ${pr.state || ''}`} href={pr.url} target="_blank" rel="noreferrer"
-                    title={[pr.number ? `PR #${pr.number}` : 'Pull request', pr.title, pr.state].filter(Boolean).join(' · ')}>
-                    <Icon name="merge" size={11} />
-                    <span className="tnum">{pr.number ? `PR #${pr.number}` : 'PR'}</span>
-                    <Icon name="external" size={10} />
-                  </a>
-                ))}
-              </span>
-            )}
-            <span className="proj-ticket-area ellipsis" title={`${area}${where ? ` · ${where}` : ''}`}>
-              <span>{area}</span>
-              {where && <span className="proj-ticket-where"> · {where}</span>}
-            </span>
-          </div>
-        )
-      })()}
 
       {t.archived && (
         <div className="archived-banner" role="status">

@@ -126,7 +126,7 @@ export function useTabs(enabled: boolean) {
     // closing a terminal tab ends its shells (it cannot be reopened)
     const termGroups = ids.filter(isTermTab).map(id => id.slice(TERM_TAB.length))
     if (remember && termGroups.length) term.closeGroups(termGroups)
-    if (remember) setClosed(c => [...ids.filter(id => tabs.includes(id) && !isTermTab(id)).reverse(), ...c.filter(x => !ids.includes(x))].slice(0, 20))
+    if (remember) setClosed(c => [...ids.filter(id => !isTermTab(id) && (tabs.includes(id) || !!threads?.some(t => t.id === id))).reverse(), ...c.filter(x => !ids.includes(x))].slice(0, 20))
     if (active && ids.includes(active)) { // closing the open tab: go to its neighbour
       const to = next[Math.min(tabs.indexOf(active), next.length - 1)]
       navigate(to ? tabPath(to) : '/')
@@ -344,6 +344,8 @@ export function useTabs(enabled: boolean) {
 
 export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedClosed, reopen, issues, projRefs, liveProjIds, groups, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }: ReturnType<typeof useTabs>) {
   const [naming, setNaming] = useState('') // group whose label is being renamed
+  const [projCollapsed, setProjCollapsed] = useState(() => localStorage.getItem('pai-proj-tabs-collapsed') === '1')
+  useEffect(() => { localStorage.setItem('pai-proj-tabs-collapsed', projCollapsed ? '1' : '0') }, [projCollapsed])
   const [projHidden, setProjHidden] = useState(() => localStorage.getItem('pai-proj-tabs-hidden') === '1')
   useEffect(() => { localStorage.setItem('pai-proj-tabs-hidden', projHidden ? '1' : '0') }, [projHidden])
   const { threads, running, user, terms, hosts, upsertThread } = useApp()
@@ -510,14 +512,15 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
           )
         })}
         {projShown.length > 0 && !projHidden && (
-          <div className="tab-proj-group" role="group" aria-label="Pocket Projects tabs">
-            <button type="button" className="tab-proj-head"
-              aria-label={`Hide ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'} from tab bar`}
-              title={`Hide Pocket Projects tabs from tab bar (reopen from ⋯ menu)`}
-              onClick={() => setProjHidden(true)}>
+          <div className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''} ${projCollapsed && projShown.includes(active) ? 'has-active' : ''}`} role="group" aria-label="Pocket Projects tabs">
+            <button type="button" className="tab-proj-head" aria-expanded={!projCollapsed}
+              aria-label={projCollapsed ? `Expand ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}` : `Collapse ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}`}
+              title={projCollapsed ? `Expand Pocket Projects (${projShown.length})` : `Collapse Pocket Projects (${projShown.length})`}
+              onClick={() => setProjCollapsed(c => !c)}>
               <img src="/app-icons/projects.svg" alt="" className="tab-proj-ico" />
+              {projCollapsed && <span className="tab-proj-n tnum">{projShown.length}</span>}
             </button>
-            {projShown.map(id => {
+            {!projCollapsed && projShown.map(id => {
               const t = byId.get(id)
               const runItem = running.find(r => r.thread_id === id || (!!t?.provider_session_id && r.session_id === t.provider_session_id))
               const ref = projRefs[id] || ''
@@ -557,7 +560,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
         ...(projShown.length > 0 ? [{
           label: projHidden ? `Show Projects tabs (${projShown.length})` : `Hide Projects tabs (${projShown.length})`,
           icon: projHidden ? 'eye' : 'eye-off',
-          onSelect: () => setProjHidden(h => !h),
+          onSelect: () => { if (projHidden) { setProjHidden(false); setProjCollapsed(false) } else setProjHidden(true) },
         }, 'sep' as const] : []),
         { label: 'Close this tab', icon: 'x', disabled: i < 0, onSelect: () => close([active]) },
         { label: 'Close other tabs', disabled: i < 0 || shown.length < 2, onSelect: () => close(shown.filter(x => x !== active)) },
