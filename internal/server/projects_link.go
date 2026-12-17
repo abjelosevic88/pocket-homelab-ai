@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,11 +25,20 @@ const projectsScope = "projects:read"
 var projectsUse = core.Use{App: "projects", Scopes: []string{projectsScope},
 	Reason: "Group the conversations your Projects issues started by issue, in the sidebar and the tab bar, with each issue's title and state"}
 
+type projectsPR struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Title  string `json:"title,omitempty"`
+	State  string `json:"state,omitempty"`
+}
+
 type projectsIssue struct {
-	Title     string `json:"title"`
-	StateType string `json:"state_type"`
-	URL       string `json:"url"`
-	TeamName  string `json:"team_name,omitempty"`
+	Title         string       `json:"title"`
+	StateType     string       `json:"state_type"`
+	URL           string       `json:"url"`
+	TeamName      string       `json:"team_name,omitempty"`
+	WorkspaceName string       `json:"workspace_name,omitempty"`
+	PRs           []projectsPR `json:"prs,omitempty"`
 }
 
 type projectsCached struct {
@@ -39,9 +49,30 @@ type projectsCached struct {
 var (
 	projectsCache   sync.Map // email + "\x00" + ref → projectsCached
 	projectsRefRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,9}-[0-9]{1,9}$`)
+	projectsHostRe  = regexp.MustCompile(`^[a-z0-9.-]+(?::[0-9]+)?$`)
+	prNumberRe      = regexp.MustCompile(`/pulls?/([0-9]+)(?:[/?#]|$)`)
 	projectsHTTP    = &http.Client{Timeout: 8 * time.Second}
 	projectsCacheTT = 2 * time.Minute
 )
+
+// parseProjectsRef accepts "ATH-926" or "projects.example.com/ATH-926" and returns
+// canonical uppercase ref, lowercase host ("" for own instance), and uppercase key.
+func parseProjectsRef(raw string) (canonical, host, key string, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if h, k, hasHost := strings.Cut(raw, "/"); hasHost {
+		h = strings.ToLower(strings.TrimSpace(h))
+		k = strings.ToUpper(strings.TrimSpace(k))
+		if !projectsHostRe.MatchString(h) || !projectsRefRe.MatchString(k) {
+			return "", "", "", false
+		}
+		return strings.ToUpper(h) + "/" + k, h, k, true
+	}
+	k := strings.ToUpper(raw)
+	if !projectsRefRe.MatchString(k) {
+		return "", "", "", false
+	}
+	return k, "", k, true
+}
 
 // GET /projects-link?refs=AS-7,AS-13: is the link on for me, and those issues.
 func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +115,8 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 	// only the Projects workspaces open in a Projects window are open to
 	// Pocket AI: the conversations about the others are paused (Projects
 	// refuses their tool calls)
-	if ws := s.projectsWorkspaces(r.Context(), u.Email); len(ws) > 1 {
+	ws := s.projectsWorkspaces(r.Context(), u.Email)
+	if len(ws) > 1 {
 		active, own, open := []string{}, "", ""
 		for _, w := range ws {
 			if w.Active {
@@ -111,23 +143,23 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 		out["paused"] = paused
 	}
 	refs := []string{}
-	for _, ref := range strings.Split(r.URL.Query().Get("refs"), ",") {
-		if ref = strings.ToUpper(strings.TrimSpace(ref)); projectsRefRe.MatchString(ref) && len(refs) < 40 {
+	for _, rawRef := range strings.Split(r.URL.Query().Get("refs"), ",") {
+		if ref, _, _, ok := parseProjectsRef(rawRef); ok && !slices.Contains(refs, ref) && len(refs) < 40 {
 			refs = append(refs, ref)
 		}
 	}
-	for _, ref := range threads { // issues known only through forks get titles too
-		if len(refs) < 40 && !slices.Contains(refs, ref) && projectsRefRe.MatchString(ref) {
+	for _, rawRef := range threads { // issues known only through forks get titles too
+		if ref, _, _, ok := parseProjectsRef(rawRef); ok && len(refs) < 40 && !slices.Contains(refs, ref) {
 			refs = append(refs, ref)
 		}
 	}
 	if len(refs) > 0 {
-		out["issues"] = s.projectsIssues(r.Context(), u.Email, refs)
+		out["issues"] = s.projectsIssues(r.Context(), u.Email, refs, ws)
 	}
 	writeJSON(w, 200, out)
 }
 
-func (s *Server) projectsIssues(ctx context.Context, email string, refs []string) map[string]projectsIssue {
+func (s *Server) projectsIssues(ctx context.Context, email string, refs []string, ws []projectsWorkspace) map[string]projectsIssue {
 	got := map[string]projectsIssue{}
 	missing := []string{}
 	for _, ref := range refs {
@@ -148,15 +180,38 @@ func (s *Server) projectsIssues(ctx context.Context, email string, refs []string
 		return got
 	}
 	base := onThisHost(strings.TrimRight(tok.URL, "/"))
+	remoteByHost := map[string]projectsWorkspace{}
+	for _, w := range ws {
+		if w.ID > 0 && w.Address != "" {
+			remoteByHost[strings.ToLower(w.Address)] = w
+		}
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, ref := range missing {
+		_, host, key, ok := parseProjectsRef(ref)
+		if !ok {
+			continue
+		}
+		endpoint := base + "/api/v1/issues/" + url.PathEscape(key)
+		wsName := ""
+		if host != "" {
+			rem, found := remoteByHost[host]
+			if !found {
+				continue
+			}
+			endpoint = base + "/r/" + strconv.FormatInt(rem.ID, 10) + "/api/v1/issues/" + url.PathEscape(key)
+			wsName = rem.Name
+		}
 		wg.Add(1)
-		go func(ref string) {
+		go func(ref, endpoint, wsName string) {
 			defer wg.Done()
-			is, err := projectsGetIssue(ctx, base, tok.AccessToken, ref)
+			is, err := projectsGetIssue(ctx, endpoint, tok.AccessToken)
 			if err != nil && is == nil { // network trouble: try again next time
 				return
+			}
+			if is != nil && wsName != "" {
+				is.WorkspaceName = wsName
 			}
 			projectsCache.Store(email+"\x00"+ref, projectsCached{at: time.Now(), issue: is})
 			if is != nil {
@@ -164,13 +219,15 @@ func (s *Server) projectsIssues(ctx context.Context, email string, refs []string
 				got[ref] = *is
 				mu.Unlock()
 			}
-		}(ref)
+		}(ref, endpoint, wsName)
 	}
 	wg.Wait()
 	return got
 }
 
 type projectsWorkspace struct {
+	ID      int64  `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
 	Address string `json:"address"`
 	Own     bool   `json:"own"`
 	Active  bool   `json:"active"` // open to Pocket AI: a Projects window shows it (several may)
@@ -215,8 +272,8 @@ func (s *Server) projectsWorkspaces(ctx context.Context, email string) []project
 }
 
 // projectsGetIssue: nil, nil = the issue is gone or not yours.
-func projectsGetIssue(ctx context.Context, base, token, ref string) (*projectsIssue, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/issues/"+url.PathEscape(ref), nil)
+func projectsGetIssue(ctx context.Context, endpoint, token string) (*projectsIssue, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +298,13 @@ func projectsGetIssue(ctx context.Context, base, token, ref string) (*projectsIs
 		Team      *struct {
 			Name string `json:"name"`
 		} `json:"team"`
+		Attachments []struct {
+			Kind     string `json:"kind"`
+			Title    string `json:"title"`
+			Subtitle string `json:"subtitle"`
+			URL      string `json:"url"`
+			State    string `json:"state"`
+		} `json:"attachment_list"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1<<20)).Decode(&raw); err != nil {
 		return nil, err
@@ -248,6 +312,24 @@ func projectsGetIssue(ctx context.Context, base, token, ref string) (*projectsIs
 	is := projectsIssue{Title: raw.Title, StateType: raw.StateType, URL: raw.URL}
 	if raw.Team != nil {
 		is.TeamName = raw.Team.Name
+	}
+	seenPR := map[string]bool{}
+	for _, a := range raw.Attachments {
+		if a.Kind != "pull_request" || a.URL == "" || seenPR[a.URL] {
+			continue
+		}
+		seenPR[a.URL] = true
+		var num int
+		if m := prNumberRe.FindStringSubmatch(a.URL); len(m) == 2 {
+			num, _ = strconv.Atoi(m[1])
+		}
+		st := strings.ToLower(strings.TrimSpace(a.State))
+		if st == "" && a.Subtitle != "" {
+			if _, after, ok := strings.Cut(a.Subtitle, "·"); ok {
+				st = strings.ToLower(strings.TrimSpace(after))
+			}
+		}
+		is.PRs = append(is.PRs, projectsPR{Number: num, URL: a.URL, Title: a.Title, State: st})
 	}
 	return &is, nil
 }

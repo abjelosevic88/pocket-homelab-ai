@@ -594,7 +594,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "items")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"thread": t, "items": s.itemsOut(t.ID, items), "earlier": earlier})
+	writeJSON(w, http.StatusOK, map[string]any{"thread": t, "items": s.itemsOut(t.ID, items), "earlier": earlier, "pull_requests": s.threadPRs(r.Context(), t.ID)})
 }
 
 func (s *Server) handleEarlierItems(w http.ResponseWriter, r *http.Request) {

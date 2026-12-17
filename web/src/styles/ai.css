@@ -368,7 +368,18 @@
 .proj-ticket-name { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 0; font-weight: 600; color: var(--text); text-decoration: none; }
 a.proj-ticket-name:hover { color: var(--proj-ink); }
 .proj-ticket-name > .icon { flex-shrink: 0; color: var(--muted); }
-.proj-ticket-area { flex-shrink: 0; max-width: 44%; font-size: 11.5px; font-weight: 550; color: var(--proj-ink); }
+.proj-ticket-prs { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.proj-pr-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--proj) 38%, var(--border));
+  background: var(--surface); color: var(--text); font-size: 11.5px; font-weight: 600; text-decoration: none; white-space: nowrap; transition: background .12s, border-color .12s; }
+.proj-pr-chip:hover { background: var(--proj-soft); border-color: var(--proj); color: var(--proj-ink); }
+.proj-pr-chip.open { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); color: var(--success); }
+.proj-pr-chip.open:hover { background: var(--success-soft); border-color: var(--success); }
+.proj-pr-chip.merged { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); color: var(--accent-ink); }
+.proj-pr-chip.merged:hover { background: var(--accent-soft); border-color: var(--accent); }
+.proj-pr-chip.closed { border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); color: var(--danger); }
+.proj-pr-chip.closed:hover { background: var(--danger-soft); border-color: var(--danger); }
+.proj-pr-chip.draft { color: var(--muted); }
+.proj-ticket-area { flex-shrink: 0; max-width: 40%; font-size: 11.5px; font-weight: 550; color: var(--proj-ink); }
 .proj-ticket-where { color: var(--muted); font-weight: 450; }
 @media (max-width: 760px) { .archived-banner { padding: 7px 12px; gap: 8px; } .proj-ticket-bar { padding: 7px 12px; gap: 7px; flex-wrap: wrap; } .proj-ticket-area { max-width: 100%; } }
 .inline-ico { display: inline-block; vertical-align: -1px; margin-right: 4px; }

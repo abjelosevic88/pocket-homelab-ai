@@ -26,7 +26,7 @@ import { BatchReview, ThreadEvidence } from '../components/AppEvidence'
 import { RequestCard } from '../components/RequestCard'
 import { Select } from '../components/Select'
 import { ThreadRefChip } from '../components/ThreadRefChip'
-import { projectsPaused, projectsRef, refHost, refKey, reloadProjectsLink, useProjectsLink } from '../lib/projects'
+import { projectsPaused, projectsRef, refHost, refKey, reloadProjectsLink, useProjectsLink, type ProjectsPR } from '../lib/projects'
 import { AttachIssueDialog } from '../components/AttachIssueDialog'
 import { Timeline } from '../components/Timeline'
 import { PanelParentChip, PanelsChip, PhaseChip, reviewMaterial } from '../components/PanelChips'
@@ -111,9 +111,10 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
 
   const navigate = useNavigate()
   const loc = useLocation()
-  const { user, settings, providers, threads, upsertThread, dropThread, setViewing } = useApp()
+  const { user, settings, providers, threads, worktrees, upsertThread, dropThread, setViewing } = useApp()
   const { toast } = useToast()
   const [thread, setThread] = useState<Thread | null>(null)
+  const [threadPRs, setThreadPRs] = useState<string[]>([])
   const [rcBusy, setRcBusy] = useState(false)
   const [items, setItems] = useState<Item[] | null>(null)
   // a long conversation opens with its last turns; older ones load on request
@@ -194,6 +195,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
         got = [...p.items, ...got]; more = p.earlier
       }
       setThread(d.thread)
+      setThreadPRs(d.pull_requests || [])
       // reloaded (live updates came back): keep the older pages already shown
       const first = got.find(i => i.id > 0)?.id
       const kept = first ? (loadedRef.current || []).filter(i => i.id > 0 && i.id < first) : []
@@ -209,7 +211,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
 
   useEffect(() => {
     archivingRef.current = false
-    setThread(null); setItems(null); setEarlier(0); setMissing(false); setEditingTitle(false); atBottomRef.current = true; setAtBottom(true); setNewBelow(false)
+    setThread(null); setThreadPRs([]); setItems(null); setEarlier(0); setMissing(false); setEditingTitle(false); atBottomRef.current = true; setAtBottom(true); setNewBelow(false)
     loadedRef.current = null // the last conversation's messages aren't this one's
     load()
     setViewing(id)
@@ -587,9 +589,17 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       {!embedded && issueRef && (() => {
         const issue = projectsLink?.issues?.[issueRef]
         const key = refKey(issueRef)
-        const issueUrl = issue?.url || (projectsLink?.projects_url ? `${projectsLink.projects_url}/issue/${issueRef}` : '')
-        const area = [issue?.team_name, refHost(issueRef) || 'Pocket Projects'].filter(Boolean).join(' · ')
+        const host = refHost(issueRef)
+        const issueUrl = issue?.url || (host ? `https://${host}/issue/${key}` : projectsLink?.projects_url ? `${projectsLink.projects_url}/issue/${key}` : '')
+        const area = [issue?.workspace_name || host || 'Pocket Projects', issue?.team_name].filter(Boolean).join(' · ')
         const where = [hostName || 'This server', t.cwd ? shortPath(t.cwd) : ''].filter(Boolean).join(' · ')
+        const prNum = (u: string) => { const m = /\/pulls?\/(\d+)(?:[/?#]|$)/.exec(u); return m ? Number(m[1]) : 0 }
+        const prMap = new Map<string, ProjectsPR>()
+        for (const pr of issue?.prs || []) if (pr.url) prMap.set(pr.url, { ...pr, number: pr.number || prNum(pr.url) })
+        const wtPR = t.worktree_id ? worktrees.find(w => w.id === t.worktree_id)?.pr_url : ''
+        if (wtPR && !prMap.has(wtPR)) prMap.set(wtPR, { number: prNum(wtPR), url: wtPR })
+        for (const u of threadPRs) if (u && !prMap.has(u)) prMap.set(u, { number: prNum(u), url: u })
+        const prs = [...prMap.values()]
         return (
           <div className="proj-ticket-bar" role="region" aria-label="Pocket Projects ticket">
             <span className="proj-ticket-id tnum"><Icon name="layers" size={12} />{key}</span>
@@ -600,6 +610,18 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
               </a>
             ) : (
               <span className="proj-ticket-name ellipsis">{issue?.title || threadTitle(t)}</span>
+            )}
+            {prs.length > 0 && (
+              <span className="proj-ticket-prs">
+                {prs.map(pr => (
+                  <a key={pr.url} className={`proj-pr-chip ${pr.state || ''}`} href={pr.url} target="_blank" rel="noreferrer"
+                    title={[pr.number ? `PR #${pr.number}` : 'Pull request', pr.title, pr.state].filter(Boolean).join(' · ')}>
+                    <Icon name="merge" size={11} />
+                    <span className="tnum">{pr.number ? `PR #${pr.number}` : 'PR'}</span>
+                    <Icon name="external" size={10} />
+                  </a>
+                ))}
+              </span>
             )}
             <span className="proj-ticket-area ellipsis" title={`${area}${where ? ` · ${where}` : ''}`}>
               <span>{area}</span>
