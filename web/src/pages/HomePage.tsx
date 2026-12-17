@@ -7,7 +7,8 @@ import { api, ApiError, qs, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { shortPath, shortProviderName } from '../lib/format'
 import type { ProviderId, Thread, WorktreeRepoInfo, WorktreeSpec } from '../lib/types'
-import { accountOptions, AgentPicker, type AgentValue, defaultsFor } from '../components/AgentPicker'
+import { accountOptions, AgentPicker, defaultsFor } from '../components/AgentPicker'
+import { type NewThreadChoice, resolveNewThreadChoice, type SavedNewThreadChoice, serializeNewThreadChoice } from '../lib/newThreadChoice'
 import { Composer, type ComposerHandle } from '../components/Composer'
 import { BranchButton } from '../components/BranchPicker'
 import { FolderButton } from '../components/FolderPicker'
@@ -22,7 +23,7 @@ import { folderHistory, restoredFolder } from '../lib/folder-history'
 
 const LAST = 'pai-new-thread'
 
-type Choice = AgentValue & { cwd: string; host_id?: number; worktree?: WorktreeSpec | null }
+type Choice = NewThreadChoice
 
 
 /** A conversation another Pocket app prepared (?draft=<id>): the person reads it and presses send. */
@@ -150,26 +151,13 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
     catch (e) { toast(errMsg(e), 'err'); return false }
   }
 
-  // last choice wins, else the person's defaults
+  // last choice wins, else the person's defaults (permissions always follow Settings → Agents)
   useEffect(() => {
     if (inited.current || !settings || !providersReady) return
     inited.current = true
-    let saved: Partial<Choice> = {}
+    let saved: SavedNewThreadChoice = {}
     try { saved = JSON.parse(localStorage.getItem(lastChoiceKey) || '{}') } catch { /* ignore */ }
-    const pid = ((saved.provider && providers.find(p => p.id === saved.provider)?.available) ? saved.provider : (providers.find(p => p.id === settings.default_provider)?.available ? settings.default_provider : providers.find(p => p.available)?.id || settings.default_provider)) as ProviderId
-    const p = providers.find(x => x.id === pid)
-    const d = defaultsFor(p, settings)
-    const same = saved.provider === pid
-    setChoice({
-      provider: pid,
-      model: same && saved.model && p?.models?.some(m => m.id === saved.model) ? saved.model : d.model,
-      effort: same && saved.effort ? saved.effort : d.effort,
-      mode: same && saved.mode && p?.modes?.some(m => m.id === saved.mode) ? saved.mode : d.mode,
-      speed: same && saved.speed !== undefined && (saved.speed === '' || p?.speeds?.some(s => s.id === saved.speed && s.available)) ? saved.speed : d.speed,
-      cwd: saved.cwd || settings.default_cwd || '',
-      host_id: saved.host_id || 0,
-      worktree: saved.worktree?.mode === 'new' ? { mode: 'new' } : null,
-    })
+    setChoice(resolveNewThreadChoice(saved, providers, settings))
     const host = saved.host_id && hosts.some(h => h.id === saved.host_id) ? saved.host_id : 0
     const revision = folderRevision.current
     if (!draftId && !params.get('worktree')) {
@@ -181,10 +169,10 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
   }, [settings, providers, providersReady])
   // a prepared conversation never becomes the person's "last choice"
   useEffect(() => {
-    if (!choice || draftId) return
+    if (!choice || draftId || !settings) return
     // a worktree choice is kept as "on" only: bases and branches belong to one repo
-    localStorage.setItem(lastChoiceKey, JSON.stringify({ ...choice, worktree: choice.worktree ? { mode: 'new' } : null }))
-  }, [choice, draftId])
+    localStorage.setItem(lastChoiceKey, JSON.stringify(serializeNewThreadChoice(choice, providers, settings)))
+  }, [choice, draftId, providers, settings, lastChoiceKey])
   // a saved machine that was removed: back to this server
   const hostId = choice?.host_id && hosts.some(h => h.id === choice.host_id) ? choice.host_id : 0
   // the start page's repository (for the worktree switch): null = still looking, 'no' = not a git repo

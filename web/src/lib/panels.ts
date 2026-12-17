@@ -199,10 +199,11 @@ export const PANEL_TAB = 'panel:'
 export const isPanelTab = (id: string) => id.startsWith(PANEL_TAB)
 export const panelTab = (id: string) => PANEL_TAB + id
 
-/** What the tab bar shows for a panel's tab, or for the conversation of one of
- * its participants (those are in no list): kept per browser, so the tabs
- * survive a reload. `gone`: it was deleted, its tab closes. */
-export interface TabInfo { title: string; kind?: string; status?: string; provider?: string; gone?: boolean }
+/** What the tab bar shows for a panel's tab, a panel participant's conversation,
+ * or an archived conversation you opened (none of those live in the active
+ * thread list): kept per browser, so the tabs survive a reload. `gone`: it was
+ * deleted, its tab closes. */
+export interface TabInfo { title: string; kind?: string; status?: string; provider?: string; archived?: boolean; gone?: boolean }
 const TAB_INFO = 'pai-panel-tabs'
 let tabInfo: Record<string, TabInfo> = (() => { try { return JSON.parse(localStorage.getItem(TAB_INFO) || '{}') || {} } catch { return {} } })()
 const tabInfoSubs = new Set<() => void>()
@@ -211,11 +212,20 @@ function setTabInfo(next: Record<string, TabInfo>) {
   try { localStorage.setItem(TAB_INFO, JSON.stringify(Object.fromEntries(Object.entries(next).slice(-80)))) } catch { /* full */ }
   tabInfoSubs.forEach(f => f())
 }
-/** Remember what a tab shows (a panel: its tab id from panelTab; a participant: its conversation id). */
+/** Remember what a tab shows (a panel: its tab id from panelTab; a participant or archived chat: its conversation id). */
 export function rememberTab(id: string, info: TabInfo) {
   const cur = tabInfo[id]
-  if (cur && !cur.gone && cur.title === info.title && cur.kind === info.kind && cur.status === info.status && cur.provider === info.provider) return
+  if (cur && !cur.gone && cur.title === info.title && cur.kind === info.kind && cur.status === info.status && cur.provider === info.provider && !!cur.archived === !!info.archived) return
   setTabInfo({ ...tabInfo, [id]: info })
+}
+/** Whether the tab bar currently has remembered metadata for this tab id. */
+export const hasTabInfo = (id: string) => !!tabInfo[id]
+/** Drop remembered tab metadata (e.g. an archived chat was restored, closed, or deleted). */
+export function forgetTabInfo(id: string) {
+  if (!(id in tabInfo)) return
+  const next = { ...tabInfo }
+  delete next[id]
+  setTabInfo(next)
 }
 /** A panel changed state or went away (the "panel" event): its tab follows. */
 export function panelTabEvent(d: { id?: string; status?: string; title?: string }) {

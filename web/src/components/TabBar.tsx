@@ -10,14 +10,14 @@ import { accessOf } from '../lib/share'
 import type { ProviderId, Thread } from '../lib/types'
 import { Icon } from './icons'
 import { BgMark, backgroundTitle, hasBackground } from './Background'
-import { type MenuItem, MenuButton, useContextMenu } from './ui'
+import { copyText, download, errMsg, type MenuItem, MenuButton, useContextMenu, useToast } from './ui'
 import { useThreadMenu } from './ThreadMenu'
 import { keyCaps, useShortcuts } from '../lib/shortcuts'
 import { projectsRef, refHost, refKey, useProjectsLink } from '../lib/projects'
 import { idsOf, isTermTab, TERM_TAB, tabPath, useMachineItems, useTerminals } from '../lib/terminals'
 import { baseOf, fileIcon, fileTab, isFileTab, parseFileTab } from '../lib/files'
 import { RunDots } from './RunningList'
-import { isPanelTab, KIND_ICON, panelTab, tabInfoStore } from '../lib/panels'
+import { forgetTabInfo, isPanelTab, KIND_ICON, panelTab, tabInfoStore } from '../lib/panels'
 
 const KEY = 'pai-tabs'
 const load = (key = KEY): string[] => { try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : [] } catch { return [] } }
@@ -98,6 +98,8 @@ export function useTabs(enabled: boolean) {
   const close = useCallback((ids: string[], remember = true) => {
     const next = tabs.filter(x => !ids.includes(x))
     setTabs(next)
+    const info = tabInfoStore.get()
+    for (const id of ids) if (info[id]?.archived) forgetTabInfo(id)
     // closing a terminal tab ends its shells (it cannot be reopened)
     const termGroups = ids.filter(isTermTab).map(id => id.slice(TERM_TAB.length))
     if (remember && termGroups.length) term.closeGroups(termGroups)
@@ -249,7 +251,8 @@ export function useTabs(enabled: boolean) {
 
 export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedClosed, reopen, issues, groups, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }: ReturnType<typeof useTabs>) {
   const [naming, setNaming] = useState('') // group whose label is being renamed
-  const { threads, running, user, terms, hosts } = useApp()
+  const { threads, running, user, terms, hosts, upsertThread } = useApp()
+  const { toast } = useToast()
   const term = useTerminals()
   const machines = useMachineItems(async h => { const g = await term.open(h); if (g) navigate(`/term/${g}`) })
   const termGroup = (id: string) => isTermTab(id) ? term.groups.find(g => g.id === id.slice(TERM_TAB.length)) : undefined
@@ -260,10 +263,10 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
   const ctx = useContextMenu()
   const tm = useThreadMenu()
   const byId = new Map((threads || []).map(t => [t.id, t] as [string, Thread]))
-  // panels, and the conversations of their participants (in no list): what their tabs show
+  // panels, their participants, and opened archived chats (not in the active list): what their tabs show
   const extra = useSyncExternalStore(tabInfoStore.subscribe, tabInfoStore.get)
   // tabs of threads that are gone (deleted or archived) drop out — except the
-  // one on screen (an archived thread you opened keeps its tab)
+  // one on screen and archived chats explicitly opened (tracked in `extra`)
   const gone = tabs.filter(id => id !== active && !isFileTab(id) && (extra[id] ? !!extra[id].gone : isPanelTab(id) ? false : isTermTab(id) ? term.list !== null && !termGroup(id) : !!threads && !byId.has(id)))
   const shown = tabs.filter(id => !gone.includes(id))
   useEffect(() => { if (gone.length) close(gone, false) }, [gone.join()]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -279,10 +282,22 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
   if (!shown.length) return null
   const working = (t?: Thread) => !!t && (t.status === 'running' || t.status === 'waiting' || t.pending > 0 || running.some(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id)))
   const i = shown.indexOf(active)
+  const unarchiveTab = async (id: string) => {
+    try {
+      const th = await api.patch<Thread>(`${V1}/threads/${id}`, { archived: false })
+      if (th) { forgetTabInfo(id); upsertThread(th); toast('Moved out of archive') }
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
   const tabMenu = (id: string, t?: Thread): MenuItem[] => {
     const at = shown.indexOf(id)
+    const arch = !t && !!extra[id]?.archived
     return [
-      ...(t ? [...tm.items(t), 'sep' as const] : []),
+      ...(t ? [...tm.items(t), 'sep' as const] : arch ? [
+        { label: 'Move out of archive', icon: 'archive', onSelect: () => { void unarchiveTab(id) } },
+        { label: 'Copy link', icon: 'link', onSelect: () => { void copyText(`${location.origin}/t/${id}`).then(ok => toast(ok ? 'Link copied' : 'Could not copy', ok ? 'ok' : 'err')) } },
+        { label: 'Export as Markdown', icon: 'download', onSelect: () => download(`${V1}/threads/${id}/export.md`) },
+        'sep' as const,
+      ] : []),
       { label: 'Add to new group', icon: 'plus', onSelect: () => setNaming(newGroup([id])) },
       ...groups.filter(g => !g.tabs.includes(id)).map(g => ({ label: <span className="row"><span className={`tg-dot tg-${g.color}`} />Add to “{g.name || 'Unnamed group'}”</span>, onSelect: () => joinGroup(id, g.id) })),
       ...(groupOf(id) ? [{ label: 'Remove from group', onSelect: () => leaveGroup(id) }] : []),
@@ -355,11 +370,12 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
           const tLead = tg ? term.byId.get(tg.focus) || tts[0] : undefined
           const tBusy = tts.some(x => !x.ended && terms.busy_ids.includes(x.id))
           const file = isFileTab(id) ? parseFileTab(id) : null
-          const pn = !t ? extra[id] : undefined // a panel, or one of its participants' conversations
+          const pn = !t ? extra[id] : undefined // a panel, a participant, or an opened archived conversation
+          const archived = !!pn?.archived
           return (
             <div key={id} role="tab" aria-selected={on} tabIndex={0} draggable
-              className={`tab ${on ? 'on' : ''} ${drag === id ? 'dragging' : ''} ${t?.unread && !on ? 'unread' : ''} ${r.group ? `grouped tg-${r.group.color}` : ''} ${t?.pinned ? 'fav' : ''} ${colors[id] ? `tc tc-${colors[id]}` : ''}`}
-              title={pn ? pn.title : file ? `${file.path} · ${file.host ? hosts.find(h => h.id === file.host)?.name || 'Server' : 'This server'}` : t ? threadTitle(t) : tLead ? `${tLead.title} · ${tLead.host_name}${tts.length > 1 ? ` · ${tts.length} panes` : ''}` : ''}
+              className={`tab ${on ? 'on' : ''} ${archived ? 'archived' : ''} ${drag === id ? 'dragging' : ''} ${t?.unread && !on ? 'unread' : ''} ${r.group ? `grouped tg-${r.group.color}` : ''} ${t?.pinned ? 'fav' : ''} ${colors[id] ? `tc tc-${colors[id]}` : ''}`}
+              title={archived ? `${pn.title} · Archived` : pn ? pn.title : file ? `${file.path} · ${file.host ? hosts.find(h => h.id === file.host)?.name || 'Server' : 'This server'}` : t ? threadTitle(t) : tLead ? `${tLead.title} · ${tLead.host_name}${tts.length > 1 ? ` · ${tts.length} panes` : ''}` : ''}
               onClick={() => navigate(tabPath(id))}
               onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(tabPath(id)) } }}
               onContextMenu={e => ctx.open(e, () => tabMenu(id, byId.get(id)))}
@@ -376,7 +392,8 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
                 if (into !== from) { if (into) joinGroup(drag, into); else leaveGroup(drag) }
                 move(drag, id)
               }}>
-              {pn ? <span className={`tab-ico ${pn.provider || 'term'}`}>{pn.status === 'running' ? <span className="tab-busy" role="img" aria-label="Running" /> : <Icon name={pn.provider ? providerIcon(pn.provider) : KIND_ICON[pn.kind || ''] || 'panel'} size={13} />}</span>
+              {archived ? <span className="tab-ico archived" aria-label="Archived"><Icon name="archive" size={13} /></span>
+              : pn ? <span className={`tab-ico ${pn.provider || 'term'}`}>{pn.status === 'running' ? <span className="tab-busy" role="img" aria-label="Running" /> : <Icon name={pn.provider ? providerIcon(pn.provider) : KIND_ICON[pn.kind || ''] || 'panel'} size={13} />}</span>
               : file ? <span className="tab-ico term"><Icon name={fileIcon(file.path)} size={13} /></span> : isTermTab(id) ? <span className="tab-ico term">
                 {tBusy ? <span className="tab-term-busy" role="img" aria-label="Running a command"><RunDots size={11} /></span> : <Icon name="terminal" size={13} />}
               </span> : <span className={`tab-ico ${t?.provider || ''}`}>
@@ -387,6 +404,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
               </span>}
               {t?.pinned && <Icon name="star" size={11} fill className="fav-star" title="Favorite" />}
               <span className="tab-title">{pn ? pn.title : file ? baseOf(file.path) : t ? threadTitle(t) : tLead ? tLead.title : '…'}</span>
+              {archived && <span className="tab-arch-tag">Archived</span>}
               {tts.length > 1 && <span className="tab-panes" title={`${tts.length} panes`}><Icon name="split-right" size={10} />{tts.length}</span>}
               {t && <span className={`tab-privacy ${t.shares?.length ? 'shared' : ''}`} title={t.shares?.length ? (t.owner_name && t.owner_id !== user?.id ? `Shared by ${t.owner_name}` : 'Shared') : 'Private'}>
                 <Icon name={t.shares?.length ? 'users' : 'lock'} size={10} /></span>}

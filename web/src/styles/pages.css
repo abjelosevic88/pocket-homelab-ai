@@ -123,6 +123,15 @@
 .tab:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-soft); }
 .tab.on { background: var(--bg); color: var(--text); margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--accent) 65%, var(--border)); border-bottom-color: transparent; padding-bottom: 1px;
   box-shadow: 0 1px 0 var(--bg), inset 0 1px 0 color-mix(in srgb, var(--accent) 35%, transparent), 0 -1px 10px -1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.tab.archived { width: 224px; gap: 6px; border: 1px dashed color-mix(in srgb, var(--muted) 42%, var(--border)); border-bottom-color: transparent; background: color-mix(in srgb, var(--surface-2) 60%, transparent); color: var(--muted); }
+.tab.archived:hover { background: var(--surface-2); color: var(--text-2); }
+.tab.archived.on { background: var(--bg); color: var(--text-2); border: 1px dashed color-mix(in srgb, var(--muted) 75%, var(--border)); border-bottom-color: transparent;
+  box-shadow: 0 1px 0 var(--bg), inset 0 1px 0 color-mix(in srgb, var(--muted) 22%, transparent); }
+.tab.archived .tab-title { font-style: italic; }
+.tab-ico.archived { color: var(--muted); }
+.tab.archived.on .tab-ico.archived { color: var(--text-2); }
+.tab-arch-tag { flex-shrink: 0; font-size: 10px; font-weight: 600; line-height: 1; padding: 3px 5px; border-radius: 4px; background: var(--surface-3); color: var(--muted); letter-spacing: .01em; }
+.tab.archived.on .tab-arch-tag { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
 .tab.dragging { opacity: .45; }
 .tab.unread .tab-title { color: var(--text); font-weight: 600; }
 .tab-ico { position: relative; display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; color: var(--faint); }

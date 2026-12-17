@@ -30,7 +30,7 @@ import { projectsPaused, projectsRef, refKey, reloadProjectsLink, useProjectsLin
 import { AttachIssueDialog } from '../components/AttachIssueDialog'
 import { Timeline } from '../components/Timeline'
 import { PanelParentChip, PanelsChip, PhaseChip, reviewMaterial } from '../components/PanelChips'
-import { openPanelSheet, PANEL_COMMANDS, rememberTab } from '../lib/panels'
+import { forgetTabInfo, openPanelSheet, PANEL_COMMANDS, rememberTab } from '../lib/panels'
 import { FileLinkContext } from '../components/Markdown'
 import { NotebookPane, withReading, type Reading } from '../components/Notebook'
 import { PrivacyBadge, ShareDialog } from '../components/ShareDialog'
@@ -162,8 +162,15 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   // the list's copy is fresher while the detail loads
   const listCopy = threads?.find(t => t.id === id) || null
   const t = thread || listCopy
-  // a panel's participant is in no list: its tab gets its name from here
-  useEffect(() => { if (t?.source === 'panel') rememberTab(t.id, { title: t.title, provider: t.provider }) }, [t?.id, t?.source, t?.title, t?.provider]) // eslint-disable-line react-hooks/exhaustive-deps
+  // skip remembering as an archived tab when the user is archiving it right now (which closes the tab)
+  const archivingRef = useRef(false)
+  // a panel's participant or an archived chat is not in the active list: its tab gets its name & state from here
+  useEffect(() => {
+    if (!t) return
+    if (t.source === 'panel') rememberTab(t.id, { title: t.title, provider: t.provider })
+    else if (t.archived) { if (!archivingRef.current) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true }) }
+    else if (listCopy) forgetTabInfo(t.id)
+  }, [t?.id, t?.source, t?.title, t?.preview, t?.provider, t?.archived, listCopy]) // eslint-disable-line react-hooks/exhaustive-deps
   const hostName = useHostName(t?.host_id)
   // a Projects conversation whose workspace isn't the one open in Projects
   const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id]))
@@ -195,12 +202,13 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       setMissing(false)
       upsertThread(d.thread)
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setMissing(true)
+      if (e instanceof ApiError && e.status === 404) { forgetTabInfo(id); setMissing(true) }
       else toast(errMsg(e), 'err')
     }
   }, [id, upsertThread, toast])
 
   useEffect(() => {
+    archivingRef.current = false
     setThread(null); setItems(null); setEarlier(0); setMissing(false); setEditingTitle(false); atBottomRef.current = true; setAtBottom(true); setNewBelow(false)
     loadedRef.current = null // the last conversation's messages aren't this one's
     load()
@@ -444,7 +452,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   }
   const remove = async () => {
     setConfirmDelete(false)
-    try { await api.del(`${V1}/threads/${id}`); dropThread(id); navigate(pathAfterDelete(id)); toast('Thread deleted') } catch (e) { toast(errMsg(e), 'err') }
+    try { await api.del(`${V1}/threads/${id}`); forgetTabInfo(id); dropThread(id); navigate(pathAfterDelete(id)); toast('Thread deleted') } catch (e) { toast(errMsg(e), 'err') }
   }
   const clearQueue = async () => {
     try { await api.del(`${V1}/threads/${id}/queue`); load() } catch (e) { toast(errMsg(e), 'err') }
@@ -515,7 +523,13 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
     { label: 'Fork into a new thread', icon: 'fork', disabled: t.source === 'ask' || !t.provider_session_id || !canRun, hint: 'Claude Code or Codex', onSelect: fork },
     { label: 'Export as Markdown', icon: 'download', onSelect: () => download(`${V1}/threads/${id}/export.md`) },
     'sep',
-    { label: t.archived ? 'Move out of archive' : 'Archive', icon: 'archive', onSelect: async () => { const th = await patch({ archived: !t.archived }); if (th?.archived) { dropThread(id); if (!embedded && tabBarOn()) navigate(pathAfterDelete(id)); toast('Archived') } } },
+    { label: t.archived ? 'Move out of archive' : 'Archive', icon: 'archive', onSelect: async () => {
+      const want = !t.archived
+      if (want) archivingRef.current = true
+      const th = await patch({ archived: want })
+      if (th?.archived) { forgetTabInfo(id); dropThread(id); if (!embedded && tabBarOn()) navigate(pathAfterDelete(id)); toast('Archived') }
+      else { archivingRef.current = false; if (th) toast('Moved out of archive') }
+    } },
     settings?.delete_no_confirm
       ? { label: 'Delete', icon: 'trash', danger: true, onSelect: remove }
       : { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => setConfirmDelete(true) },
@@ -542,6 +556,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
             </h1>
           )}
           <div className="thread-sub">
+            {t.archived && <span className="archived-chip" title="Archived conversation"><Icon name="archive" size={11} />Archived</span>}
             <PrivacyBadge thread={t} access={access} onShare={owner ? () => setSharing(true) : undefined} />
             <ProviderBadge provider={t.provider} size="xs" />
             <ThreadRefChip threadId={t.id} source={t.source} owner={owner} attached={!!issueRef} rev={refRev} />
@@ -568,6 +583,20 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
           <MenuButton items={menu} label="Thread menu" align="right"><Icon name="more" size={17} /></MenuButton>
         </div>
       </header>
+
+      {t.archived && (
+        <div className="archived-banner" role="status">
+          <Icon name="archive" size={14} />
+          <span className="archived-banner-text">
+            <strong>Archived</strong> — {owner && canRun ? 'sending a message moves it back to your active threads.' : 'read-only archived conversation.'}
+          </span>
+          {owner && (
+            <button type="button" className="btn sm" onClick={async () => { const th = await patch({ archived: false }); if (th && !th.archived) toast('Moved out of archive') }}>
+              Move out of archive
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="thread-scroll" ref={scroller} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown}>
         <div className="thread-inner">
@@ -623,7 +652,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
             <div className="callout info"><Icon name="eye" size={15} /><span>{t.owner_name || 'Someone'} shared this chat with you to read. Only they send messages in it.</span></div>
           ) : canRun ? (
             <><Composer key={id} ref={composer} draftKey={id} autoFocus onSend={(text, up, now) => send(aboutOn ? withReading(readingNow, text) : text, up, now)} onCommand={localCommand} onSide={owner && t.source !== 'ask' ? q => { void side.ask(q) } : undefined} skills={t.source === 'ask' ? undefined : { provider: t.provider, cwd: t.cwd, account_id: t.account_id, host_id: t.host_id, host_home: t.host_home }} running={running} onStop={t.external && !t.live && !t.reattached ? undefined : interrupt} disabled={!!t.external && !t.live && !t.reattached}
-              placeholder={t.external && !t.live && !t.reattached ? 'It is running in another app right now — you can reply here once it has finished' : running ? 'Add a message — it is sent when the agent is done…' : pending.length ? 'Or type an answer…' : `Reply to ${providerName(t.provider)}…`}
+              placeholder={t.external && !t.live && !t.reattached ? 'It is running in another app right now — you can reply here once it has finished' : running ? 'Add a message — it is sent when the agent is done…' : pending.length ? 'Or type an answer…' : t.archived ? `Reply to ${providerName(t.provider)} (moves out of archive)…` : `Reply to ${providerName(t.provider)}…`}
               footer={<>
                 {t.source === 'ask' && owner && <span className="thread-pickers"><AgentPicker compact ask showProvider={false} value={{ provider: t.provider || 'claude', model: t.model, effort: t.effort, mode: t.mode, account_id: t.account_id || 0 }}
                   onChange={ch => patch(ch as Partial<Thread>)} /></span>}

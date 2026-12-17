@@ -1,5 +1,5 @@
 // Threads, grouped by time, with search (titles here, all messages on Enter), folder filter, favorites and archive.
-import { useRunningPanels } from '../lib/panels'
+import { rememberTab, useRunningPanels } from '../lib/panels'
 import type React from 'react'
 import { RunDots, RunningList, elapsed, useNow } from './RunningList'
 import { idsOf, useTerminals } from '../lib/terminals'
@@ -110,6 +110,10 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
   }, [view, threads])
 
   const go = (path: string) => { navigate(path); onNavigate() }
+  const openThread = (t: Thread) => {
+    if (t.archived) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true })
+    go(`/t/${t.id}`)
+  }
   // Away from keyboard: agents carry on without you; back = decide what they saved
   const saved = (away?.items.length || 0) + (away?.on ? away.waiting.length : 0)
   const toggleAway = async () => {
@@ -171,7 +175,7 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
   const hasActive = (t: Thread, depth = 0): boolean => t.id === activeId || (depth < 4 && (kids.get(t.id) || []).some(k => hasActive(k, depth + 1)))
   const rowsOf = (t: Thread, depth = 0): React.ReactNode => (
     <Fragment key={t.id}>
-      <ThreadRow t={t} child={depth > 0} active={t.id === activeId} onOpen={() => go(`/t/${t.id}`)} onContextMenu={e => ctx.open(e, () => tm.items(t))} />
+      <ThreadRow t={t} child={depth > 0} active={t.id === activeId} onOpen={() => openThread(t)} onContextMenu={e => ctx.open(e, () => tm.items(t))} />
       {depth < 4 && (kids.get(t.id) || []).map(k => rowsOf(k, depth + 1))}
     </Fragment>
   )
@@ -332,7 +336,7 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
                       </button>
                       {issueUrl && <a className="sb-issue-open" href={issueUrl} target="_blank" rel="noreferrer" title={`Open ${refKey(g.ref)} in Pocket Projects`} aria-label={`Open ${refKey(g.ref)} in Pocket Projects`}><Icon name="external" size={13} /></a>}
                     </div>
-                    {open && g.items.map(t => <ThreadRow key={t.id} t={t} active={t.id === activeId} onOpen={() => go(`/t/${t.id}`)} onContextMenu={e => ctx.open(e, () => tm.items(t))} />)}
+                    {open && g.items.map(t => <ThreadRow key={t.id} t={t} active={t.id === activeId} onOpen={() => openThread(t)} onContextMenu={e => ctx.open(e, () => tm.items(t))} />)}
                   </div>
                 )
               })}

@@ -13,6 +13,7 @@
     "test:drawings": "node --test tests/drawings.test.ts",
     "test:lookup": "node --test tests/lookup.test.ts",
     "test:panelmachine": "node --test tests/panel-machine.test.ts",
+    "test:newthreadchoice": "node --test tests/new-thread-choice.test.ts",
     "test:mobile": "node tests/mobile.mjs",
     "test:worktrees": "node tests/worktree-cleanup.mjs"
   },

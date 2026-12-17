@@ -1,6 +1,7 @@
-import { panelTabEvent } from './panels'
+import { forgetTabInfo, hasTabInfo, panelTabEvent, rememberTab } from './panels'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, V1 } from './api'
+import { threadTitle } from './format'
 import { openSSE } from './sse'
 import type { Account, AuthStatus, AwaySummary, Host, Worktree, Limits, Provider, Recipe, Settings, SettingsResponse, Thread, User, Workspace, RunningItem } from './types'
 
@@ -204,6 +205,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { if (settings?.title) document.title = settings.title }, [settings?.title])
 
   const upsertThread = useCallback((t: Thread) => {
+    if (t.archived) {
+      if (hasTabInfo(t.id)) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true })
+    } else if (t.source !== 'panel') {
+      forgetTabInfo(t.id)
+    }
     setThreads(list => {
       if (!list) return list
       if (t.archived) return list.filter(x => x.id !== t.id)
@@ -244,7 +250,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const theirs = !!t.owner_id && t.owner_id !== userRef.current?.id // shared with me: no pings
         if (before && before !== t.status && !theirs) notifyBrowser(t, before, viewingRef.current, settingsRef.current)
       },
-      thread_removed: () => { reloadThreads().catch(() => {}) },
+      thread_removed: d => { const rid = (d as { id?: string })?.id; if (rid) forgetTabInfo(rid); reloadThreads().catch(() => {}) },
       limits: d => setLimits((d || {}) as Limits),
       accounts: () => { reloadAccounts().catch(() => {}) },
       hosts: () => { reloadHosts().catch(() => {}) },

@@ -4,20 +4,17 @@ import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { planName } from '../lib/format'
 import { providerName } from '../lib/format'
-import { ACP_IDS, type AgentDefaults, type Account, type HostLogin, type Provider, type ProviderId, type Settings, isAcp } from '../lib/types'
+import { ACP_IDS, type Account, type HostLogin, type Provider, type ProviderId, isAcp } from '../lib/types'
+import { type AgentChoice, defaultsFor, settingsFor } from '../lib/newThreadChoice'
 import { type Option, Select } from './Select'
 import { Segmented } from './ui'
 import { Icon } from './icons'
 
-export interface AgentValue { provider: ProviderId | ''; model: string; effort: string; mode: string; speed?: string; account_id?: number; host_home?: string }
+export type AgentValue = AgentChoice
+export { defaultsFor, settingsFor }
 
 const EFFORT_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', none: 'None' }
 export const effortLabel = (e: string) => EFFORT_LABEL[e] || e
-
-/** The person's saved defaults for one provider. */
-export function settingsFor(s: Settings, id: ProviderId): AgentDefaults | undefined {
-  return isAcp(id) ? s.agents?.[id] : s[id]
-}
 
 /** The agents to offer: Claude Code and Codex always, an ACP agent once it is set up
  *  (or when it is the one in use). */
@@ -25,18 +22,6 @@ export function offeredProviders(providers: Provider[], current?: string): Provi
   const ids: ProviderId[] = ['claude', 'codex']
   for (const p of providers) if (isAcp(p.id) && (p.available || p.id === current)) ids.push(p.id)
   return ids
-}
-
-/** The person's defaults for a provider, falling back to the provider's own. */
-export function defaultsFor(p: Provider | undefined, s: Settings | null): Omit<AgentValue, 'provider'> {
-  const mine = p && s ? settingsFor(s, p.id) : undefined
-  return {
-    model: mine?.model || p?.default_model || '',
-    effort: mine?.effort || p?.default_effort || '',
-    mode: mine?.mode || p?.default_mode || '',
-    speed: mine?.speed || '',
-    account_id: mine?.account_id || 0,
-  }
 }
 
 /** One line about a login for pickers: plan, email, and whether another
