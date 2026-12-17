@@ -78,10 +78,12 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		ShowThinking        *bool                          `json:"show_thinking"`
 		DeleteNoConfirm     *bool                          `json:"delete_no_confirm"`
 		ArchiveDeleteDays   *int                           `json:"archive_delete_days"`
+		InactiveDeleteDays  *int                           `json:"inactive_delete_days"`
 		UsageWidget         *bool                          `json:"usage_widget"`
 		WorktreeAutoCleanup *bool                          `json:"worktree_auto_cleanup"`
 		WorktreeIdleDays    *int                           `json:"worktree_idle_days"`
 		ThreadTabs          *bool                          `json:"thread_tabs"`
+		TabCloseAction      *string                        `json:"tab_close_action"`
 		UsagePinned         *[]string                      `json:"usage_pinned"`
 		Sidebar             *[]string                      `json:"sidebar"`
 		Shortcuts           *map[string]string             `json:"shortcuts"`
@@ -340,6 +342,24 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		st.ArchiveDeleteDays = *in.ArchiveDeleteDays
 	}
+	if in.InactiveDeleteDays != nil {
+		if *in.InactiveDeleteDays < 0 || *in.InactiveDeleteDays > 3650 {
+			writeErr(w, http.StatusBadRequest, "inactive_delete_days must be 0 (never) to 3650")
+			return
+		}
+		st.InactiveDeleteDays = *in.InactiveDeleteDays
+	}
+	if in.TabCloseAction != nil {
+		switch *in.TabCloseAction {
+		case "", "keep":
+			st.TabCloseAction = "keep"
+		case "stop", "archive":
+			st.TabCloseAction = *in.TabCloseAction
+		default:
+			writeErr(w, http.StatusBadRequest, "tab_close_action must be keep, stop, or archive")
+			return
+		}
+	}
 	for _, b := range []struct {
 		in  *bool
 		out *bool
@@ -370,6 +390,13 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			base = context.Background()
 		}
 		go s.deleteOldArchived(base, u.ID) // right away, not an hour later
+	}
+	if in.InactiveDeleteDays != nil && *in.InactiveDeleteDays > 0 {
+		base := s.rt.ctx
+		if base == nil {
+			base = context.Background()
+		}
+		go s.deleteOldInactive(base, u.ID) // right away, not an hour later
 	}
 	s.touch()
 	st, _ = s.store.GetSettings(ctx, u.ID)

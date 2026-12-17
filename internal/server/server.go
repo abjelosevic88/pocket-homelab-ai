@@ -215,6 +215,7 @@ func (s *Server) housekeeping(ctx context.Context) {
 		if users, err := s.store.ListUsers(ctx); err == nil {
 			for _, u := range users {
 				s.deleteOldArchived(ctx, u.ID)
+				s.deleteOldInactive(ctx, u.ID)
 			}
 		}
 		select {

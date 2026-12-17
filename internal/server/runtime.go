@@ -746,6 +746,48 @@ func (rt *engine) stop(threadID string) {
 	}
 }
 
+// isBusy reports whether a thread currently has active work, pending requests,
+// Remote Control, or is being driven externally.
+func (rt *engine) isBusy(threadID string) bool {
+	if rt.isExternal(threadID) || rt.remoteWanted(threadID) {
+		return true
+	}
+	r := rt.get(threadID)
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.working() || r.remote || len(r.pending) > 0
+}
+
+// stopIdle stops a thread's process if it is running and idle (no active turn,
+// queued messages, background work, pending requests, or Remote Control).
+func (rt *engine) stopIdle(threadID string) bool {
+	if rt.isExternal(threadID) || rt.remoteWanted(threadID) {
+		return false
+	}
+	rt.mu.Lock()
+	r := rt.runs[threadID]
+	if r == nil {
+		rt.mu.Unlock()
+		return false
+	}
+	r.mu.Lock()
+	if r.working() || r.remote || len(r.pending) > 0 {
+		r.mu.Unlock()
+		rt.mu.Unlock()
+		return false
+	}
+	delete(rt.runs, threadID)
+	r.mu.Unlock()
+	rt.mu.Unlock()
+	rt.flush(r)
+	_ = r.sess.Close()
+	r.cancel()
+	return true
+}
+
 // reaper stops processes that sat idle longer than IDLE_TIMEOUT.
 func (rt *engine) reaper(ctx context.Context) {
 	t := time.NewTicker(time.Minute)

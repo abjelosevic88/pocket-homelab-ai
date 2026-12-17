@@ -189,6 +189,46 @@ func (s *Store) ArchivedBefore(ctx context.Context, userID int64, cutoff string)
 	return ids, rows.Err()
 }
 
+// InactiveBefore lists a person's unarchived, non-favorite, idle threads with
+// no activity since before cutoff; panel participants and threads with active
+// heartbeats, waiting deferred prompts or Remote Control are left out.
+func (s *Store) InactiveBefore(ctx context.Context, userID int64, cutoff string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM threads
+		WHERE user_id = ? AND archived = 0 AND pinned = 0 AND source != 'panel'
+		  AND status NOT IN ('running', 'waiting')
+		  AND activity_at != '' AND activity_at < ?
+		  AND NOT EXISTS (SELECT 1 FROM heartbeats h WHERE h.thread_id = threads.id)
+		  AND NOT EXISTS (SELECT 1 FROM deferred_prompts d WHERE d.thread_id = threads.id AND d.status IN ('waiting', 'dispatching'))
+		  AND NOT EXISTS (SELECT 1 FROM thread_remote r WHERE r.thread_id = threads.id)`, userID, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ThreadHasScheduledWork reports whether a thread has an active heartbeat, a
+// deferred prompt waiting to fire, or Remote Control turned on, so automatic
+// cleanup leaves it alone.
+func (s *Store) ThreadHasScheduledWork(ctx context.Context, threadID string) bool {
+	var one int
+	if err := s.DB.QueryRowContext(ctx, `SELECT 1 FROM heartbeats WHERE thread_id = ?
+		UNION ALL SELECT 1 FROM deferred_prompts WHERE thread_id = ? AND status IN ('waiting', 'dispatching')
+		UNION ALL SELECT 1 FROM thread_remote WHERE thread_id = ?
+		LIMIT 1`, threadID, threadID, threadID).Scan(&one); err == nil {
+		return true
+	}
+	return false
+}
+
 // ThreadBySession finds a person's thread that resumes a provider session.
 func (s *Store) ThreadBySession(ctx context.Context, userID int64, provider, sessionID string) (*Thread, error) {
 	return scanThread(s.DB.QueryRowContext(ctx, `SELECT `+threadCols+` FROM threads WHERE user_id = ? AND provider = ? AND provider_session_id = ? ORDER BY created_at LIMIT 1`, userID, provider, sessionID))

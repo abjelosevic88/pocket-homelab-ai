@@ -166,8 +166,10 @@ export interface Settings {
   /** Delete a conversation from its menu without asking first. */
   delete_no_confirm?: boolean
   archive_delete_days?: number
+  inactive_delete_days?: number
   usage_widget: boolean
   thread_tabs: boolean
+  tab_close_action?: 'keep' | 'stop' | 'archive'
   worktree_auto_cleanup?: boolean
   /** Archive worktrees with no prompts, commits or file changes for this many days (branch and work kept); 0 = never. */
   worktree_idle_days?: number

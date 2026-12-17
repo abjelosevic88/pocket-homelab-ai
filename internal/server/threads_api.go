@@ -39,6 +39,7 @@ func (s *Server) threadRoutes(r chi.Router) {
 	r.Post("/threads/{id}/queue/{key}/now", s.handleSendNow)
 	r.Post("/threads/{id}/queue/{key}/edit", s.handleEditQueued)
 	r.Post("/threads/{id}/interrupt", s.handleInterrupt)
+	r.Post("/threads/{id}/stop-idle", s.handleStopIdle)
 	r.Post("/threads/{id}/restart", s.handleRestartSession)
 	r.Get("/threads/{id}/mcp", s.handleMCPStatus) // mcp_api.go
 	r.Post("/threads/{id}/mcp", s.handleMCPAction)
@@ -639,6 +640,7 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		Title    *string `json:"title"`
 		Pinned   *bool   `json:"pinned"`
 		Archived *bool   `json:"archived"`
+		IfIdle   bool    `json:"if_idle"`
 		Model    *string `json:"model"`
 		Effort   *string `json:"effort"`
 		Mode     *string `json:"mode"`
@@ -738,6 +740,13 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		t.Pinned = *in.Pinned
 	}
 	if in.Archived != nil {
+		if *in.Archived && in.IfIdle && (t.Pinned || t.Status == "running" || t.Status == "waiting" || s.rt.isBusy(t.ID) || s.store.ThreadHasScheduledWork(r.Context(), t.ID)) {
+			// Automatic archive (e.g. closing a tab): leave favorites, active
+			// work, Remote Control and scheduled heartbeats alone.
+			s.rt.decorate(t)
+			writeJSON(w, http.StatusOK, t)
+			return
+		}
 		t.Archived = *in.Archived
 	}
 	if in.Model != nil && *in.Model != t.Model {
@@ -953,6 +962,20 @@ func (s *Server) handleInterrupt(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// POST /threads/{id}/stop-idle: end the thread's CLI process if it is idle,
+// freeing memory without interrupting active work or Remote Control.
+func (s *Server) handleStopIdle(w http.ResponseWriter, r *http.Request) {
+	t := s.thread(w, r)
+	if t == nil {
+		return
+	}
+	stopped := s.rt.stopIdle(t.ID)
+	if stopped {
+		s.rt.publishThread(t)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"stopped": stopped})
 }
 
 // POST /threads/{id}/restart: a new process on the same session, so MCP

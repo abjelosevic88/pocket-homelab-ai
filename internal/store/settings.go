@@ -67,6 +67,10 @@ type Settings struct {
 	// Archived conversations are deleted this many days after they went to
 	// the archive (favorites kept); 0 = never, the default.
 	ArchiveDeleteDays int `json:"archive_delete_days"`
+	// Unarchived conversations with no activity for this many days are
+	// deleted automatically (favorites, running agents, Remote Control,
+	// heartbeats and waiting prompts are kept); 0 = never, the default.
+	InactiveDeleteDays int `json:"inactive_delete_days"`
 
 	// The plan-limit panel in the sidebar, and which limits it shows
 	// ("provider:window id"; empty = all of them).
@@ -74,9 +78,10 @@ type Settings struct {
 	UsagePinned []string `json:"usage_pinned"`
 
 	// Open threads as tabs along the top (the tabs themselves live in the
-	// browser).
-	ThreadTabs          bool `json:"thread_tabs"`
-	WorktreeAutoCleanup bool `json:"worktree_auto_cleanup"`
+	// browser), and what closing a tab does: keep | stop | archive.
+	ThreadTabs          bool   `json:"thread_tabs"`
+	TabCloseAction      string `json:"tab_close_action"`
+	WorktreeAutoCleanup bool   `json:"worktree_auto_cleanup"`
 	// Archive worktrees with no prompts, commits or file changes for this
 	// many days (branch and uncommitted work kept); 0 = never.
 	WorktreeIdleDays int `json:"worktree_idle_days"`
@@ -102,17 +107,18 @@ func defaults() Settings {
 		Claude:     AgentDefaults{Model: "default", Effort: "high", Mode: "default"},
 		Codex:      AgentDefaults{Model: "", Effort: "high", Mode: "on-request"},
 		NotifyKind: "apprise", NotifyFinished: true, NotifyInput: true, NotifyFailed: true, NotifyOnlyAway: true,
-		EnterSends:  true,
-		UsageWidget: true,
-		ThreadTabs:  true,
-		Sidebar:     []string{},
-		Shortcuts:   map[string]string{},
-		UsageNames:  map[string]string{},
-		UsageLinks:  map[string]string{},
-		Agents:      map[string]AgentDefaults{},
-		AppModels:   map[string]string{},
-		AppSeen:     map[string]string{},
-		AppAccounts: map[string]int64{},
+		EnterSends:     true,
+		UsageWidget:    true,
+		ThreadTabs:     true,
+		TabCloseAction: "keep",
+		Sidebar:        []string{},
+		Shortcuts:      map[string]string{},
+		UsageNames:     map[string]string{},
+		UsageLinks:     map[string]string{},
+		Agents:         map[string]AgentDefaults{},
+		AppModels:      map[string]string{},
+		AppSeen:        map[string]string{},
+		AppAccounts:    map[string]int64{},
 	}
 }
 
@@ -226,6 +232,8 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			st.DeleteNoConfirm = v == "1"
 		case "archive_delete_days":
 			st.ArchiveDeleteDays, _ = strconv.Atoi(v)
+		case "inactive_delete_days":
+			st.InactiveDeleteDays, _ = strconv.Atoi(v)
 		case "usage_widget":
 			st.UsageWidget = v != "0"
 		case "worktree_auto_cleanup":
@@ -234,6 +242,10 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			st.WorktreeIdleDays, _ = strconv.Atoi(v)
 		case "thread_tabs":
 			st.ThreadTabs = v != "0"
+		case "tab_close_action":
+			if v == "keep" || v == "stop" || v == "archive" {
+				st.TabCloseAction = v
+			}
 		case "usage_pinned":
 			st.UsagePinned = splitList(v)
 		case "sidebar":
@@ -292,6 +304,7 @@ func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) err
 		"notify_input": b2s(st.NotifyInput), "notify_failed": b2s(st.NotifyFailed), "notify_only_away": b2s(st.NotifyOnlyAway),
 		"enter_send_now": b2s(st.EnterSendNow), "enter_sends": b2s(st.EnterSends), "show_thinking": b2s(st.ShowThinking),
 		"delete_no_confirm": b2s(st.DeleteNoConfirm), "archive_delete_days": strconv.Itoa(st.ArchiveDeleteDays),
+		"inactive_delete_days": strconv.Itoa(st.InactiveDeleteDays), "tab_close_action": st.TabCloseAction,
 		"usage_widget": b2s(st.UsageWidget), "thread_tabs": b2s(st.ThreadTabs), "usage_pinned": strings.Join(st.UsagePinned, ","),
 		"worktree_auto_cleanup": b2s(st.WorktreeAutoCleanup),
 		"worktree_idle_days":    strconv.Itoa(st.WorktreeIdleDays),

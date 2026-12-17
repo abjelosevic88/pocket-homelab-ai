@@ -40,9 +40,23 @@ export function GeneralTab() {
           <Select label="Delete archived conversations after" size="sm" searchable={false} value={s.archive_delete_days || 0} onChange={v => save({ archive_delete_days: v })}
             options={[0, 7, 14, 30, 60, 90, 180, 365].map(d => ({ value: d, label: d ? `${d} days` : 'Never' }))} />
         </SettingRow>
+        <SettingRow title="Delete inactive conversations after" help="Conversations with no activity for this long are deleted for good, without having to archive them first. Favorites, active agents, Remote Control and scheduled heartbeats are kept. Never by default.">
+          <Select label="Delete inactive conversations after" size="sm" searchable={false} value={s.inactive_delete_days || 0} onChange={v => save({ inactive_delete_days: v })}
+            options={[0, 7, 14, 30, 60, 90, 180, 365].map(d => ({ value: d, label: d ? `${d} days` : 'Never' }))} />
+        </SettingRow>
         <SettingRow title="Threads as tabs" help="Every thread you open gets a tab along the top, like a browser — switch with a click, drag to reorder, middle-click or ✕ to close. On computers and tablets; phones use the menu.">
           <Switch label="Threads as tabs" checked={s.thread_tabs !== false} onChange={v => save({ thread_tabs: v })} />
         </SettingRow>
+        {s.thread_tabs !== false && (
+          <SettingRow title="When closing a tab" help="What happens to a conversation when you close its tab. Stop idle agent frees memory right away; Archive conversation stops it and moves it to Archive. Favorites, running agents and Remote Control are never archived or interrupted.">
+            <Select label="When closing a tab" size="sm" searchable={false} value={s.tab_close_action || 'keep'} onChange={v => save({ tab_close_action: v })}
+              options={[
+                { value: 'keep', label: 'Just close the tab' },
+                { value: 'stop', label: 'Stop idle agent' },
+                { value: 'archive', label: 'Archive conversation' },
+              ]} />
+          </SettingRow>
+        )}
         <SettingRow title="Plan limits always in view" help="Claude’s and Codex’s limits at the bottom of the sidebar (in the menu on phones). Pick which ones with the pins on the Usage page.">
           <Switch label="Plan limits always in view" checked={s.usage_widget !== false} onChange={v => save({ usage_widget: v })} />
         </SettingRow>

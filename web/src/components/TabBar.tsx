@@ -3,9 +3,11 @@
 // close. The list is kept per browser (localStorage).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { providerIcon, threadTitle } from '../lib/format'
-import type { Thread } from '../lib/types'
+import { accessOf } from '../lib/share'
+import type { ProviderId, Thread } from '../lib/types'
 import { Icon } from './icons'
 import { BgMark, backgroundTitle, hasBackground } from './Background'
 import { type MenuItem, MenuButton, useContextMenu } from './ui'
@@ -65,9 +67,10 @@ const loadColors = (): Record<string, string> => {
 export function useTabs(enabled: boolean) {
   const [tabs, setTabs] = useState<string[]>(() => load())
   const [closed, setClosed] = useState<string[]>(() => load(CLOSED))
+  const [archivedClosed, setArchivedClosed] = useState<Record<string, { title: string; provider: ProviderId }>>({})
   const [groups, setGroups] = useState<TabGroup[]>(loadGroups)
   useEffect(() => { localStorage.setItem(GROUPS, JSON.stringify(groups)) }, [groups])
-  const { threads } = useApp()
+  const { threads, running, user, settings, dropThread, upsertThread } = useApp()
   const loc = useLocation()
   const navigate = useNavigate()
   const term = useTerminals()
@@ -83,7 +86,13 @@ export function useTabs(enabled: boolean) {
   // conversations another agent started (pocket_agent_start) never get a tab:
   // they are reached from their parent's agents chip and the sidebar
   const byAgent = useCallback((id: string) => !!threads?.some(t => t.id === id && t.source === 'agent'), [threads])
-  useEffect(() => { if (enabled && active && !byAgent(active)) { setTabs(t => t.includes(active) ? t : [...t, active]); setClosed(c => c.includes(active) ? c.filter(x => x !== active) : c) } }, [enabled, active, byAgent])
+  useEffect(() => {
+    if (enabled && active && !byAgent(active)) {
+      setTabs(t => t.includes(active) ? t : [...t, active])
+      setClosed(c => c.includes(active) ? c.filter(x => x !== active) : c)
+      setArchivedClosed(prev => active in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== active)) : prev)
+    }
+  }, [enabled, active, byAgent])
   useEffect(() => { setTabs(t => { const next = t.filter(id => !byAgent(id)); return next.length === t.length ? t : next }) }, [byAgent])
 
   const close = useCallback((ids: string[], remember = true) => {
@@ -97,7 +106,29 @@ export function useTabs(enabled: boolean) {
       const to = next[Math.min(tabs.indexOf(active), next.length - 1)]
       navigate(to ? tabPath(to) : '/')
     }
-  }, [tabs, active, navigate, term])
+    const action = settings?.tab_close_action || 'keep'
+    if (remember && (action === 'stop' || action === 'archive') && threads) {
+      for (const id of ids) {
+        if (!tabs.includes(id) || isTermTab(id) || isFileTab(id) || isPanelTab(id)) continue
+        const t = threads.find(x => x.id === id)
+        if (!t || t.archived || accessOf(t, user) !== 'owner') continue
+        const busy = t.status === 'running' || t.status === 'waiting' || t.pending > 0 || t.queued > 0
+          || !!t.external || !!t.reattached || !!t.reconnecting || !!t.remote_control || hasBackground(t)
+          || running.some(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id))
+        if (busy) continue
+        if (action === 'archive' && !t.pinned) {
+          void api.patch<Thread>(`${V1}/threads/${t.id}`, { archived: true, if_idle: true }).then(th => {
+            if (th?.archived) {
+              dropThread(t.id)
+              setArchivedClosed(prev => ({ ...prev, [t.id]: { title: threadTitle(t), provider: t.provider } }))
+            }
+          }).catch(() => {})
+        } else if (t.live) {
+          void api.post(`${V1}/threads/${t.id}/stop-idle`).catch(() => {})
+        }
+      }
+    }
+  }, [tabs, active, navigate, term, settings?.tab_close_action, threads, user, running, dropThread])
   const move = useCallback((id: string, before: string) => setTabs(t => {
     if (id === before) return t
     const rest = t.filter(x => x !== id)
@@ -105,9 +136,21 @@ export function useTabs(enabled: boolean) {
     rest.splice(i < 0 ? rest.length : i, 0, id)
     return rest
   }), [])
-  // threads that are gone (deleted or archived) cannot come back
-  const reopenable = threads ? closed.filter(id => threads.some(t => t.id === id)) : closed
-  const reopen = useCallback((id = reopenable[0]) => { if (id) navigate(`/t/${id}`) }, [reopenable, navigate])
+  // threads that are gone (deleted or archived) cannot come back — except
+  // tabs archived by closing them in this session, which unarchive on reopen
+  const reopenable = threads ? closed.filter(id => threads.some(t => t.id === id) || !!archivedClosed[id]) : closed
+  const reopen = useCallback((id = reopenable[0]) => {
+    if (!id) return
+    if (archivedClosed[id]) {
+      setArchivedClosed(prev => { const next = { ...prev }; delete next[id]; return next })
+      void api.patch<Thread>(`${V1}/threads/${id}`, { archived: false }).then(th => {
+        if (th) upsertThread(th)
+        navigate(`/t/${id}`)
+      }).catch(() => {})
+      return
+    }
+    navigate(`/t/${id}`)
+  }, [reopenable, archivedClosed, upsertThread, navigate])
   /** Switch to the tab `by` places away (wraps around). */
   const step = useCallback((by: number) => {
     if (!tabs.length) return
@@ -201,10 +244,10 @@ export function useTabs(enabled: boolean) {
     const g = groups.find(x => x.auto === 'projects:' + ref)
     if (g) joinGroup(id, g.id); else newGroup([id], refKey(ref), 'projects:' + ref)
   }, [enabled, threads, proj?.on, proj?.threads, tabs, autoDone, groups, groupOf, joinGroup, newGroup])
-  return { tabs, active, close, move, moveGroup, closed: reopenable, reopen, step, groups, issues: proj?.on ? proj.issues : {}, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }
+  return { tabs, active, close, move, moveGroup, closed: reopenable, archivedClosed, reopen, step, groups, issues: proj?.on ? proj.issues : {}, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }
 }
 
-export function TabBar({ tabs, active, close, move, moveGroup, closed, reopen, issues, groups, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }: ReturnType<typeof useTabs>) {
+export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedClosed, reopen, issues, groups, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }: ReturnType<typeof useTabs>) {
   const [naming, setNaming] = useState('') // group whose label is being renamed
   const { threads, running, user, terms, hosts } = useApp()
   const term = useTerminals()
@@ -363,7 +406,8 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, reopen, i
         { label: 'Reopen closed tab', icon: 'history', hint: keyCaps(keys.reopen_tab).join(''), disabled: !closed.length, onSelect: () => reopen() },
         ...(closed.length > 1 ? [{ heading: 'Recently closed' }, ...closed.slice(0, 8).map(id => {
           const t = byId.get(id)
-          return { label: <span className="ellipsis">{t ? threadTitle(t) : '…'}</span>, icon: providerIcon(t?.provider), onSelect: () => reopen(id) }
+          const ac = archivedClosed[id]
+          return { label: <span className="ellipsis">{t ? threadTitle(t) : ac ? ac.title : '…'}</span>, icon: providerIcon(t?.provider ?? ac?.provider), onSelect: () => reopen(id) }
         }), 'sep' as const] : ['sep' as const]),
         { label: 'Close all tabs', danger: true, onSelect: () => close(shown) },
       ]}><Icon name="more" size={16} /></MenuButton>
