@@ -450,12 +450,11 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
         {projShown.length > 0 && (
           <div className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''} ${projCollapsed && projShown.includes(active) ? 'has-active' : ''}`} role="group" aria-label="Pocket Projects tabs">
             <button type="button" className="tab-proj-head" aria-expanded={!projCollapsed}
+              aria-label={projCollapsed ? `Show ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}` : `Hide ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}`}
               title={projCollapsed ? `Show ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}` : `Hide ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}`}
               onClick={() => setProjCollapsed(c => !c)}>
-              <Icon name="layers" size={12} />
-              <span>Projects</span>
+              <img src="/app-icons/projects.svg" alt="" className="tab-proj-ico" />
               {projCollapsed && <span className="tab-proj-n tnum">{projShown.length}</span>}
-              <Icon name={projCollapsed ? 'chevron-right' : 'chevron-left'} size={11} className="tab-proj-caret" />
             </button>
             {!projCollapsed && projShown.map(id => {
               const t = byId.get(id)
