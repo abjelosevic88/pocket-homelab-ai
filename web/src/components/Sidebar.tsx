@@ -19,7 +19,7 @@ import { Avatar, Kbd, Spinner, useContextMenu } from './ui'
 import { useThreadMenu } from './ThreadMenu'
 import { PrivacyChip } from './ShareDialog'
 import { SHOW_ARCHIVE, SHOW_FAVORITES, sidebarLayout, sidebarSetting } from '../lib/sidebar'
-import { projectsPaused, projectsRef, refHost, refKey, useProjectsLink } from '../lib/projects'
+import { projectsPaused, projectsRef, useProjectsLink } from '../lib/projects'
 
 function groupOf(t: Thread): string {
   if (t.pinned) return 'Favorites'
@@ -136,22 +136,8 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
     if (n) list = list.filter(t => `${t.title} ${t.preview} ${t.cwd}`.toLowerCase().includes(n))
     return list
   }, [base, ws, q])
-  // Projects conversations, by issue — only while the Core link to Pocket Projects is on
-  const projRefs = useMemo(() => (base || []).map(projectsRef).filter(Boolean), [base])
-  const proj = useProjectsLink(projRefs)
-  const projIssues = useMemo(() => {
-    if (!proj?.on || view) return []
-    const out: { ref: string; items: Thread[] }[] = []
-    for (const t of shown) {
-      const ref = projectsRef(t)
-      if (!ref) continue
-      const g = out.find(x => x.ref === ref)
-      if (g) g.items.push(t); else out.push({ ref, items: [t] })
-    }
-    return out
-  }, [proj?.on, proj?.threads, view, shown])
-  const [projOpen, setProjOpen] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pai-sb-projects') || '[]') } catch { return [] } })
-  useEffect(() => { localStorage.setItem('pai-sb-projects', JSON.stringify(projOpen)) }, [projOpen])
+  // Keep the Projects link loaded so issue-linked conversations (including forks/attached) stay hidden from the regular list
+  const proj = useProjectsLink()
   // Favorites / Today / … / Shared with me fold (header toggle, remembered); older ones start folded
   const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pai-sb-folded') || 'null') || ['This week', 'This month', 'Older'] } catch { return [] } })
   useEffect(() => { localStorage.setItem('pai-sb-folded', JSON.stringify(folded)) }, [folded])
@@ -181,19 +167,18 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
   )
   // a folded group still shows the open thread
   const foldRows = (name: string, items: Thread[]) => !view && folded.includes(name) ? items.filter(t => hasActive(t)) : items
-  const [projFolded, setProjFolded] = useState(() => localStorage.getItem('pai-sb-projects-folded') === '1')
-  useEffect(() => { localStorage.setItem('pai-sb-projects-folded', projFolded ? '1' : '0') }, [projFolded])
+  const hideProjects = !view && !q.trim()
   const groups = useMemo(() => {
     const out: { name: string; items: Thread[] }[] = []
     for (const t of shown) {
-      if (projIssues.length && projectsRef(t)) continue // listed under Projects
+      if (hideProjects && projectsRef(t)) continue // opened from Pocket Projects
       if (nested(t)) continue // under the conversation that started it
       const g = showArchive ? 'Archived' : showFav ? 'Favorites' : groupOf(t)
       const last = out[out.length - 1]
       if (last && last.name === g) last.items.push(t); else out.push({ name: g, items: [t] })
     }
     return out
-  }, [shown, showArchive, showFav, projIssues, shownIds])
+  }, [shown, showArchive, showFav, hideProjects, proj?.threads, shownIds])
   const sharedN = (threads || []).filter(t => !mine(t) || !!t.shares?.length).length
   const activeWt = worktrees.filter(w => w.status === 'active').length
   const panelsRunning = useRunningPanels(!!user && (user.role === 'admin' || !!user.can_run))
@@ -311,37 +296,7 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
           )}
           {needYou > 0 && !view && !away?.on && <div className="sb-needyou"><Icon name="help-circle" size={13} />{needYou === 1 ? '1 thread needs you' : `${needYou} threads need you`}</div>}
           {base === null && <div className="sb-empty"><Spinner /></div>}
-          {base && shown.length === 0 && !(shared.length && !q && !ws) && <div className="sb-empty">{q || ws ? 'No threads match.' : showArchive ? 'Nothing archived.' : showFav ? 'No favorites yet — right-click a thread → Add to favorites.' : 'No threads yet — start one above.'}</div>}
-          {projIssues.length > 0 && (
-            <div className="sb-group">
-              <div className="sb-h">
-                <button type="button" className={`sb-h-fold ${projFolded ? '' : 'open'}`} aria-expanded={!projFolded} onClick={() => setProjFolded(f => !f)} title={projFolded ? 'Show Projects' : 'Fold Projects'}>
-                  <Icon name="chevron-right" size={11} className="sb-h-caret" /><span>Projects</span>{projFolded && <span className="sb-issue-n tnum">{projIssues.length}</span>}
-                </button>
-                {proj?.projects_url && <a className="btn ghost icon-only xs" href={proj.projects_url} target="_blank" rel="noreferrer" title="Open Pocket Projects" aria-label="Open Pocket Projects"><Icon name="external" size={12} /></a>}</div>
-              {!projFolded && projIssues.map(g => {
-                const is = proj?.issues[g.ref]
-                const open = projOpen.includes(g.ref) || g.items.some(t => t.id === activeId)
-                const issueUrl = is?.url || (proj?.projects_url ? `${proj.projects_url}/issue/${g.ref}` : '')
-                return (
-                  <div key={g.ref} className="sb-issue-wrap">
-                    <div className="sb-issue-row" onContextMenu={e => { if (issueUrl) ctx.open(e, () => [{ label: `Open ${refKey(g.ref)} in Pocket Projects`, icon: 'external', onSelect: () => window.open(issueUrl, '_blank', 'noopener') }]) }}>
-                      <button type="button" className={`sb-issue grow ${open ? 'open' : ''} ${is?.state_type === 'completed' || is?.state_type === 'canceled' ? 'closed' : ''}`} aria-expanded={open}
-                        title={[refKey(g.ref), refHost(g.ref), is?.title].filter(Boolean).join(' · ')}
-                        onClick={() => setProjOpen(o => o.includes(g.ref) ? o.filter(x => x !== g.ref) : [...o, g.ref])}>
-                        <Icon name="chevron-right" size={12} className="sb-issue-caret" />
-                        <span className="sb-issue-ref tnum">{refKey(g.ref)}</span>
-                        <span className="sb-issue-title ellipsis">{is?.title || ''}</span>
-                        <span className="sb-issue-n tnum">{g.items.length}</span>
-                      </button>
-                      {issueUrl && <a className="sb-issue-open" href={issueUrl} target="_blank" rel="noreferrer" title={`Open ${refKey(g.ref)} in Pocket Projects`} aria-label={`Open ${refKey(g.ref)} in Pocket Projects`}><Icon name="external" size={13} /></a>}
-                    </div>
-                    {open && g.items.map(t => <ThreadRow key={t.id} t={t} active={t.id === activeId} onOpen={() => openThread(t)} onContextMenu={e => ctx.open(e, () => tm.items(t))} />)}
-                  </div>
-                )
-              })}
-            </div>
-          )}
+          {base && groups.length === 0 && !(shared.length && !q && !ws) && <div className="sb-empty">{q || ws ? 'No threads match.' : showArchive ? 'Nothing archived.' : showFav ? 'No favorites yet — right-click a thread → Add to favorites.' : 'No threads yet — start one above.'}</div>}
           {groups.map(g => (
             <div key={g.name} className="sb-group">
               {view ? <div className="sb-h"><span>{g.name}</span></div> : foldHead(g.name, g.items.length, folded.includes(g.name))}
