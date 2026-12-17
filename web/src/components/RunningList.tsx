@@ -104,9 +104,7 @@ export function RunningList({ compact = false, onOpened }: { compact?: boolean; 
     return (
       <div className="run-side">
         <div className="sb-h">
-          <button type="button" className="sb-h-link" onClick={() => { navigate('/running'); onOpened?.() }} title="Open full Running view">
-            <span>Running now</span>
-          </button>
+          <span>Running now</span>
           <span className="run-h-counts">
             {projCount > 0 && <span className="run-proj-count tnum" title={`${projCount} from Pocket Projects`}><Icon name="layers" size={10} />{projCount}</span>}
             <span className="run-count tnum">{running.length + bg.length}</span>

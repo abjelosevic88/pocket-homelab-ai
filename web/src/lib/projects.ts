@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, qs, V1 } from './api'
 import type { Thread } from './types'
 
-export interface ProjectsIssue { title: string; state_type: string; url: string }
+export interface ProjectsIssue { title: string; state_type: string; url: string; team_name?: string }
 export interface ProjectsLink {
   configured: boolean
   on: boolean

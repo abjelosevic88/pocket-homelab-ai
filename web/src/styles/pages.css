@@ -149,6 +149,20 @@
 .tab-new, .tab-more { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; flex-shrink: 0; }
 .tab-new:hover, .tab-more:hover { background: var(--surface-2); color: var(--text); }
 .tab-more { margin-left: auto; }
+.tab-proj-group { display: flex; align-items: flex-end; gap: 2px; flex-shrink: 0; padding: 2px 3px 0; margin-left: 6px;
+  border-radius: 11px 11px 0 0; border: 1.5px solid color-mix(in srgb, var(--proj) 68%, var(--border)); border-bottom: 0;
+  background: color-mix(in srgb, var(--proj) 8%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--proj) 28%, transparent), 0 -1px 10px -2px color-mix(in srgb, var(--proj) 38%, transparent); }
+.tab-proj-group:first-child { margin-left: 0; }
+.tab-proj-head { display: inline-flex; align-items: center; gap: 4px; align-self: center; height: 24px; margin: 0 2px 3px; padding: 0 6px; border: 0; border-radius: 6px;
+  background: color-mix(in srgb, var(--proj) 16%, transparent); color: var(--proj-ink); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
+.tab-proj-head:hover { background: color-mix(in srgb, var(--proj) 26%, transparent); }
+.tab-proj-n { font-size: 11px; }
+.tab.is-project { width: auto; max-width: 148px; height: 31px; padding: 0 5px 0 8px; gap: 6px; border-radius: 8px 8px 0 0; color: var(--proj-ink); }
+.tab.is-project:hover { background: color-mix(in srgb, var(--proj) 14%, var(--surface-2)); color: var(--text); }
+.tab.is-project.on { background: var(--bg); color: var(--text); margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--proj) 75%, var(--border)); border-bottom-color: transparent; padding-bottom: 1px;
+  box-shadow: 0 1px 0 var(--bg), inset 0 1px 0 color-mix(in srgb, var(--proj) 40%, transparent), 0 -1px 10px -1px color-mix(in srgb, var(--proj) 55%, transparent); }
+.tab-ticket-id { font-weight: 650; font-size: 12.5px; letter-spacing: .01em; }
 @media (prefers-reduced-motion: reduce) { .tab-busy { animation: none; } }
 
 /* Codex free resets */

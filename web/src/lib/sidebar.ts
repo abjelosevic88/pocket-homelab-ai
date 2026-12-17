@@ -15,7 +15,6 @@ export interface SidebarItem {
 /** Every menu item, in the default order. */
 export const SIDEBAR_ITEMS: SidebarItem[] = [
   { id: 'favorites', label: 'Favorites', icon: 'star' },
-  { id: 'running', label: 'Running', icon: 'activity', path: '/running', runner: true },
   { id: 'briefing', label: 'Briefing', icon: 'sun', path: '/briefing' },
   { id: 'workflows', label: 'Workflows', icon: 'zap', path: '/workflows' },
   { id: 'memory', label: 'Memory', icon: 'bookmark', path: '/memory' },

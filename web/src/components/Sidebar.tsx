@@ -1,7 +1,7 @@
 // Threads, grouped by time, with search (titles here, all messages on Enter), folder filter, favorites and archive.
 import { rememberTab, useRunningPanels } from '../lib/panels'
 import type React from 'react'
-import { RunDots, RunningList, elapsed, useNow, useRunningEntries } from './RunningList'
+import { RunDots, RunningList, elapsed, useNow } from './RunningList'
 import { idsOf, useTerminals } from '../lib/terminals'
 import { UsageWidget } from './UsageWidget'
 import { Fragment, useEffect, useMemo, useState } from 'react'
@@ -181,9 +181,6 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
   }, [shown, showArchive, showFav, hideProjects, proj?.threads, shownIds])
   const sharedN = (threads || []).filter(t => !mine(t) || !!t.shares?.length).length
   const activeWt = worktrees.filter(w => w.status === 'active').length
-  const { running: runningEntries, bg: bgEntries } = useRunningEntries(true)
-  const runningCount = runningEntries.length + bgEntries.length
-  const runningProjCount = runningEntries.filter(r => r.projRef).length + bgEntries.filter(b => b.projRef).length
   const panelsRunning = useRunningPanels(!!user && (user.role === 'admin' || !!user.can_run))
   const needYou = (base || []).filter(t => t.status === 'waiting' || t.pending > 0).length
 
@@ -219,13 +216,7 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
       </div>
       <nav className="sb-nav">
         {menu.map(({ item }) => {
-          const extra = item.id === 'running' ? (runningCount > 0 ? (
-              <span className="sb-term" title={runningProjCount > 0 ? `${runningCount} running (${runningProjCount} from Pocket Projects)` : `${runningCount} running`}>
-                <RunDots size={11} />
-                {runningProjCount > 0 && <span className="run-proj-count tnum"><Icon name="layers" size={9} />{runningProjCount}</span>}
-                <span className="badge accent-soft">{runningCount}</span>
-              </span>) : undefined)
-            : item.id === 'panels' ? (panelsRunning > 0 ? <span className="sb-term" title={`${panelsRunning} running`}><RunDots size={11} /><span className="badge accent-soft">{panelsRunning}</span></span> : undefined)
+          const extra = item.id === 'panels' ? (panelsRunning > 0 ? <span className="sb-term" title={`${panelsRunning} running`}><RunDots size={11} /><span className="badge accent-soft">{panelsRunning}</span></span> : undefined)
             : item.id === 'worktrees' ? (activeWt > 0 ? <span className="badge">{activeWt}</span> : undefined)
             : item.id === 'shared' ? (sharedN > 0 ? <span className="badge">{sharedN}</span> : undefined)
             : item.id === 'terminal' && terms.open > 0 ? (

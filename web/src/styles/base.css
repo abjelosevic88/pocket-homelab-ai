@@ -40,9 +40,9 @@
   --fav-soft: rgba(229, 160, 0, .1);
   --bg-work: #0284c7;
   --bg-work-soft: rgba(2, 132, 199, .1);
-  --proj: #0d9488;
-  --proj-ink: #0f766e;
-  --proj-soft: rgba(13, 148, 136, .1);
+  --proj: #2563eb;
+  --proj-ink: #1d4ed8;
+  --proj-soft: rgba(37, 99, 235, .11);
   --offhours: rgba(20, 20, 30, .022);
   --busy-hatch: rgba(20, 20, 30, .07);
   --mix-bg: 15%;
@@ -101,9 +101,9 @@
   --fav-soft: rgba(252, 196, 25, .1);
   --bg-work: #38bdf8;
   --bg-work-soft: rgba(56, 189, 248, .13);
-  --proj: #2dd4bf;
-  --proj-ink: #5eead4;
-  --proj-soft: rgba(45, 212, 191, .13);
+  --proj: #3b82f6;
+  --proj-ink: #93c5fd;
+  --proj-soft: rgba(59, 130, 246, .16);
   --offhours: rgba(0, 0, 0, .22);
   --busy-hatch: rgba(255, 255, 255, .08);
   --mix-bg: 24%;

@@ -26,7 +26,7 @@ import { BatchReview, ThreadEvidence } from '../components/AppEvidence'
 import { RequestCard } from '../components/RequestCard'
 import { Select } from '../components/Select'
 import { ThreadRefChip } from '../components/ThreadRefChip'
-import { projectsPaused, projectsRef, refKey, reloadProjectsLink, useProjectsLink } from '../lib/projects'
+import { projectsPaused, projectsRef, refHost, refKey, reloadProjectsLink, useProjectsLink } from '../lib/projects'
 import { AttachIssueDialog } from '../components/AttachIssueDialog'
 import { Timeline } from '../components/Timeline'
 import { PanelParentChip, PanelsChip, PhaseChip, reviewMaterial } from '../components/PanelChips'
@@ -173,7 +173,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   }, [t?.id, t?.source, t?.title, t?.preview, t?.provider, t?.archived, listCopy]) // eslint-disable-line react-hooks/exhaustive-deps
   const hostName = useHostName(t?.host_id)
   // a Projects conversation whose workspace isn't the one open in Projects
-  const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id]))
+  const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id, t?.source, t?.source_ref]))
   // Paths the agent writes open in the file viewer on the machine it runs on.
   const filePlace = useMemo(() => t ? { host: t.host_id || 0, cwd: t.cwd || '' } : null, [t?.host_id, t?.cwd])
   const paused = projectsPaused(t || undefined)
@@ -583,6 +583,31 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
           <MenuButton items={menu} label="Thread menu" align="right"><Icon name="more" size={17} /></MenuButton>
         </div>
       </header>
+
+      {!embedded && issueRef && (() => {
+        const issue = projectsLink?.issues?.[issueRef]
+        const key = refKey(issueRef)
+        const issueUrl = issue?.url || (projectsLink?.projects_url ? `${projectsLink.projects_url}/issue/${issueRef}` : '')
+        const area = [issue?.team_name, refHost(issueRef) || 'Pocket Projects'].filter(Boolean).join(' · ')
+        const where = [hostName || 'This server', t.cwd ? shortPath(t.cwd) : ''].filter(Boolean).join(' · ')
+        return (
+          <div className="proj-ticket-bar" role="region" aria-label="Pocket Projects ticket">
+            <span className="proj-ticket-id tnum"><Icon name="layers" size={12} />{key}</span>
+            {issueUrl ? (
+              <a className="proj-ticket-name ellipsis" href={issueUrl} target="_blank" rel="noreferrer" title={`Open ${key} in Pocket Projects`}>
+                <span className="ellipsis">{issue?.title || threadTitle(t)}</span>
+                <Icon name="external" size={11} />
+              </a>
+            ) : (
+              <span className="proj-ticket-name ellipsis">{issue?.title || threadTitle(t)}</span>
+            )}
+            <span className="proj-ticket-area ellipsis" title={`${area}${where ? ` · ${where}` : ''}`}>
+              <span>{area}</span>
+              {where && <span className="proj-ticket-where"> · {where}</span>}
+            </span>
+          </div>
+        )
+      })()}
 
       {t.archived && (
         <div className="archived-banner" role="status">

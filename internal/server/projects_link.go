@@ -28,6 +28,7 @@ type projectsIssue struct {
 	Title     string `json:"title"`
 	StateType string `json:"state_type"`
 	URL       string `json:"url"`
+	TeamName  string `json:"team_name,omitempty"`
 }
 
 type projectsCached struct {
@@ -233,9 +234,20 @@ func projectsGetIssue(ctx context.Context, base, token, ref string) (*projectsIs
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("projects: %s", res.Status)
 	}
-	var is projectsIssue
-	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1<<20)).Decode(&is); err != nil {
+	var raw struct {
+		Title     string `json:"title"`
+		StateType string `json:"state_type"`
+		URL       string `json:"url"`
+		Team      *struct {
+			Name string `json:"name"`
+		} `json:"team"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1<<20)).Decode(&raw); err != nil {
 		return nil, err
+	}
+	is := projectsIssue{Title: raw.Title, StateType: raw.StateType, URL: raw.URL}
+	if raw.Team != nil {
+		is.TeamName = raw.Team.Name
 	}
 	return &is, nil
 }

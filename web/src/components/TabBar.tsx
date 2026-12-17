@@ -40,18 +40,15 @@ const CLOSED = 'pai-tabs-closed'
 
 /** Named, coloured tab groups (like Chrome's): a label in the bar with its
  * tabs right after it; click the label to fold them away. Per browser. */
-export interface TabGroup { id: string; name: string; color: string; collapsed?: boolean; tabs: string[]; /** made by the app: "projects:AS-7" */ auto?: string }
+export interface TabGroup { id: string; name: string; color: string; collapsed?: boolean; tabs: string[]; auto?: string }
 const GROUPS = 'pai-tab-groups'
-/** Tabs already offered to an automatic group (taking one out keeps it out). */
-const AUTO = 'pai-tab-auto2' // 2: forks of Projects conversations count too
 export const GROUP_COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange', 'grey']
 const loadGroups = (): TabGroup[] => {
   try {
     const v = JSON.parse(localStorage.getItem(GROUPS) || '[]')
     if (!Array.isArray(v)) return []
-    return v.filter(g => g && typeof g.id === 'string' && Array.isArray(g.tabs))
-      // groups made before names were shortened: host/ATH-12 → ATH-12 (renamed ones stay)
-      .map(g => g.auto?.startsWith('projects:') && g.name === g.auto.slice(9) ? { ...g, name: refKey(g.name) } : g)
+    // Drop legacy per-issue auto groups — Projects tabs now share the unified blue group in the tab bar.
+    return v.filter(g => g && typeof g.id === 'string' && Array.isArray(g.tabs) && !g.auto?.startsWith('projects:'))
   } catch { return [] }
 }
 /** A tab's own colour (tab id → GROUP_COLORS name), grouped or not. Per browser. */
@@ -67,6 +64,7 @@ const loadColors = (): Record<string, string> => {
 export function useTabs(enabled: boolean) {
   const [tabs, setTabs] = useState<string[]>(() => load())
   const [closed, setClosed] = useState<string[]>(() => load(CLOSED))
+  const [dismissedProj, setDismissedProj] = useState<string[]>([])
   const [archivedClosed, setArchivedClosed] = useState<Record<string, { title: string; provider: ProviderId }>>({})
   const [groups, setGroups] = useState<TabGroup[]>(loadGroups)
   useEffect(() => { localStorage.setItem(GROUPS, JSON.stringify(groups)) }, [groups])
@@ -90,6 +88,7 @@ export function useTabs(enabled: boolean) {
     if (enabled && active && !byAgent(active)) {
       setTabs(t => t.includes(active) ? t : [...t, active])
       setClosed(c => c.includes(active) ? c.filter(x => x !== active) : c)
+      setDismissedProj(d => d.includes(active) ? d.filter(x => x !== active) : d)
       setArchivedClosed(prev => active in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== active)) : prev)
     }
   }, [enabled, active, byAgent])
@@ -98,6 +97,7 @@ export function useTabs(enabled: boolean) {
   const close = useCallback((ids: string[], remember = true) => {
     const next = tabs.filter(x => !ids.includes(x))
     setTabs(next)
+    if (remember) setDismissedProj(d => [...new Set([...d, ...ids])])
     const info = tabInfoStore.get()
     for (const id of ids) if (info[id]?.archived) forgetTabInfo(id)
     // closing a terminal tab ends its shells (it cannot be reopened)
@@ -231,26 +231,59 @@ export function useTabs(enabled: boolean) {
   }), [])
   const editGroup = useCallback((gid: string, p: Partial<Omit<TabGroup, 'id' | 'tabs'>>) => setGroups(gs => gs.map(g => g.id === gid ? { ...g, ...p } : g)), [])
   const ungroup = useCallback((gid: string) => setGroups(gs => gs.filter(g => g.id !== gid)), [])
-  // A conversation a Projects issue started joins that issue's group (made on
-  // first need) — while the Core link to Pocket Projects is on. Once per tab.
-  const proj = useProjectsLink(useMemo(() => (threads || []).filter(t => tabs.includes(t.id)).map(projectsRef).filter(Boolean), [threads, tabs]))
-  const [autoDone, setAutoDone] = useState<string[]>(() => load(AUTO))
-  useEffect(() => { localStorage.setItem(AUTO, JSON.stringify(autoDone.slice(-300))) }, [autoDone])
+  // Collect every Projects ref for open tabs + currently running/waiting/background Projects threads.
+  const liveProj = useMemo(() => {
+    const refs: Record<string, string> = {}
+    const liveIds: string[] = []
+    const byId = new Map((threads || []).map(t => [t.id, t] as [string, Thread]))
+    for (const id of tabs) {
+      const ref = projectsRef(byId.get(id))
+      if (ref) refs[id] = ref
+    }
+    for (const r of running) {
+      if (!r.thread_id || byAgent(r.thread_id)) continue
+      const ref = r.projects_ref || projectsRef(byId.get(r.thread_id))
+      if (!ref) continue
+      refs[r.thread_id] = ref
+      if (!liveIds.includes(r.thread_id)) liveIds.push(r.thread_id)
+    }
+    for (const t of threads || []) {
+      if (t.archived || byAgent(t.id)) continue
+      const ref = projectsRef(t)
+      if (!ref) continue
+      const busy = t.status === 'running' || t.status === 'waiting' || t.pending > 0 || hasBackground(t)
+      if (!busy) continue
+      refs[t.id] = ref
+      if (!liveIds.includes(t.id)) liveIds.push(t.id)
+    }
+    return { refs, liveIds }
+  }, [tabs, threads, running, byAgent])
+  const proj = useProjectsLink(useMemo(() => Object.values(liveProj.refs), [liveProj.refs]))
+  // Drop dismissed ids once their thread is no longer running so future runs surface again.
   useEffect(() => {
-    if (!enabled || !threads || !proj?.on) return
-    const id = tabs.find(x => !autoDone.includes(x))
-    if (!id) return
-    setAutoDone(d => [...d, id]) // one per pass: the next runs with fresh groups
-    const ref = projectsRef(threads.find(t => t.id === id))
-    if (!ref || groupOf(id)) return
-    const g = groups.find(x => x.auto === 'projects:' + ref)
-    if (g) joinGroup(id, g.id); else newGroup([id], refKey(ref), 'projects:' + ref)
-  }, [enabled, threads, proj?.on, proj?.threads, tabs, autoDone, groups, groupOf, joinGroup, newGroup])
-  return { tabs, active, close, move, moveGroup, closed: reopenable, archivedClosed, reopen, step, groups, issues: proj?.on ? proj.issues : {}, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }
+    setDismissedProj(d => {
+      const next = d.filter(id => liveProj.liveIds.includes(id))
+      return next.length === d.length ? d : next
+    })
+  }, [liveProj.liveIds])
+  const liveProjIds = useMemo(() => liveProj.liveIds.filter(id => !tabs.includes(id) && !dismissedProj.includes(id)), [liveProj.liveIds, tabs, dismissedProj])
+  const projRefs = useMemo(() => {
+    const out: Record<string, string> = { ...liveProj.refs }
+    for (const id of tabs) {
+      if (!out[id]) {
+        const ref = projectsRef((threads || []).find(t => t.id === id))
+        if (ref) out[id] = ref
+      }
+    }
+    return out
+  }, [liveProj.refs, tabs, threads, proj?.threads])
+  return { tabs, active, close, move, moveGroup, closed: reopenable, archivedClosed, reopen, step, groups, issues: proj?.on ? proj.issues : {}, projRefs, liveProjIds, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }
 }
 
-export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedClosed, reopen, issues, groups, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }: ReturnType<typeof useTabs>) {
+export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedClosed, reopen, issues, projRefs, liveProjIds, groups, groupOf, joinGroup, newGroup, leaveGroup, editGroup, ungroup, colors, colorTab }: ReturnType<typeof useTabs>) {
   const [naming, setNaming] = useState('') // group whose label is being renamed
+  const [projCollapsed, setProjCollapsed] = useState(() => localStorage.getItem('pai-proj-tabs-collapsed') === '1')
+  useEffect(() => { localStorage.setItem('pai-proj-tabs-collapsed', projCollapsed ? '1' : '0') }, [projCollapsed])
   const { threads, running, user, terms, hosts, upsertThread } = useApp()
   const { toast } = useToast()
   const term = useTerminals()
@@ -279,7 +312,9 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
     if (l < box.scrollLeft) box.scrollTo({ left: l - 24, behavior: 'smooth' })
     else if (r > box.scrollLeft + box.clientWidth) box.scrollTo({ left: r - box.clientWidth + 24, behavior: 'smooth' })
   }, [active, shown.length])
-  if (!shown.length) return null
+  const projShown = [...shown.filter(id => !!projRefs[id]), ...liveProjIds]
+  const regularShown = shown.filter(id => !projRefs[id])
+  if (!regularShown.length && !projShown.length) return null
   const working = (t?: Thread) => !!t && (t.status === 'running' || t.status === 'waiting' || t.pending > 0 || running.some(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id)))
   const i = shown.indexOf(active)
   const unarchiveTab = async (id: string) => {
@@ -319,15 +354,15 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
     { label: 'Ungroup', onSelect: () => ungroup(g.id) },
     { label: 'Close group', icon: 'x', danger: true, onSelect: () => close(g.tabs) },
   ]
-  // the bar: a group's label where its first tab is, its tabs right after
+  // the bar: a group's label where its first tab is, its tabs right after (regular non-Projects tabs)
   const seen = new Set<string>()
   const row: ({ group: TabGroup } | { id: string; group?: TabGroup })[] = []
-  for (const id of shown) {
+  for (const id of regularShown) {
     if (seen.has(id)) continue
     const g = groupOf(id)
     if (!g) { row.push({ id }); continue }
     row.push({ group: g })
-    for (const m of shown.filter(x => g.tabs.includes(x))) { seen.add(m); if (!g.collapsed || m === active) row.push({ id: m, group: g }) }
+    for (const m of regularShown.filter(x => g.tabs.includes(x))) { seen.add(m); if (!g.collapsed || m === active) row.push({ id: m, group: g }) }
   }
 
   return (
@@ -412,6 +447,47 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
             </div>
           )
         })}
+        {projShown.length > 0 && (
+          <div className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''}`} role="group" aria-label="Pocket Projects tabs">
+            <button type="button" className="tab-proj-head" aria-expanded={!projCollapsed}
+              title={`Pocket Projects (${projShown.length}) — click to ${projCollapsed ? 'expand' : 'collapse'}`}
+              onClick={() => setProjCollapsed(c => !c)}>
+              <Icon name="layers" size={12} />
+              {projCollapsed && <span className="tab-proj-n tnum">{projShown.length}</span>}
+            </button>
+            {projShown.filter(id => !projCollapsed || id === active).map(id => {
+              const t = byId.get(id)
+              const runItem = running.find(r => r.thread_id === id || (!!t?.provider_session_id && r.session_id === t.provider_session_id))
+              const ref = projRefs[id] || ''
+              const ticketId = refKey(ref)
+              const issue = issues[ref]
+              const on = id === active
+              const busy = working(t) || !!runItem
+              const waiting = t?.status === 'waiting' || (t?.pending || 0) > 0 || runItem?.status === 'waiting'
+              const provider = t?.provider || runItem?.provider
+              const tip = [ticketId, issue?.title, issue?.team_name || refHost(ref)].filter(Boolean).join(' · ')
+              return (
+                <div key={id} role="tab" aria-selected={on} tabIndex={0}
+                  className={`tab is-project ${on ? 'on' : ''} ${t?.unread && !on ? 'unread' : ''}`}
+                  title={tip || ticketId}
+                  onClick={() => navigate(`/t/${id}`)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/t/${id}`) } }}
+                  onContextMenu={e => { if (t) ctx.open(e, () => tabMenu(id, t)) }}
+                  onAuxClick={e => { if (e.button === 1) { e.preventDefault(); close([id]) } }}
+                  onMouseDown={e => { if (e.button === 1) e.preventDefault() }}>
+                  <span className={`tab-ico ${provider || ''}`}>
+                    {busy ? <span className={`tab-busy ${waiting ? 'waiting' : ''}`} role="img" aria-label={waiting ? 'Waiting for you' : 'Working'} />
+                      : t && hasBackground(t) ? <span className="tab-bg" role="img" aria-label="Still running in the background" title={backgroundTitle(t)}><BgMark size={11} /></span>
+                      : t?.unread && !on ? <span className="tab-done" role="img" aria-label="Done, new reply" title="Done — new reply" />
+                      : <Icon name={providerIcon(provider)} size={13} />}
+                  </span>
+                  <span className="tab-title tab-ticket-id tnum">{ticketId}</span>
+                  <button type="button" className="tab-x" aria-label="Close tab" title="Close tab (middle-click)" onClick={e => { e.stopPropagation(); close([id]) }}><Icon name="x" size={12} /></button>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
       <button type="button" className="tab-new" onClick={() => navigate('/')} aria-label="New thread" title="New thread"><Icon name="plus" size={16} /></button>
       {(user?.role === 'admin' || user?.can_run) && <MenuButton label="New terminal" className="tab-new" width={240} items={machines}><Icon name="terminal" size={15} /></MenuButton>}
