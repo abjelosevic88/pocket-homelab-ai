@@ -60,11 +60,23 @@ const loadColors = (): Record<string, string> => {
   } catch { return {} }
 }
 
+/** Dismissed auto-surfaced Projects tabs (thread id → activity_at when closed).
+ *  Sending a new message changes activity_at and brings the tab back. */
+const DISMISSED_PROJ = 'pai-proj-dismissed'
+const loadDismissedProj = (): Record<string, string> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(DISMISSED_PROJ) || '{}')
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {}
+  } catch { return {} }
+}
+const OPEN_ISSUE_STATES = new Set(['triage', 'unstarted', 'started'])
+
 /** The open tabs; opening a thread adds its tab. */
 export function useTabs(enabled: boolean) {
   const [tabs, setTabs] = useState<string[]>(() => load())
   const [closed, setClosed] = useState<string[]>(() => load(CLOSED))
-  const [dismissedProj, setDismissedProj] = useState<string[]>([])
+  const [dismissedProj, setDismissedProj] = useState<Record<string, string>>(loadDismissedProj)
+  useEffect(() => { localStorage.setItem(DISMISSED_PROJ, JSON.stringify(dismissedProj)) }, [dismissedProj])
   const [archivedClosed, setArchivedClosed] = useState<Record<string, { title: string; provider: ProviderId }>>({})
   const [groups, setGroups] = useState<TabGroup[]>(loadGroups)
   useEffect(() => { localStorage.setItem(GROUPS, JSON.stringify(groups)) }, [groups])
@@ -88,7 +100,7 @@ export function useTabs(enabled: boolean) {
     if (enabled && active && !byAgent(active)) {
       setTabs(t => t.includes(active) ? t : [...t, active])
       setClosed(c => c.includes(active) ? c.filter(x => x !== active) : c)
-      setDismissedProj(d => d.includes(active) ? d.filter(x => x !== active) : d)
+      setDismissedProj(d => active in d ? Object.fromEntries(Object.entries(d).filter(([k]) => k !== active)) : d)
       setArchivedClosed(prev => active in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== active)) : prev)
     }
   }, [enabled, active, byAgent])
@@ -97,7 +109,18 @@ export function useTabs(enabled: boolean) {
   const close = useCallback((ids: string[], remember = true) => {
     const next = tabs.filter(x => !ids.includes(x))
     setTabs(next)
-    if (remember) setDismissedProj(d => [...new Set([...d, ...ids])])
+    if (remember) {
+      setDismissedProj(d => {
+        const out = { ...d }
+        for (const id of ids) {
+          const t = threads?.find(x => x.id === id)
+          if (t && projectsRef(t) || running.some(r => r.thread_id === id && r.projects_ref)) {
+            out[id] = t?.activity_at || new Date().toISOString()
+          }
+        }
+        return out
+      })
+    }
     const info = tabInfoStore.get()
     for (const id of ids) if (info[id]?.archived) forgetTabInfo(id)
     // closing a terminal tab ends its shells (it cannot be reopened)
@@ -232,42 +255,80 @@ export function useTabs(enabled: boolean) {
   }), [])
   const editGroup = useCallback((gid: string, p: Partial<Omit<TabGroup, 'id' | 'tabs'>>) => setGroups(gs => gs.map(g => g.id === gid ? { ...g, ...p } : g)), [])
   const ungroup = useCallback((gid: string) => setGroups(gs => gs.filter(g => g.id !== gid)), [])
-  // Collect every Projects ref for open tabs + currently running/waiting/background Projects threads.
+  // Fetch Projects issue states/titles for all open tabs + recent unarchived Projects threads.
+  const allProjRefs = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of running) if (r.projects_ref) set.add(r.projects_ref)
+    for (const t of threads || []) {
+      if (t.archived) continue
+      const ref = projectsRef(t)
+      if (ref) set.add(ref)
+      if (set.size >= 40) break
+    }
+    return [...set]
+  }, [threads, running])
+  const proj = useProjectsLink(allProjRefs)
+  // Collect Projects tabs to surface in the blue group:
+  // 1) any manually opened Projects tab
+  // 2) any running / waiting / background / live (warm) Projects session
+  // 3) the most recent unarchived thread for every open issue (triage / todo / in progress)
   const liveProj = useMemo(() => {
     const refs: Record<string, string> = {}
     const liveIds: string[] = []
     const byId = new Map((threads || []).map(t => [t.id, t] as [string, Thread]))
+    const coveredRefs = new Set<string>()
+    const addLive = (id: string, ref: string) => {
+      refs[id] = ref
+      coveredRefs.add(ref)
+      if (!liveIds.includes(id)) liveIds.push(id)
+    }
     for (const id of tabs) {
       const ref = projectsRef(byId.get(id))
-      if (ref) refs[id] = ref
+      if (ref) { refs[id] = ref; coveredRefs.add(ref) }
     }
     for (const r of running) {
       if (!r.thread_id || byAgent(r.thread_id)) continue
       const ref = r.projects_ref || projectsRef(byId.get(r.thread_id))
       if (!ref) continue
-      refs[r.thread_id] = ref
-      if (!liveIds.includes(r.thread_id)) liveIds.push(r.thread_id)
+      addLive(r.thread_id, ref)
     }
     for (const t of threads || []) {
       if (t.archived || byAgent(t.id)) continue
       const ref = projectsRef(t)
       if (!ref) continue
-      const busy = t.status === 'running' || t.status === 'waiting' || t.pending > 0 || hasBackground(t)
-      if (!busy) continue
-      refs[t.id] = ref
-      if (!liveIds.includes(t.id)) liveIds.push(t.id)
+      const activeSession = t.live || t.status === 'running' || t.status === 'waiting' || t.pending > 0 || hasBackground(t)
+      if (activeSession) addLive(t.id, ref)
+    }
+    if (proj?.on) {
+      for (const t of threads || []) {
+        if (t.archived || byAgent(t.id)) continue
+        const ref = projectsRef(t)
+        if (!ref || coveredRefs.has(ref)) continue
+        const st = proj.issues?.[ref]?.state_type
+        if (st && OPEN_ISSUE_STATES.has(st)) addLive(t.id, ref)
+      }
     }
     return { refs, liveIds }
-  }, [tabs, threads, running, byAgent])
-  const proj = useProjectsLink(useMemo(() => Object.values(liveProj.refs), [liveProj.refs]))
-  // Drop dismissed ids once their thread is no longer running so future runs surface again.
+  }, [tabs, threads, running, byAgent, proj?.on, proj?.threads, proj?.issues])
+  // Clear a dismissed entry once the thread gets new activity (e.g. you sent a message in Pocket Projects) or leaves the list.
   useEffect(() => {
+    if (!threads || !proj?.on) return
+    const byId = new Map(threads.map(t => [t.id, t] as [string, Thread]))
     setDismissedProj(d => {
-      const next = d.filter(id => liveProj.liveIds.includes(id))
-      return next.length === d.length ? d : next
+      let changed = false
+      const next: Record<string, string> = {}
+      for (const [id, at] of Object.entries(d)) {
+        const t = byId.get(id)
+        if (!liveProj.liveIds.includes(id) || (t?.activity_at && t.activity_at !== at)) {
+          changed = true
+          continue
+        }
+        next[id] = at
+      }
+      return changed ? next : d
     })
-  }, [liveProj.liveIds])
-  const liveProjIds = useMemo(() => liveProj.liveIds.filter(id => !tabs.includes(id) && !dismissedProj.includes(id)), [liveProj.liveIds, tabs, dismissedProj])
+  }, [liveProj.liveIds, threads, proj?.on])
+  const liveProjIds = useMemo(() => liveProj.liveIds.filter(id => !tabs.includes(id) && !(id in dismissedProj)), [liveProj.liveIds, tabs, dismissedProj])
   const projRefs = useMemo(() => {
     const out: Record<string, string> = { ...liveProj.refs }
     for (const id of tabs) {

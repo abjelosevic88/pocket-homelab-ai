@@ -103,12 +103,16 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 	// every conversation of mine that belongs to a Projects issue, forks and
 	// rewinds included (they inherit the context; their source says "fork")
 	threads := map[string]string{}
+	orderedRefs := []string{}
 	if rows, err := s.store.DB.QueryContext(r.Context(), `SELECT c.thread_id, c.ref FROM thread_context c JOIN threads t ON t.id = c.thread_id
-		WHERE t.user_id = ? AND c.source = 'projects' AND c.ref != ''`, u.ID); err == nil {
+		WHERE t.user_id = ? AND c.source = 'projects' AND c.ref != ''
+		ORDER BY t.archived ASC, COALESCE(NULLIF(t.activity_at, ''), t.updated_at) DESC`, u.ID); err == nil {
 		for rows.Next() {
 			var id, ref string
 			if rows.Scan(&id, &ref) == nil {
-				threads[id] = strings.ToUpper(ref)
+				uRef := strings.ToUpper(ref)
+				threads[id] = uRef
+				orderedRefs = append(orderedRefs, uRef)
 			}
 		}
 		rows.Close()
@@ -150,7 +154,7 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 			refs = append(refs, ref)
 		}
 	}
-	for _, rawRef := range threads { // issues known only through forks get titles too
+	for _, rawRef := range orderedRefs { // most recent unarchived issues first
 		if ref, _, _, ok := parseProjectsRef(rawRef); ok && len(refs) < 40 && !slices.Contains(refs, ref) {
 			refs = append(refs, ref)
 		}
