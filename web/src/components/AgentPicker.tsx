@@ -78,31 +78,31 @@ export function accountOptions(accounts: Account[], pid: ProviderId, current?: n
   })
 }
 
-export function modelOptions(p: Provider | undefined, allowDefault: boolean): Option<string>[] {
+export function modelOptions(p: Provider | undefined, allowDefault: boolean, defaultDesc?: string): Option<string>[] {
   const opts: Option<string>[] = (p?.models || []).map(m => ({ value: m.id, label: m.name || m.id, description: m.description, keywords: m.id }))
-  if (allowDefault) opts.unshift({ value: '', label: 'My default', description: 'Whatever is set in Settings → Agents' })
+  if (allowDefault) opts.unshift({ value: '', label: 'My default', description: defaultDesc || 'Whatever is set in Settings → Agents' })
   return opts
 }
-export function effortOptions(p: Provider | undefined, model: string, allowDefault: boolean): Option<string>[] {
+export function effortOptions(p: Provider | undefined, model: string, allowDefault: boolean, defaultDesc?: string): Option<string>[] {
   const m = p?.models?.find(x => x.id === model)
   const list = (m?.efforts?.length ? m.efforts : p?.efforts) || []
   const opts: Option<string>[] = list.map(e => ({ value: e, label: effortLabel(e) }))
-  if (allowDefault) opts.unshift({ value: '', label: 'My default' })
+  if (allowDefault) opts.unshift({ value: '', label: 'My default', description: defaultDesc })
   return opts
 }
-export function modeOptions(p: Provider | undefined, allowDefault: boolean): Option<string>[] {
+export function modeOptions(p: Provider | undefined, allowDefault: boolean, defaultDesc?: string): Option<string>[] {
   const opts: Option<string>[] = (p?.modes || []).map(m => ({ value: m.id, label: m.name || m.id, description: m.description }))
-  if (allowDefault) opts.unshift({ value: '', label: 'My default' })
+  if (allowDefault) opts.unshift({ value: '', label: 'My default', description: defaultDesc })
   return opts
 }
 
 /** Speeds the model can run at; empty when there is no choice to make. */
-export function speedOptions(p: Provider | undefined, model: string, allowDefault: boolean): Option<string>[] {
+export function speedOptions(p: Provider | undefined, model: string, allowDefault: boolean, defaultDesc?: string): Option<string>[] {
   const speeds = p?.speeds || []
   const m = p?.models?.find(x => x.id === model)
   if (speeds.length < 2 || (m && !m.fast)) return []
   const opts: Option<string>[] = speeds.map(s => ({ value: s.id, label: s.name, description: s.available ? s.description : s.note, disabled: !s.available }))
-  if (allowDefault) opts.unshift({ value: '__default', label: 'My default' })
+  if (allowDefault) opts.unshift({ value: '__default', label: 'My default', description: defaultDesc })
   return opts
 }
 
@@ -262,24 +262,38 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
     return m ? { ...x, models: m.models, default_model: m.default_model, efforts: m.efforts || [], default_effort: m.default_effort || '', modes: m.modes.length ? m.modes : x.modes, default_mode: m.default_mode || x.default_mode } : x
   }), [serverProviders, hostAcp])
   const p = providers.find(x => x.id === pid)
+  const def = allowDefault ? defaultsFor(p, settings) : undefined
+  const defNote = (label: string) => label ? `${label} · from Settings → Agents` : 'Whatever is set in Settings → Agents'
+  const update = (patch: Partial<AgentValue>) => {
+    // Picking an explicit model/effort/mode/speed while Agent is "My default"
+    // pins the default provider so the override stays valid if the default agent changes later.
+    const hasOverride = Object.values(patch).some(v => v !== '' && v !== undefined && v !== 0)
+    if (allowDefault && !value.provider && hasOverride) {
+      onChange({ provider: pid, ...patch })
+      return
+    }
+    onChange(patch)
+  }
   const accts = allowDefault || noAccount || host ? [] : accountOptions(accounts, pid, value.account_id || 0)
   const machineLogins = machineLoginOptions(useHostLogins(allowDefault || noAccount ? 0 : host, accounts), pid, value.host_home || '')
   const both = switchProvider && !ask && !allowDefault
-  const models = ask ? (pid === 'claude' ? ASK_MODELS : modelOptions(p, false)) : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault)
+  const effectiveModel = value.model || def?.model || ''
+  const models = ask ? (pid === 'claude' ? ASK_MODELS : modelOptions(p, false)) : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault, def ? defNote(modelName(p, def.model)) : undefined)
   const pickModel = (v: string) => {
-    if (!both) return onChange({ model: v })
+    if (!both) return update({ model: v })
     const at = v.indexOf(':')
     const np = v.slice(0, at) as ProviderId, model = v.slice(at + 1)
     if (np === pid) return onChange({ model })
     // another CLI: its own defaults, then the model picked
     onChange({ provider: np, ...defaultsFor(providers.find(x => x.id === np), settings), ...(model ? { model } : {}) })
   }
-  const efforts = effortOptions(p, value.model, allowDefault)
+  const efforts = effortOptions(p, allowDefault ? effectiveModel : value.model, allowDefault, def ? defNote(effortLabel(def.effort)) : undefined)
   // a machine's ACP agent left on its own default: show which model that is there
   const shownModel = value.model || (hostAcp[pid] ? hostAcp[pid]!.default_model : '')
   const shownEffort = value.effort || (isAcp(pid) ? p?.default_effort || '' : '')
-  const modes = ask ? [] : modeOptions(p, allowDefault)
-  const speeds = ask ? [] : speedOptions(p, value.model, allowDefault)
+  const modes = ask ? [] : modeOptions(p, allowDefault, def ? defNote(modeName(p, def.mode)) : undefined)
+  const defSpeedName = def ? (p?.speeds?.find(s => s.id === (def.speed || ''))?.name || 'Standard') : ''
+  const speeds = ask ? [] : speedOptions(p, allowDefault ? effectiveModel : value.model, allowDefault, def ? defNote(defSpeedName) : undefined)
   const size = compact ? 'sm' : ''
   // in a form each dropdown gets its name above it; chips carry an icon instead
   const named = (caption: string, picker: ReactNode) => compact ? picker : <div className="stack tight"><span className="muted xsmall">{caption}</span>{picker}</div>
@@ -293,9 +307,9 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
       {models.length > 0 && named('Model', <Select size={size} className={cls} label={both ? 'Agent and model' : 'Model'} value={both ? `${pid}:${shownModel}` : shownModel} options={models} onChange={pickModel} width={compact ? 280 : 'trigger'}
         tabs={both} groupIcon={both ? g => { const id = providers.find(x => x.name === g)?.id; return id && <Icon name={id} size={13} className={`prov-glyph ${id}`} /> } : undefined}
         renderValue={compact ? o => <span className="ellipsis"><Icon name={pid} size={14} className={`inline-ico prov-glyph ${pid}`} />{shortLabel(String(o?.label ?? 'Model'))}</span> : undefined} />)}
-      {efforts.length > 0 && named('Effort', <Select size={size} className={cls} label="Effort" value={allowDefault ? value.effort : shownEffort} options={efforts} onChange={v => onChange({ effort: v })} width={compact ? 180 : 'trigger'}
+      {efforts.length > 0 && named('Effort', <Select size={size} className={cls} label="Effort" value={allowDefault ? value.effort : shownEffort} options={efforts} onChange={v => update({ effort: v })} width={compact ? 180 : 'trigger'}
         renderValue={o => <span className="ellipsis">{compact ? <Icon name="brain" size={12} className="inline-ico" /> : null}{o?.label ?? 'Effort'}</span>} />)}
-      {modes.length > 0 && named('Permissions', <Select size={size} className={cls} label="Permissions" value={value.mode} options={modes} onChange={v => onChange({ mode: v })} width={compact ? 300 : 'trigger'}
+      {modes.length > 0 && named('Permissions', <Select size={size} className={cls} label="Permissions" value={value.mode} options={modes} onChange={v => update({ mode: v })} width={compact ? 300 : 'trigger'}
         renderValue={compact ? o => <span className="ellipsis"><Icon name="shield" size={12} className="inline-ico" />{o?.label ?? 'Mode'}</span> : undefined} />)}
       {speeds.length > 0 && (compact ? (() => {
         const fast = (p?.speeds || []).find(x => x.id)
@@ -304,7 +318,7 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
           title={fast.available ? (on ? `${fast.name} speed is on — tap for standard` : `${fast.name}: ${fast.description || 'faster replies'}`) : (fast.note || `${fast.name} is not available`)}
           onClick={() => onChange({ speed: on ? '' : fast.id })}><Icon name="zap" size={15} /></button>
       })() : named('Speed', <Select size={size} className={cls} label="Speed" value={allowDefault && !value.speed ? '__default' : (value.speed || '')} options={speeds}
-        onChange={v => onChange({ speed: v === '__default' ? '' : v })} width="trigger" />))}
+        onChange={v => update({ speed: v === '__default' ? '' : v })} width="trigger" />))}
       {compact && remote && pid === 'claude' && !ask && <button type="button" className={`speed-toggle rc-toggle ${remote.on ? 'on' : ''} ${remote.state === 'error' ? 'err' : ''}`} aria-pressed={remote.on} disabled={remote.busy}
         aria-label="Remote Control" title={remote.state === 'error' ? 'Remote Control failed — tap to turn it off' : remote.on ? 'Remote Control is on: open this conversation in claude.ai/code or the Claude app — tap to turn off' : 'Remote Control: continue this conversation from claude.ai/code or the Claude app'}
         onClick={remote.onToggle}><Icon name="smartphone" size={15} /></button>}
@@ -315,9 +329,9 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
     <div className="stack tight">
       {showProvider && <ProviderToggle value={value.provider} allowDefault={allowDefault} onChange={v => {
         const np = providers.find(x => x.id === v)
-        onChange(allowDefault ? { provider: v, model: '', effort: '', mode: '' } : { provider: v, ...defaultsFor(np, settings) })
+        onChange(allowDefault ? { provider: v, model: '', effort: '', mode: '', speed: '' } : { provider: v, ...defaultsFor(np, settings) })
       }} />}
-      {(!allowDefault || value.provider) && <div className="three-col">{pickers}</div>}
+      <div className="three-col">{pickers}</div>
       {p && !p.available && <p className="danger-text small" style={{ margin: 0 }}>{p.name} is not available on the server: {p.error || 'not installed'}</p>}
     </div>
   )

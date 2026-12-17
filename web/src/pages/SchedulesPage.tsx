@@ -243,7 +243,9 @@ export function ScheduleDialog({ draft, onClose, onSaved }: { draft: Draft; onCl
         {hosts.length > 0 && <Field label="Runs on" group help="This server, or a machine from Settings → Machines (it uses that machine’s own login).">
           <HostPicker value={f.host_id} onChange={host_id => setF({ ...f, host_id, cwd: '' })} className="btn" />
         </Field>}
-        <Field label="Agent" group><AgentPicker allowDefault noAccount={!!f.host_id} value={f} onChange={p => setF(x => ({ ...x, ...p }))} /></Field>
+        <Field label="Agent" group help="“My default” follows Settings → Agents when the schedule runs. Changing model, effort or permissions pins that agent for this schedule.">
+          <AgentPicker allowDefault noAccount={!!f.host_id} value={f} onChange={p => setF(x => ({ ...x, ...p }))} />
+        </Field>
         <Field label="Folder" group>
           <div className="row"><FolderButton value={f.cwd} host={f.host_id} onChange={cwd => setF({ ...f, cwd })} className="btn" />{f.cwd && <button type="button" className="btn ghost sm" onClick={() => setF({ ...f, cwd: '' })}>Use default</button>}</div>
         </Field>

@@ -123,7 +123,7 @@ function RecipeDialog({ draft, onClose, onSaved }: { draft: Draft; onClose: () =
         {hosts.length > 0 && <Field label="Runs on" group help="This server, or a machine from Settings → Machines (it uses that machine’s own login). Every run starts a new thread there.">
           <HostPicker value={f.host_id} onChange={host_id => setF({ ...f, host_id, cwd: '' })} className="btn" />
         </Field>}
-        <Field label="Agent" group help="“My default” uses whatever is set in Settings → Agents when the recipe runs.">
+        <Field label="Agent" group help="“My default” follows Settings → Agents when the recipe runs. Changing model, effort or permissions pins that agent for this recipe.">
           <AgentPicker allowDefault noAccount={!!f.host_id} value={f} onChange={p => setF(x => ({ ...x, ...p }))} />
         </Field>
         <Field label="Folder" group help="Where the agent starts. Empty = your default folder.">

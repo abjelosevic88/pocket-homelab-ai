@@ -2,7 +2,7 @@
 // "Your agents" (ready: Claude Code, Codex and the ACP agents set up) and "Add more
 // agents" (the ACP agents not set up yet). A row shows the agent's state and defaults;
 // opening it shows its model / effort / permissions and, for ACP agents, sign-in and keys.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../../lib/app-context'
 import { ACP_IDS, type AcpAgent, type Provider, type ProviderId, hasLogins, isAcp } from '../../lib/types'
@@ -20,8 +20,15 @@ export function AgentsTab() {
   const isAdmin = user?.role === 'admin'
   const acp = useAcpAgents(isAdmin)
   const [prompt, setPrompt] = useState(settings?.system_prompt || '')
-  const [open, setOpen] = useState<ProviderId | ''>('')
+  const [open, setOpen] = useState<ProviderId | ''>(() => settings?.default_provider || '')
+  const openedDefault = useRef(!!settings?.default_provider)
   useEffect(() => { setPrompt(settings?.system_prompt || '') }, [settings?.system_prompt])
+  useEffect(() => {
+    if (!openedDefault.current && settings?.default_provider) {
+      openedDefault.current = true
+      setOpen(settings.default_provider)
+    }
+  }, [settings?.default_provider])
   if (!settings) return <Loading />
   const s = settings
 
@@ -35,7 +42,7 @@ export function AgentsTab() {
     <div className="stack loose">
       <Section title="New conversations">
         <SettingRow title="Agent" help="Which agent a new conversation starts on. You can switch in the model menu.">
-          <ProviderToggle value={s.default_provider} onChange={v => v && save({ default_provider: v })} />
+          <ProviderToggle value={s.default_provider} onChange={v => { if (v) { save({ default_provider: v }); setOpen(v) } }} />
         </SettingRow>
         <SettingRow title="Folder" help="Where agents start when you don’t pick another.">
           <FolderButton value={s.default_cwd} onChange={v => save({ default_cwd: v }, 'Default folder saved')} className="btn" />
