@@ -118,6 +118,7 @@ export function useTabs(enabled: boolean) {
           || !!t.external || !!t.reattached || !!t.reconnecting || !!t.remote_control || hasBackground(t)
           || running.some(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id))
         if (busy) continue
+        if (action === 'archive' && projectsRef(t)) continue // closing a Projects tab here shouldn't archive it in Pocket Projects
         if (action === 'archive' && !t.pinned) {
           void api.patch<Thread>(`${V1}/threads/${t.id}`, { archived: true, if_idle: true }).then(th => {
             if (th?.archived) {
