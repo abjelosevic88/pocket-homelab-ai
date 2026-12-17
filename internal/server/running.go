@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
@@ -18,9 +19,10 @@ import (
 // running or waiting in Pocket AI.
 type runningItem struct {
 	agent.ActiveSession
-	ThreadID   string   `json:"thread_id"` // the person's thread for it, if any
-	Status     string   `json:"status"`    // running | waiting
-	SharedWith []string `json:"shared_with,omitempty"`
+	ThreadID    string   `json:"thread_id"` // the person's thread for it, if any
+	Status      string   `json:"status"`    // running | waiting
+	SharedWith  []string `json:"shared_with,omitempty"`
+	ProjectsRef string   `json:"projects_ref,omitempty"` // Pocket Projects issue key (e.g. ATH-879 or HOST/ATH-879)
 }
 
 // runningFor lists what is running for a person: what the CLIs on the server
@@ -30,6 +32,29 @@ func (s *Server) runningFor(ctx context.Context, u *store.User) []runningItem {
 	out := []runningItem{}
 	seen := map[string]bool{}
 	threads, _ := s.store.ListThreads(ctx, u.ID, store.ThreadFilter{Limit: 200})
+	projRefs := map[string]string{}
+	if rows, err := s.store.DB.QueryContext(ctx, `SELECT c.thread_id, c.ref FROM thread_context c JOIN threads t ON t.id = c.thread_id
+		WHERE t.user_id = ? AND c.source = 'projects' AND c.ref != ''`, u.ID); err == nil {
+		for rows.Next() {
+			var id, ref string
+			if rows.Scan(&id, &ref) == nil {
+				projRefs[id] = strings.ToUpper(ref)
+			}
+		}
+		rows.Close()
+	}
+	projectRef := func(t *store.Thread) string {
+		if t == nil {
+			return ""
+		}
+		if ref := projRefs[t.ID]; ref != "" {
+			return ref
+		}
+		if t.Source == "link:projects" && t.SourceRef != "" {
+			return strings.ToUpper(t.SourceRef)
+		}
+		return ""
+	}
 	byID := map[string]*store.Thread{}
 	for _, t := range threads {
 		if t.ProviderSessionID != "" {
@@ -49,7 +74,7 @@ func (s *Server) runningFor(ctx context.Context, u *store.User) []runningItem {
 			}
 			it := runningItem{ActiveSession: a, Status: "running"}
 			if t := byID[a.Provider+":"+a.SessionID]; t != nil {
-				it.ThreadID, it.SharedWith = t.ID, s.rt.sharedNames(t.ID)
+				it.ThreadID, it.SharedWith, it.ProjectsRef = t.ID, s.rt.sharedNames(t.ID), projectRef(t)
 				if t.Title != "" { // a rename in Pocket AI wins over the CLI log's title
 					it.Title = t.Title
 				}
@@ -61,6 +86,10 @@ func (s *Server) runningFor(ctx context.Context, u *store.User) []runningItem {
 					it.Status = "waiting"
 				}
 				seen[t.ID] = true
+			} else if st := sessions[a.Provider+":"+a.SessionID]; st.ID != "" {
+				if ref := projRefs[st.ID]; ref != "" {
+					it.ProjectsRef = ref
+				}
 			}
 			out = append(out, it)
 		}
@@ -85,7 +114,7 @@ func (s *Server) runningFor(ctx context.Context, u *store.User) []runningItem {
 		}
 		out = append(out, runningItem{ActiveSession: agent.ActiveSession{Provider: t.Provider, SessionID: t.ProviderSessionID, Cwd: t.Cwd,
 			Title: t.Title, Prompt: prompt, PromptAt: firstNonEmpty(t.PromptAt, t.ActivityAt), UpdatedAt: t.ActivityAt, Origin: "pocket-ai"},
-			ThreadID: t.ID, Status: status, SharedWith: s.rt.sharedNames(t.ID)})
+			ThreadID: t.ID, Status: status, SharedWith: s.rt.sharedNames(t.ID), ProjectsRef: projectRef(t)})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].PromptAt > out[j].PromptAt })
 	return out

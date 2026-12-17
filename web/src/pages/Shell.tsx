@@ -22,6 +22,7 @@ import SchedulesPage from './SchedulesPage'
 import HistoryPage from './HistoryPage'
 import SharedPage from './SharedPage'
 import TodayPage from './TodayPage'
+import RunningPage from './RunningPage'
 import UsagePage from './UsagePage'
 import SnippetsPage from './SnippetsPage'
 import SkillsPage from './SkillsPage'
@@ -193,6 +194,7 @@ function ShellInner() {
     { id: 'history', label: 'On this server — CLI sessions', icon: 'history', keywords: 'import resume history claude codex', run: () => navigate('/history') },
     { id: 'skills', label: 'Skills', icon: 'sparkles', keywords: 'skill slash commands plugins add edit', run: () => navigate('/skills') },
     { id: 'today', label: 'Today', icon: 'today', keywords: 'runs account day', run: () => navigate('/today') },
+    { id: 'running', label: 'Running now', icon: 'activity', keywords: 'running active live agents projects working', run: () => navigate('/running') },
     { id: 'worktrees', label: 'Worktrees', icon: 'fork', keywords: 'git branches', run: () => navigate('/worktrees') },
     { id: 'shared', label: 'Shared', icon: 'users', keywords: 'shared with me people', run: () => navigate('/shared') },
     { id: 'favorites', label: 'Favorites', icon: 'star', keywords: 'favorite starred pinned saved threads', run: () => { window.dispatchEvent(new Event(SHOW_FAVORITES)); if (drawer) setDrawerOpen(true) } },
@@ -245,6 +247,7 @@ function ShellInner() {
             <Route path="/history" element={<HistoryPage onMenu={onMenu} />} />
             <Route path="/shared" element={<SharedPage onMenu={onMenu} />} />
             <Route path="/today" element={<TodayPage onMenu={onMenu} />} />
+            <Route path="/running" element={<RunningPage onMenu={onMenu} />} />
             <Route path="/briefing" element={<BriefingPage onMenu={onMenu} />} />
             <Route path="/memory" element={<MemoryPage onMenu={onMenu} />} />
             <Route path="/actions" element={<ActionsPage onMenu={onMenu} />} />

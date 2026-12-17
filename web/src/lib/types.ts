@@ -593,6 +593,8 @@ export interface RunningItem {
   status: 'running' | 'waiting'
   /** Its Pocket AI thread is shared with these people (absent = private). */
   shared_with?: string[]
+  /** Pocket Projects issue key when this run belongs to a Projects issue (e.g. ATH-879 or HOST/ATH-879). */
+  projects_ref?: string
 }
 
 /** Background work of a live session that is not a sub-agent. */
