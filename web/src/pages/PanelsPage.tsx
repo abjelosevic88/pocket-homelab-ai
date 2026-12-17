@@ -66,10 +66,16 @@ export default function PanelsPage({ onMenu }: { onMenu?: () => void }) {
   const draftId = params.get('draft')
   useEffect(() => {
     if (!draftId) return
-    api.get<PanelDraftIn>(`${V1}/panels/drafts/${encodeURIComponent(draftId)}`)
-      .then(d => openPanelSheet({ kind: d.kind, question: d.question, material: d.material, cwd: d.cwd || undefined, hostId: d.host_id || undefined, draftId: d.id, title: d.title, app: d.app }))
-      .catch(e => toast(errMsg(e), 'err'))
-      .finally(() => setParams(q => { q.delete('draft'); return q }, { replace: true }))
+    const drop = () => setParams(q => { q.delete('draft'); return q }, { replace: true })
+    const id = encodeURIComponent(draftId)
+    api.get<PanelDraftIn>(`${V1}/panels/drafts/${id}`)
+      .then(d => { openPanelSheet({ kind: d.kind, question: d.question, material: d.material, cwd: d.cwd || undefined, hostId: d.host_id || undefined, draftId: d.id, title: d.title, app: d.app }); drop() })
+      // Started already: the panel took the draft's id, so an old link (a tab kept in
+      // Pocket Projects) opens the panel itself instead of an error
+      .catch(e => api.get(`${V1}/panels/${id}`).then(() => {
+        const q = new URLSearchParams(params); q.delete('draft')
+        navigate({ pathname: `/panels/${id}`, search: q.toString() ? `?${q}` : '' }, { replace: true })
+      }, () => { toast(errMsg(e), 'err'); drop() }))
   }, [draftId]) // eslint-disable-line react-hooks/exhaustive-deps
   const anyRunning = !!list?.some(p => p.status === 'running')
   useEffect(() => {
