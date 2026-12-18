@@ -153,7 +153,8 @@
 .tab-proj-group { display: flex; align-items: flex-end; gap: 2px; flex-shrink: 0; padding: 2px 3px 0; margin-left: 6px;
   border-radius: 11px 11px 0 0; border: 1.5px solid color-mix(in srgb, var(--proj) 68%, var(--border)); border-bottom: 0;
   background: color-mix(in srgb, var(--proj) 8%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--proj) 28%, transparent), 0 -1px 10px -2px color-mix(in srgb, var(--proj) 38%, transparent); }
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--proj) 28%, transparent), 0 -1px 10px -2px color-mix(in srgb, var(--proj) 38%, transparent);
+  transition: background .2s var(--ease), border-color .2s var(--ease), box-shadow .2s var(--ease), border-radius .2s var(--ease); }
 .tab-proj-group:first-child { margin-left: 0; }
 .tab-proj-group.collapsed { align-self: center; padding: 0; margin-bottom: 4px; border-radius: 8px; border-bottom: 1.5px solid color-mix(in srgb, var(--proj) 68%, var(--border));
   box-shadow: 0 0 8px -2px color-mix(in srgb, var(--proj) 35%, transparent); }
@@ -162,14 +163,17 @@
   background: transparent; color: var(--proj-ink); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
 .tab-proj-group.collapsed .tab-proj-head { margin: 0; height: 26px; padding: 0 6px; border-radius: 6px; background: transparent; }
 .tab-proj-head:hover { background: color-mix(in srgb, var(--proj) 20%, transparent); }
-.tab-proj-ico { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+.tab-proj-ico { width: 16px; height: 16px; display: block; flex-shrink: 0; transition: transform .18s var(--ease); }
+.tab-proj-head:active .tab-proj-ico { transform: scale(.88); }
 .tab-proj-n { min-width: 16px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--proj) 22%, transparent); font-size: 10.5px; font-weight: 700; text-align: center; }
-.tab.is-project { width: auto; max-width: 148px; height: 31px; padding: 0 5px 0 8px; gap: 6px; border-radius: 8px 8px 0 0; color: var(--proj-ink); }
+@keyframes proj-tab-in { from { opacity: 0; transform: translateX(-10px) scale(.96); } to { opacity: 1; transform: none; } }
+.tab.is-project { width: auto; max-width: 148px; height: 31px; padding: 0 5px 0 8px; gap: 6px; border-radius: 8px 8px 0 0; color: var(--proj-ink);
+  animation: proj-tab-in .24s cubic-bezier(.22, 1, .36, 1) backwards; }
 .tab.is-project:hover { background: color-mix(in srgb, var(--proj) 14%, var(--surface-2)); color: var(--text); }
 .tab.is-project.on { background: var(--bg); color: var(--text); margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--proj) 75%, var(--border)); border-bottom-color: transparent; padding-bottom: 1px;
   box-shadow: 0 1px 0 var(--bg), inset 0 1px 0 color-mix(in srgb, var(--proj) 40%, transparent), 0 -1px 10px -1px color-mix(in srgb, var(--proj) 55%, transparent); }
 .tab-ticket-id { font-weight: 650; font-size: 12.5px; letter-spacing: .01em; }
-@media (prefers-reduced-motion: reduce) { .tab-busy { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .tab-busy, .tab.is-project { animation: none; } }
 
 /* Codex free resets */
 .resets { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }

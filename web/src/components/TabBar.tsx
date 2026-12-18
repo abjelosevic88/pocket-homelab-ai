@@ -368,6 +368,27 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
   const shown = tabs.filter(id => !gone.includes(id))
   useEffect(() => { if (gone.length) close(gone, false) }, [gone.join()]) // eslint-disable-line react-hooks/exhaustive-deps
   const scroller = useRef<HTMLDivElement>(null)
+  const projGroupRef = useRef<HTMLDivElement>(null)
+  const projJustOpened = useRef(false)
+  useEffect(() => {
+    if (projCollapsed || projHidden || !projJustOpened.current) return
+    projJustOpened.current = false
+    let inner = 0
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        const box = scroller.current
+        const grp = projGroupRef.current
+        if (!box || !grp) return
+        const l = grp.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft
+        const r = l + grp.offsetWidth
+        const target = grp.offsetWidth <= box.clientWidth
+          ? Math.max(0, r - box.clientWidth + 16)
+          : Math.max(0, l - 12)
+        box.scrollTo({ left: target, behavior: 'smooth' })
+      })
+    })
+    return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
+  }, [projCollapsed, projHidden])
   useEffect(() => { // the open tab scrolls into view when it changes (sideways only, never the page)
     const box = scroller.current
     const tab = box?.querySelector<HTMLElement>('.tab.on')
@@ -512,15 +533,15 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
           )
         })}
         {projShown.length > 0 && !projHidden && (
-          <div className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''} ${projCollapsed && projShown.includes(active) ? 'has-active' : ''}`} role="group" aria-label="Pocket Projects tabs">
+          <div ref={projGroupRef} className={`tab-proj-group ${projCollapsed ? 'collapsed' : ''} ${projCollapsed && projShown.includes(active) ? 'has-active' : ''}`} role="group" aria-label="Pocket Projects tabs">
             <button type="button" className="tab-proj-head" aria-expanded={!projCollapsed}
               aria-label={projCollapsed ? `Expand ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}` : `Collapse ${projShown.length} Pocket Projects ${projShown.length === 1 ? 'tab' : 'tabs'}`}
               title={projCollapsed ? `Expand Pocket Projects (${projShown.length})` : `Collapse Pocket Projects (${projShown.length})`}
-              onClick={() => setProjCollapsed(c => !c)}>
+              onClick={() => { if (projCollapsed) projJustOpened.current = true; setProjCollapsed(c => !c) }}>
               <img src="/app-icons/projects.svg" alt="" className="tab-proj-ico" />
               {projCollapsed && <span className="tab-proj-n tnum">{projShown.length}</span>}
             </button>
-            {!projCollapsed && projShown.map(id => {
+            {!projCollapsed && projShown.map((id, idx) => {
               const t = byId.get(id)
               const runItem = running.find(r => r.thread_id === id || (!!t?.provider_session_id && r.session_id === t.provider_session_id))
               const ref = projRefs[id] || ''
@@ -534,6 +555,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
               return (
                 <div key={id} role="tab" aria-selected={on} tabIndex={0}
                   className={`tab is-project ${on ? 'on' : ''} ${t?.unread && !on ? 'unread' : ''}`}
+                  style={{ animationDelay: `${Math.min(idx, 10) * 28}ms` }}
                   title={tip || ticketId}
                   onClick={() => navigate(`/t/${id}`)}
                   onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/t/${id}`) } }}
@@ -560,7 +582,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
         ...(projShown.length > 0 ? [{
           label: projHidden ? `Show Projects tabs (${projShown.length})` : `Hide Projects tabs (${projShown.length})`,
           icon: projHidden ? 'eye' : 'eye-off',
-          onSelect: () => { if (projHidden) { setProjHidden(false); setProjCollapsed(false) } else setProjHidden(true) },
+          onSelect: () => { if (projHidden) { projJustOpened.current = true; setProjHidden(false); setProjCollapsed(false) } else setProjHidden(true) },
         }, 'sep' as const] : []),
         { label: 'Close this tab', icon: 'x', disabled: i < 0, onSelect: () => close([active]) },
         { label: 'Close other tabs', disabled: i < 0 || shown.length < 2, onSelect: () => close(shown.filter(x => x !== active)) },
