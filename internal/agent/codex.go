@@ -361,12 +361,6 @@ func StartCodex(ctx context.Context, o Options, sink Sink) (Session, error) {
 	if o.Speed != "" {
 		params["serviceTier"] = o.Speed
 	}
-	if o.Ephemeral && o.ResumeID == "" {
-		// one answer for an app (CompleteInput): nothing saved, no web
-		// search, connectors or the login's own MCP servers
-		params["ephemeral"] = true
-		params["config"] = codexTextOnlyConfig(o.Env)
-	}
 	method := "thread/start"
 	if o.ResumeID != "" {
 		params["threadId"] = o.ResumeID

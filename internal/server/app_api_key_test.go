@@ -54,10 +54,19 @@ func TestAppAPIKey(t *testing.T) {
 	defer func() { anthropicBaseURL = old }()
 
 	app := &client{t: t, h: h, token: "pcx_valid"}
-	// without a key: what an app does by itself is refused with the setup address
-	code, body := app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"sort this expense","json":true,"background":true}`))
-	if code != 403 || !strings.Contains(string(body), `"code":"api_key_required"`) || !strings.Contains(string(body), "/settings/app-defaults#api-key") {
-		t.Fatalf("background without a key: %d %s", code, body)
+	// without a key an app is refused with the setup address, whether it works
+	// by itself or the person pressed something: apps never run on a subscription
+	var code int
+	var body []byte
+	for _, req := range []string{`{"prompt":"sort this expense","json":true,"background":true}`, `{"prompt":"summarise this"}`} {
+		code, body = app.do("POST", "/api/v1/inference", "application/json", []byte(req))
+		if code != 403 || !strings.Contains(string(body), `"code":"api_key_required"`) || !strings.Contains(string(body), "/settings/app-defaults#api-key") {
+			t.Fatalf("without a key %s: %d %s", req, code, body)
+		}
+	}
+	code, body = app.do("GET", "/api/v1/inference/models", "", nil)
+	if code != 200 || !strings.Contains(string(body), `"models":[]`) || !strings.Contains(string(body), `"api_key":false`) {
+		t.Fatalf("models without a key: %d %s", code, body)
 	}
 
 	me := &client{t: t, h: h, token: personal.token}
@@ -90,8 +99,9 @@ func TestAppAPIKey(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// the model list is what the key brings
 	code, body = app.do("GET", "/api/v1/inference/models", "", nil)
-	if code != 200 || !strings.Contains(string(body), `"api_key":true`) {
+	if code != 200 || !strings.Contains(string(body), `"api_key":true`) || !strings.Contains(string(body), `"id":"sonnet"`) || !strings.Contains(string(body), `"id":"haiku"`) || !strings.Contains(string(body), `"default_name":"Sonnet"`) {
 		t.Fatalf("models with a key: %d %s", code, body)
 	}
 	code, body = me.do("GET", "/api/v1/settings/app-api-key", "", nil)
@@ -120,8 +130,10 @@ func TestAppAPIKey(t *testing.T) {
 	if code, body = me.do("DELETE", "/api/v1/settings/app-api-key", "", nil); code != 200 || strings.Contains(string(body), `"set":true`) {
 		t.Fatalf("remove: %d %s", code, body)
 	}
-	if code, _ = app.do("POST", "/api/v1/inference", "application/json", []byte(`{"prompt":"x","background":true}`)); code != 403 {
-		t.Fatalf("removed key still used: %d", code)
+	for _, req := range []string{`{"prompt":"x","background":true}`, `{"prompt":"x"}`} {
+		if code, _ = app.do("POST", "/api/v1/inference", "application/json", []byte(req)); code != 403 {
+			t.Fatalf("removed key still used for %s: %d", req, code)
+		}
 	}
 }
 

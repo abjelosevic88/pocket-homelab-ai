@@ -2,17 +2,15 @@ package server
 
 // API keys for connected apps.
 //
-// Apps ask Pocket AI for text in two ways: because the person pressed
-// something (a button, a question), or by themselves (Money sorting every new
-// expense, PR Review writing walkthroughs, Voice tidying memos). Subscriptions
-// (Claude, ChatGPT/Codex, Google's agent sign-ins) are for a person's own use;
-// software that calls a model on its own should use an API key. So:
-//
-//   - with a key, every app request runs on an API (billed to the person's
-//     Anthropic, OpenAI or Google account), whatever the app's model is;
-//   - without one, a request the app marks as automatic ("background") is
-//     refused with code api_key_required and the address of the setup steps,
-//     and requests a person made run on their own logins as before.
+// Apps ask Pocket AI for text because the person pressed something (a
+// button, a question) or by themselves (Money sorting every new expense, PR
+// Review writing walkthroughs, Voice tidying memos). Either way the answer
+// comes from an API, on the person's own key, billed to their Anthropic,
+// OpenAI or Google account. A subscription (Claude, ChatGPT/Codex, Google's
+// agent sign-ins) is never used for it: it is for the person's own use of the
+// agent, and Anthropic's, OpenAI's and Google's terms do not let a product
+// route other apps' requests through one. Without a key every app request is
+// refused with code api_key_required and the address of the setup steps.
 //
 // A person may add a key for each provider. The app's model decides which
 // one answers (a Claude model → Anthropic, a Codex model → OpenAI, a Gemini
@@ -139,8 +137,6 @@ func (s *Server) apiKeys(ctx context.Context, uid int64) map[string]string {
 	return out
 }
 
-func (s *Server) hasAPIKey(ctx context.Context, uid int64) bool { return len(s.apiKeys(ctx, uid)) > 0 }
-
 // preferredAPI is the provider that answers models without a key of their
 // own: the person's choice when that key is there, else the first key in
 // the list's order.
@@ -220,9 +216,9 @@ func (s *Server) apiKeySetupURL() string {
 	return s.cfg.BaseURL + "/settings/app-defaults#api-key"
 }
 
-// apiKeyRequiredMsg is what an app shows when something automatic needs a key.
+// apiKeyRequiredMsg is what an app shows when it asked without a key.
 func (s *Server) apiKeyRequiredMsg() string {
-	return "This runs by itself, so it needs an API key from Anthropic, OpenAI or Google (subscriptions are for your own use). Add one in Pocket AI → Settings → App defaults → API keys for apps: " + s.apiKeySetupURL()
+	return "Pocket AI answers apps only on an API key from Anthropic, OpenAI or Google: your Claude, ChatGPT and Google subscriptions are for your own conversations, not for other apps. Add a key in Pocket AI → Settings → App defaults → API keys for apps: " + s.apiKeySetupURL()
 }
 
 func (s *Server) writeAPIKeyRequired(w http.ResponseWriter) {
@@ -474,9 +470,9 @@ func (s *Server) handleDeleteAppAPIKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.appAPIKeyView(r.Context(), u.ID))
 }
 
-// apiKeyModels: what apps can pick thanks to the keys, added to the models
-// of the person's logins: Claude's when there is no Claude list, and each
-// other key's default model when its engine does not list it already.
+// apiKeyModels: what apps can pick thanks to the keys, next to listed (nil
+// for apps, which get only these): Claude's when there is no Claude list, and
+// each other key's default model when its engine does not list it already.
 func (s *Server) apiKeyModels(ctx context.Context, uid int64, listed []inferenceModel) []inferenceModel {
 	keys := s.apiKeys(ctx, uid)
 	has := func(id string) bool {

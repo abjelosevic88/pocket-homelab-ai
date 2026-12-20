@@ -216,7 +216,7 @@ type Sink interface {
 
 // Options start a session.
 type Options struct {
-	Ephemeral  bool // do not persist one-shot app generation as a CLI conversation
+	Ephemeral  bool // Claude Code: do not persist a one-shot answer (a title, a side question) as a conversation
 	Restricted bool // Pocket Ask: only the supplied MCP server, no built-in tools
 	MCPConfig  string
 	// Connectors: the claude.ai connectors a Restricted session may read

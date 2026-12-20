@@ -73,17 +73,17 @@ export function AppAPIKeySection({ appModel }: { appModel?: string }) {
   return (
     <div id="api-key" ref={ref}>
       <Section title="API keys for apps"
-        sub="Some apps ask an AI by themselves: Money sorts every new expense, PR Review writes walkthroughs, Voice tidies memos. Subscriptions (Claude, ChatGPT, Google) are for your own use, so anything an app does on its own needs an API key from Anthropic, OpenAI or Google. One is enough. Your chats, agents, panels and schedules stay on your subscriptions.">
+        sub="Your other apps ask an AI too: Money sorts every new expense, PR Review writes walkthroughs, Notes has an AI button. They get their answers on an API key from Anthropic, OpenAI or Google. Subscriptions (Claude, ChatGPT, Google) are for your own conversations with the agents, and their terms do not allow other apps to run on them. One key is enough. Your chats, agents, panels and schedules stay on your subscriptions.">
         <div className="stack">
           {view && (saved.length ? (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <span className="badge ok">Default model for apps runs as {view.runs_on || saved.map(p => p.name).join(', ')}</span>
-              <span className="muted small">That is your <a href="#app-model" onClick={e => { e.preventDefault(); document.getElementById('app-model')?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }}>Default model for apps</a> below; change it there (Sonnet costs about half of Opus). Apps use your key{saved.length > 1 ? 's' : ''} for everything they ask, including buttons you press.</span>
+              <span className="muted small">That is your <a href="#app-model" onClick={e => { e.preventDefault(); document.getElementById('app-model')?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }}>Default model for apps</a> below; change it there (Sonnet costs about half of Opus). Apps use your key{saved.length > 1 ? 's' : ''} for everything they ask, whether you pressed a button or the app works by itself.</span>
             </div>
           ) : (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <span className="badge accent">No key yet</span>
-              <span className="muted small">Things apps do on their own are paused and say so. What you start yourself, like pressing an AI button, still runs on your subscription.</span>
+              <span className="muted small">AI in your other apps is paused and says so, both the buttons you press and what an app does by itself. Chats, agents, panels and schedules here are not affected.</span>
             </div>
           ))}
           {saved.length > 0 && (

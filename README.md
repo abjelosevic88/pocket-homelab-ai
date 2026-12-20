@@ -48,15 +48,17 @@ Personal app assistance: [Briefing, workflows, memory, sources and document uplo
   Mistral, Groq). They run on this server, on the owner's keys.
 - **Antigravity on every machine, several Google accounts**: Settings → Machines shows Antigravity CLI next to
   Claude Code and Codex on this server and on each machine: install it there with one tap, add logins (each a
-  folder of its own, `~/.gemini-<name>`), and sign one in with Google or **copy the sign-in of a login you
-  already have** — one trip through Google's page, then every machine in a tap. A conversation picks the machine
-  and the login next to the model.
+  folder of its own, `~/.gemini-<name>`), and sign each one in with Google through Antigravity's own sign-in
+  (a sign-in is never copied from one login or machine to another: Google's terms keep its credentials inside
+  Antigravity). A conversation picks the machine and the login next to the model.
 - Model, effort and permission mode per thread (Claude: ask first, accept edits, plan, auto, full access; Codex:
   ask first, sandboxed, read only, full access), changeable mid-thread — the session is resumed with the new flags.
 - **More than one account**: add more Claude Code / Codex logins in Settings (signed in from the browser, each
-  in its own folder, sharing your settings and skills), pick the account per thread next to the model, and
-  switch mid-thread when one hits its limit; the conversation is moved over and carries on. Limits show per
-  account.
+  in its own folder, sharing your settings and skills) and pick the account per thread next to the model, for
+  example a work and a personal one. A conversation can be moved to another of your accounts; the session goes
+  with it. Limits show per account. This is for keeping accounts apart, not for getting past a plan's limit:
+  a Codex conversation whose account has reached its limit stays there until the limit resets (OpenAI's terms
+  forbid getting around a limit with another account).
 - **Worktrees**: switch on *Worktree* next to the folder and the agent works in its own git worktree — its own
   folder and branch (named from the prompt), so several agents can change one repo at once. Start from any
   branch, check out an existing branch or a pull request, or continue in an existing worktree. Setup per repo
@@ -258,42 +260,46 @@ in `third_party/pocket-core` and checked by hash in CI. MIT licensed.
 
 ## Text generation for linked Pocket apps
 
-Travel, Money, Day and Bookshelf can reuse Pocket AI instead of storing another
-OpenAI API key. Register the updated apps with Core and approve their **Generate
+Travel, Money, Day, Bookshelf and the other Pocket apps can ask Pocket AI for text
+instead of each storing an API key of its own: the person adds one key in Pocket
+AI and every linked app is answered on it. Register the updated apps with Core and approve their **Generate
 text** link (`inference:write`) in Core's Links page. Existing app updates do not
 auto-approve new permissions; each person can also disable the link.
 
 `POST /api/v1/inference` accepts `{ "system": "...", "prompt": "...", "json": true }`
 and returns text, model and token usage. It requires a Core delegated token for
 that person, audience `ai`, scope `inference:write`. Such tokens cannot access
-normal account, conversation or agent-control endpoints. Inference uses the
-person's selected Claude account and model, with a private temporary workspace,
-no tools/MCP/hooks, and no saved CLI session.
+normal account, conversation or agent-control endpoints.
 
-**Other engines.** Claude is the default, but `GET /api/v1/inference/models` also
-lists the models of every other engine Pocket AI has that is installed and that
-the person has a login for (Codex, Gemini CLI, OpenCode, Antigravity CLI, Qwen
-Code), with the engine in front of the id and name: `codex/gpt-5.5`, “Codex ·
-GPT-5.5”. Send such an id as `model` to use it for one request; apps that already
-store a model id and show this list need no change. Which model a request gets:
+**On an API key, never on a subscription.** Every app request is answered through
+an API on the person's own key (Settings → App defaults → API keys for apps:
+Anthropic, OpenAI or Google Gemini), whether the person pressed a button or the
+app works by itself. A Claude, ChatGPT or Google subscription is for that
+person's own use of the agent, and Anthropic's, OpenAI's and Google's terms do
+not let a product route other apps' requests through one, so no CLI login is
+used for this. Without a key the request is refused with `403`,
+`"code": "api_key_required"` and a `setup_url` for the app to show.
+
+**Which model.** `GET /api/v1/inference/models` lists what the person's keys
+bring: the Claude models with an Anthropic key, and each other key's default
+model with its engine in front (`codex/gpt-5.5`, `gemini/gemini-3-pro`); the list
+is empty without a key, with `api_key: false` and the `setup_url`. A request gets
 the `model` the app sends, else the person's default for that app (Settings →
 App defaults → Per app, keyed by the calling app's Core slug; it lists every app
-with a text-generation link, from Core 0.61.0's `GET /api/v1/links/incoming`), else their default
-for all apps, else the Claude default. Another engine runs on the login the
-person's new chats with it use, once, in an empty temporary folder: Codex in an
-ephemeral read-only thread with web search, connectors and its MCP servers off;
-an ACP agent in its ask-first mode with no MCP servers. Anything that asks for
-permission (a command, an edit, a fetch) ends the request with an error. Unlike
-Claude, these agents keep their read tools (they could read files the login can
-read), so Claude stays the default. Side questions and phase reading stay on Claude. It does not transcribe audio or
+with a text-generation link, from Core 0.61.0's `GET /api/v1/links/incoming`),
+else their default for all apps, else their Claude model (Sonnet when none is
+set). The model decides which key
+answers: a Claude model the Anthropic key, a Codex/GPT model the OpenAI key, a
+Gemini model the Google key; a model with no key of its own goes to the
+person's preferred key and its stand-in model. It does not transcribe audio or
 perform web searches. At most four requests run at once, each bounded to 140
 seconds. Busy responses and model failures are surfaced to the calling app.
 
-Pocket AI model selection: AI settings offer the models discovered from your connected Claude account. “Use Pocket AI default” follows your current model in Pocket AI (Sonnet when no model is set). An explicit choice is saved per person in this app and never changes the Pocket AI default or your OpenAI model. Loading models does not create a chat or send a generation prompt. If a saved model is no longer offered, choose another model or return to the default; generation does not silently substitute a different model.
+Pocket AI model selection: AI settings offer the models your API keys bring. “Use Pocket AI default” follows your current model in Pocket AI (Sonnet when no model is set). An explicit choice is saved per person in this app and never changes the Pocket AI default or your OpenAI model. Loading models does not create a chat or send a generation prompt. If a saved model is no longer offered, choose another model or return to the default; generation does not silently substitute a different model.
 
 ### Personal model defaults
 
-Set your default for connected apps in **Pocket AI → Settings → App defaults**. The default can be a model of any engine (Claude, Codex, Gemini CLI, OpenCode, Antigravity, Qwen Code), and **Per app** sets a different default for one app (apps appear once they have asked for text). This is personal to your account and applies on the next text-generation request in Travel, Money, Day, and Bookshelf when the app uses “Use Pocket AI default”. A model chosen in an individual app takes precedence. “Follow Claude default” preserves existing behavior: use your Claude model under Agents, or Sonnet when no specific model is selected. Claude and Codex chat defaults remain under Agents. Core manages app connections and permissions; model preferences live in Pocket AI alongside your connected accounts.
+Set your default for connected apps in **Pocket AI → Settings → App defaults**. The default can be a Claude, Codex/GPT or Gemini model (it decides which of your API keys answers), and **Per app** sets a different default for one app (apps appear once they have asked for text). This is personal to your account and applies on the next text-generation request in Travel, Money, Day, and Bookshelf when the app uses “Use Pocket AI default”. A model chosen in an individual app takes precedence. “Follow Claude default” preserves existing behavior: use your Claude model under Agents, or Sonnet when no specific model is selected. Claude and Codex chat defaults remain under Agents. Core manages app connections and permissions; model preferences live in Pocket AI alongside your connected accounts.
 
 App defaults also include a personal **Effort level for apps**, with levels discovered for the selected model. Automatic preserves Medium where supported and otherwise uses the model’s own default. The shared effort applies to app-specific models too; if a model does not support the selected level, it uses Automatic. Choosing a new central model resets an incompatible effort to Automatic. Chat effort preferences remain separate.
 

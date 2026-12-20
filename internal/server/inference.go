@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -86,139 +85,45 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("note inference app", "app", slug, "err", err)
 		}
 	}
+	// Apps are answered on the person's own API key, never on a Claude,
+	// ChatGPT or Google subscription: a subscription is for that person's
+	// own use of the agent, and Anthropic's, OpenAI's and Google's terms do
+	// not let a product route other apps' requests through one. Without a
+	// key the app is told where to add one (app_api_key.go), whether the
+	// person pressed something or the app works by itself.
+	keys := s.apiKeys(r.Context(), u.ID)
 	if r.Method == http.MethodPost {
-		// an API key runs everything; without one, what runs by itself waits
-		// for a key (app_api_key.go)
-		if keys := s.apiKeys(r.Context(), u.ID); len(keys) > 0 {
-			s.inferViaAPI(w, r, u.ID, st, slug, keys, &body)
-			return
-		}
-		if body.Background {
+		if len(keys) == 0 {
 			s.writeAPIKeyRequired(w)
 			return
 		}
-	}
-	base := filepath.Join(s.cfg.DataDir, "inference")
-	if err := os.MkdirAll(base, 0700); err != nil {
-		s.fail(w, err, "inference workspace")
+		s.inferViaAPI(w, r, u.ID, st, slug, keys, &body)
 		return
 	}
-	cwd, err := os.MkdirTemp(base, "request-")
-	if err != nil {
-		s.fail(w, err, "inference workspace")
-		return
-	}
-	defer os.RemoveAll(cwd)
-	cwd, _ = filepath.Abs(cwd)
-	// the app's own choice, else this person's default for the app, else
-	// their default for all apps
+	// the models the keys bring; none without a key, and the app shows
+	// setup_url instead
 	model := appModelFor(st, slug)
-	models, claudeErr := s.appInferenceModels(r.Context(), u, st, cwd)
-	if r.Method == http.MethodGet {
-		hasKey := s.hasAPIKey(r.Context(), u.ID)
-		models = append(models, s.apiKeyModels(r.Context(), u.ID, models)...)
-		if len(models) == 0 {
-			if _, err := s.inferenceHome(r.Context(), u, st); err != nil {
-				writeErr(w, 403, err.Error())
-				return
-			}
-			writeErr(w, 503, "Could not load models from your Claude account or another engine; try again shortly")
-			return
-		}
-		out := struct {
-			core.InferenceModels
-			// APIKey: the person has an API key here, so what an
-			// app does by itself can run; without one such requests are
-			// refused with code api_key_required (app_api_key.go).
-			APIKey   bool   `json:"api_key"`
-			SetupURL string `json:"setup_url"`
-		}{InferenceModels: core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}, APIKey: hasKey, SetupURL: s.apiKeySetupURL()}
-		for _, m := range models {
-			out.Models = append(out.Models, m.InferenceModel)
-			if m.ID == model {
-				out.DefaultName = m.Name
-			}
-		}
-		writeJSON(w, 200, out)
-		return
-	}
-	if body.Model != "" {
-		model = body.Model
-	}
-	if p, _ := splitEngineModel(model); !appEngineAllowed(p) {
-		model = claudeDefaultModel(st) // an engine apps may not use (no API key for it): Claude instead
-	}
-	var selected *inferenceModel
-	for i := range models {
-		if models[i].ID == model {
-			selected = &models[i]
-			break
+	out := struct {
+		core.InferenceModels
+		// APIKey: the person has an API key here, so apps get answers;
+		// without one every request is refused with code api_key_required
+		// (app_api_key.go).
+		APIKey   bool   `json:"api_key"`
+		SetupURL string `json:"setup_url"`
+	}{InferenceModels: core.InferenceModels{Models: []core.InferenceModel{}, DefaultModel: model, DefaultName: model}, APIKey: len(keys) > 0, SetupURL: s.apiKeySetupURL()}
+	for _, m := range s.apiKeyModels(r.Context(), u.ID, nil) {
+		out.Models = append(out.Models, m.InferenceModel)
+		if m.ID == model {
+			out.DefaultName = m.Name
 		}
 	}
-	if selected == nil {
-		if provider, _ := splitEngineModel(model); provider == "claude" && claudeErr != nil {
-			if _, err := s.inferenceHome(r.Context(), u, st); err != nil {
-				writeErr(w, 403, err.Error()) // a login this person may not use
-				return
-			}
-			writeErr(w, 503, "Could not load models from your Claude account; try again shortly")
-			return
-		}
-		writeErr(w, 400, "This model is no longer offered by your Claude account or engine; choose another model in this app or update Pocket AI Settings → App defaults")
-		return
-	}
-	effort := inferenceEffort(st.AppEffort, selected.efforts)
-	system := body.System
-	if body.JSON {
-		system += "\nReturn only one valid JSON object. No markdown fences or commentary."
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 140*time.Second)
-	defer cancel()
-	input := agent.Input{Text: body.Prompt}
-	for i, im := range body.Images {
-		path := filepath.Join(cwd, fmt.Sprintf("image-%d", i))
-		if err := os.WriteFile(path, im.raw, 0600); err != nil {
-			s.fail(w, err, "inference image")
-			return
-		}
-		input.Images = append(input.Images, agent.ImageFile{Path: path, Mime: im.Mime})
-	}
-	var o agent.Options
-	if selected.provider == "claude" {
-		home, err := s.inferenceHome(r.Context(), u, st)
-		if err != nil {
-			writeErr(w, 403, err.Error())
-			return
-		}
-		o = agent.Options{Bin: s.cfg.ClaudeBin, Cwd: cwd, Model: selected.model, Effort: effort, SystemPrompt: system, Env: s.homeEnv(ctx, "claude", home), Log: s.log}
-	} else if o, err = s.engineOptions(ctx, u, st, selected.provider, cwd); err != nil {
-		writeErr(w, 403, err.Error())
-		return
-	} else {
-		o.Model, o.Effort, o.SystemPrompt = selected.model, effort, system
-	}
-	text, usage, err := agent.CompleteInput(ctx, selected.provider, o, input)
-	if err != nil {
-		s.log.Warn("app inference failed", "user", u.ID, "app", slug, "provider", selected.provider, "model", selected.model, "err", err)
-		writeErr(w, 502, "Pocket AI could not generate an answer; check your "+engineName(selected.provider)+" login in Pocket AI")
-		return
-	}
-	if body.JSON {
-		var ok bool
-		if text, ok = jsonReply(text); !ok {
-			s.log.Warn("app inference: no JSON in the answer", "app", slug, "model", model, "answer", oneLine(text, 300))
-			writeErr(w, 502, "Pocket AI returned invalid JSON")
-			return
-		}
-	}
-	writeJSON(w, 200, core.InferenceReply{Text: text, Model: "pocket-ai/" + model, InputTokens: int(usage.InputTokens), OutputTokens: int(usage.OutputTokens)})
+	writeJSON(w, 200, out)
 }
 
 // inferenceRequest is core.InferenceRequest with optional pictures: an app
 // may send up to four (JPEG, PNG, WebP or GIF, base64, 5 MB each) for the
 // model to look at with the prompt — a photo of a piece of clothing, a
-// receipt. They are written to the request's own temporary folder and
-// removed with it.
+// receipt. They go to the API with the request and are kept nowhere.
 type inferenceRequest struct {
 	core.InferenceRequest
 	Images []inferenceImage `json:"images,omitempty"`
@@ -227,7 +132,6 @@ type inferenceRequest struct {
 type inferenceImage struct {
 	Mime string `json:"mime"`
 	Data string `json:"data"`
-	raw  []byte
 }
 
 func (b *inferenceRequest) checkImages() string {
@@ -248,7 +152,6 @@ func (b *inferenceRequest) checkImages() string {
 		if len(raw) > 5<<20 {
 			return "an image is larger than 5 MB"
 		}
-		im.raw = raw
 	}
 	return ""
 }

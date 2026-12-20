@@ -1511,6 +1511,27 @@ func limitsRank(k string) int {
 	return 0
 }
 
+// limitReached reports a limit of the login that is used up: full and not
+// yet reset (a reset time in the past means the reading is old).
+func (rt *engine) limitReached(key string) (agent.Window, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	cur := rt.limits[key]
+	if cur == nil {
+		return agent.Window{}, false
+	}
+	for _, w := range cur.Windows {
+		if w.Used < 0.999 {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && !at.After(time.Now()) {
+			continue
+		}
+		return w, true
+	}
+	return agent.Window{}, false
+}
+
 // setLimits stores windows: replace=true for a full read, otherwise merge.
 func (rt *engine) setLimits(provider string, w []agent.Window, note *string, replace bool, errMsg string) {
 	rt.mu.Lock()

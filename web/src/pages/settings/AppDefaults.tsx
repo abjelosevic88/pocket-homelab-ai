@@ -89,7 +89,7 @@ export function AppDefaultsTab() {
     <div className="stack loose">
       <AppAPIKeySection appModel={value} />
       <div id="app-model" />
-      <Section title="Connected apps" sub="Your default for text generation in connected apps: Ask AI in Flows, Money, Day, Travel, Bookshelf and more. Claude unless you pick another engine.">
+      <Section title="Connected apps" sub="Your default model for text generation in connected apps: Flows, Money, Day, Travel, Bookshelf and more. Apps run on your API keys above, and the model decides which key answers.">
         <div className="stack">
           <div className="field">
             <span className="label">Default model for apps</span>
@@ -101,7 +101,7 @@ export function AppDefaultsTab() {
               } finally { setSaving(false) }
             }} />
             <span className="help">Changes save automatically and apply to your next request in any app set to “Use Pocket AI default”. A default for one app below, or a model selected in the app itself, takes precedence.</span>
-            <span className="help">Besides Claude you can pick Codex, Gemini CLI, OpenCode or Qwen Code models, when they are installed and signed in (Settings → Agents). They run with no tools, on the login chosen below; Claude remains the default.</span>
+            <span className="help">A Claude model is answered by your Anthropic key, a Codex model by your OpenAI key and a Gemini model by your Google key; a model with no key of its own goes to your preferred key. Pocket Ask uses this default too. Ask is a conversation of your own, so it runs on your login, chosen below.</span>
           </div>
           {engine !== 'claude' && <div className="field">
             <span className="label">{engineLabel} login for apps</span>
@@ -114,7 +114,7 @@ export function AppDefaultsTab() {
                   try { await save({ app_accounts: { ...(settings.app_accounts || {}), [engine]: Number(id) } }, `${engineLabel} login for apps saved`) } finally { setSaving(false) }
                 }} />
               : <span className="small">{engineAcctName(engineChatAccount)}</span>}
-            <span className="help">The {engineLabel} login this model runs on for apps (and for any app set to an {engineLabel} model). {engineChoices.length ? 'By default the one your new chats with it use.' : `${engineLabel} has one login here; add more under Machines.`}</span>
+            <span className="help">The {engineLabel} login Pocket Ask runs on with this model. Text generation for apps does not use a login; it runs on your API key. {engineChoices.length ? 'By default the one your new chats with it use.' : `${engineLabel} has one login here; add more under Machines.`}</span>
           </div>}
           <div className="field">
             <span className="label">Effort level for apps</span>
@@ -133,7 +133,7 @@ export function AppDefaultsTab() {
               setSaving(true)
               try { await save({ app_account_id: Number(id) }, 'App account saved') } finally { setSaving(false) }
             }} />
-            <span className="help">{engine === 'claude' ? 'The Claude subscription connected apps use' : 'Still used for Claude'}: Claude models in apps, conversations apps start (e.g. Projects) unless the app picks a login itself, and reading a plan’s phases. Separate from the one your chats use.</span>
+            <span className="help">The Claude login for conversations that apps start for you (e.g. Projects) unless the app picks a login itself, and for Pocket AI’s own short jobs: reading a plan’s phases, side questions, naming chats. Text generation for apps does not use it; that runs on your API key. Separate from the one your chats use.</span>
           </div>
           {loading && <p className="muted small" role="status">Loading models…</p>}
           {!loading && catalog?.claude_missing && <p className="muted small" role="status">Your Claude account’s models did not load; only other engines are listed.</p>}
@@ -141,7 +141,7 @@ export function AppDefaultsTab() {
           {missing && <p className="muted small" role="status">Your saved model is no longer offered by this account. Choose another model or follow the Claude default.</p>}
           {error && <div className="row wrap"><span className="muted small" role="status">{error}</span><button type="button" className="btn sm" onClick={() => setRevision(v => v + 1)}>Retry models</button></div>}
           {!loading && !error && current && <p className="muted small" role="status">Current app default: <strong>{current}</strong>.</p>}
-          <p className="muted small">Logins are added under <Link to="/settings/machines">Machines</Link>. “Follow Claude default” follows the model there; when no specific model is selected, connected apps use Sonnet.</p>
+          <p className="muted small">Logins are added under <Link to="/settings/machines">Machines</Link>. “Follow Claude default” follows the model there; when no specific model is selected, connected apps use Sonnet on your key.</p>
         </div>
       </Section>
       <Section title="Per app" sub="Give one app its own model. Every app with a Pocket AI link in Pocket Core is listed.">

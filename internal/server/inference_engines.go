@@ -12,18 +12,20 @@ import (
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 )
 
-// Text generation for apps runs on Claude Code by default, and on any other
-// permitted engine Pocket AI has (Codex, OpenCode, Qwen) when the person or
-// the app picks one of its models. Antigravity is excluded because Google's
-// Antigravity Terms of Service prohibit repurposing its harness as an
-// inference backend, and the Gemini CLI likewise (its Google sign-in is for
-// the person's own coding use); Gemini models reach apps only on a Gemini API
-// key (app_api_key.go). Claude models keep their plain ids ("sonnet"); another
+// Models for apps and for Pocket Ask. Text generation for apps runs on the
+// person's API keys only (inference.go, app_api_key.go); the model an app or
+// the person picks decides which key answers. Pocket Ask is a conversation of
+// the person's own and runs on their login, on Claude Code by default or on
+// another permitted engine (Codex, OpenCode, Qwen). Antigravity and the Gemini
+// CLI are excluded from both: Google's Antigravity Terms of Service prohibit
+// repurposing its harness as an inference backend, and the Gemini CLI's Google
+// sign-in is for the person's own coding use; Gemini models reach apps only on
+// a Gemini API key. Claude models keep their plain ids ("sonnet"); another
 // engine's carry it in front ("codex/gpt-5.5", "opencode/openrouter/…"), so
-// apps that already store a model id and show the model list need no change to
-// offer them.
+// apps that already store a model id and show the model list need no change.
 
-// appEngineAllowed reports whether provider may back app text generation / Ask.
+// appEngineAllowed reports whether provider's models may be picked for apps
+// and may run Pocket Ask.
 func appEngineAllowed(provider string) bool {
 	return provider != "antigravity" && provider != "gemini"
 }
@@ -70,8 +72,9 @@ func engineName(provider string) string {
 	return provider
 }
 
-// appInferenceModels lists every model an app may use: the Claude models
-// of the person's login for apps, then the other engines' models. A Claude
+// appInferenceModels lists every model the person may pick as an app
+// default (Settings → App defaults): the Claude models of their login for
+// apps, then the other engines' models. A Claude
 // list that cannot load does not hide the others; it is returned as err.
 func (s *Server) appInferenceModels(ctx context.Context, u *store.User, st store.Settings, cwd string) (models []inferenceModel, claudeErr error) {
 	home, err := s.inferenceHome(ctx, u, st)
@@ -123,8 +126,8 @@ func (s *Server) engineModels(ctx context.Context, u *store.User, st store.Setti
 	return out
 }
 
-// appEngineAccount is the login apps use for another engine: the one picked
-// in App defaults, else the one new chats with it use (Settings → Agents),
+// appEngineAccount is the login Pocket Ask uses for another engine: the one
+// picked in App defaults, else the one new chats with it use (Settings → Agents),
 // else another one the person may use.
 func (s *Server) appEngineAccount(ctx context.Context, u *store.User, st store.Settings, provider string) (int64, error) {
 	if !appEngineAllowed(provider) {
@@ -134,22 +137,6 @@ func (s *Server) appEngineAccount(ctx context.Context, u *store.User, st store.S
 		return id, nil
 	}
 	return s.usableAccount(ctx, u, provider, st.For(provider).Account)
-}
-
-// engineOptions starts another engine on the person's login for apps.
-func (s *Server) engineOptions(ctx context.Context, u *store.User, st store.Settings, provider, cwd string) (agent.Options, error) {
-	id, err := s.appEngineAccount(ctx, u, st, provider)
-	if err != nil {
-		return agent.Options{}, err
-	}
-	o := agent.Options{Cwd: cwd, Env: append([]string{"POCKET_AI=1"}, s.accountEnv(ctx, provider, id)...), Log: s.log}
-	if provider == "codex" {
-		o.Bin = s.cfg.CodexBin
-	}
-	if ag, ok := agent.ACPAgentByID(provider); ok && ag.Logins {
-		o.LoginDir = s.acpLoginDir(ctx, provider, id)
-	}
-	return o, nil
 }
 
 type linkedApp struct {

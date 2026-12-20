@@ -641,6 +641,29 @@ func (s *Server) itemsOut(threadID string, items []*store.Item) []map[string]any
 	return out
 }
 
+// limitMoveRefusal says why a conversation may not be moved to another login
+// right now ("" = it may). More than one account is for keeping accounts
+// apart (work, personal), not for getting past a plan's limit: OpenAI's Terms
+// of Use forbid circumventing rate limits, and its terms for apps on a ChatGPT
+// plan name rotating accounts. So a Codex conversation that has started stays
+// on its login while that login is at a limit. key names the limits of the
+// login it is on now. A conversation not yet sent is only a choice of login,
+// and Claude's terms do not address this, so neither is held.
+func (s *Server) limitMoveRefusal(t *store.Thread, key string) string {
+	if t.Provider != "codex" || t.ProviderSessionID == "" {
+		return ""
+	}
+	w, full := s.rt.limitReached(key)
+	if !full {
+		return ""
+	}
+	which := ""
+	if w.Name != "" {
+		which = " (" + w.Name + ")"
+	}
+	return "This conversation's Codex account has reached its limit" + which + ". OpenAI's terms do not allow getting past a limit by moving to another account, so the conversation stays on this one until the limit resets."
+}
+
 func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 	t := s.thread(w, r)
 	if t == nil {
@@ -704,6 +727,10 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err, "account")
 			return
 		}
+		if why := s.limitMoveRefusal(t, limitsKey(t.Provider, t.AccountID)); why != "" {
+			writeErr(w, http.StatusConflict, why)
+			return
+		}
 		t.AccountID = *in.Account
 		switched = s.accountLabel(r.Context(), t.Provider, t.AccountID)
 	}
@@ -719,6 +746,10 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		}
 		if *in.HostHome != "" && !agent.ValidHostHome(t.Provider, h.Info.Home, *in.HostHome) {
 			writeErr(w, 400, h.Name+": "+*in.HostHome+" is not a "+t.Provider+" login folder there")
+			return
+		}
+		if why := s.limitMoveRefusal(t, hostLimitsKey(t.Provider, t.HostID, t.HostHome)); why != "" {
+			writeErr(w, http.StatusConflict, why)
 			return
 		}
 		t.HostHome = *in.HostHome
