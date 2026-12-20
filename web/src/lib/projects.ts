@@ -65,17 +65,23 @@ let inflight: Promise<void> | null = null
 let at = 0
 const subs = new Set<() => void>()
 
-function load(refs: string) {
-  if (inflight && refs === asked) return
+let loads = 0
+
+function load(refs: string, fresh = '') {
+  if (inflight && refs === asked && !fresh) return
   asked = refs
-  inflight = api.get<ProjectsLink>(`${V1}/projects-link${qs({ refs: refs || undefined })}`)
-    .then(v => { state = v; at = Date.now() })
-    .catch(() => { state = state || { configured: false, on: false, issues: {} }; at = Date.now() })
-    .finally(() => { inflight = null; subs.forEach(f => f()) })
+  const n = ++loads // an answer a later question overtook is dropped
+  const p = api.get<ProjectsLink>(`${V1}/projects-link${qs({ refs: refs || undefined, fresh: fresh || undefined })}`)
+    .then(v => { if (n === loads) { state = v; at = Date.now() } })
+    .catch(() => { if (n === loads) { state = state || { configured: false, on: false, issues: {} }; at = Date.now() } })
+    .finally(() => { if (inflight === p) inflight = null; subs.forEach(f => f()) })
+  inflight = p
 }
 
-/** Ask again now (a conversation was attached to or detached from an issue). */
-export function reloadProjectsLink() { inflight = null; load(asked) }
+/** Ask again now (a conversation was attached to or detached from an issue).
+ * `fresh` names an issue that just changed (a pull request was linked to it):
+ * the server reads that one again instead of answering from what it remembers. */
+export function reloadProjectsLink(fresh = '') { inflight = null; load(asked, fresh) }
 
 /** The link's state, with the issues of `refs` filled in. */
 export function useProjectsLink(refs: string[] = []): ProjectsLink | null {

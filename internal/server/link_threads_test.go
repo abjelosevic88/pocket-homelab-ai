@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -355,16 +356,23 @@ func TestThreadPRsFromCreateCommands(t *testing.T) {
 	if err := s.store.CreateThread(t.Context(), th); err != nil {
 		t.Fatal(err)
 	}
-	created := `{"tool":{"name":"Bash","input":{"command":"git commit -q -am \"fix\" && gh pr create --base development --fill"}},"output":"https://github.com/athenastudioAI/athena/pull/3980\n"}`
-	listed := `{"tool":{"name":"Bash","input":{"command":"gh pr list"}},"output":"https://github.com/athenastudioAI/athena/pull/3947 open"}`
-	forgejo := `{"tool":{"name":"Bash","input":{"command":"tea pr create --title x"}},"output":"https://git.bjelke.org/me/app/pulls/12"}`
-	for i, d := range []string{created, listed, forgejo} {
+	created := `{"tool":{"name":"Bash","input":{"command":"git commit -q -am \"fix\" && gh pr create --base development --fill"},"output":"https://github.com/athenastudioAI/athena/pull/3980\n"}}`
+	listed := `{"tool":{"name":"Bash","input":{"command":"gh pr list"},"output":"https://github.com/athenastudioAI/athena/pull/3947 open"}}`
+	forgejo := `{"tool":{"name":"Bash","input":{"command":"tea pr create --title x"},"output":"https://git.bjelke.org/me/app/pulls/12"}}`
+	// the command on a line of its own, after the description it is given: the
+	// pull request that description mentions is not this conversation's
+	script := `{"tool":{"name":"Bash","input":{"command":"cat > /tmp/pr.md <<'EOF'\nFollow-up to https://github.com/athenastudioAI/athena/pull/8176\nEOF\ngh pr create --base development --body-file /tmp/pr.md 2>&1 | tail -2","description":"Open the pull request"},"output":"https://github.com/athenastudioAI/athena/pull/8462","status":"done"}}`
+	failed := `{"tool":{"name":"Bash","input":{"command":"gh pr create --body 'see https://github.com/athenastudioAI/athena/pull/7000'"},"output":"error: no commits between development and x","status":"error"}}`
+	tool := `{"tool":{"name":"mcp__github__create_pull_request","input":{"title":"x"},"output":"{\"html_url\":\"https://github.com/me/app/pull/5\"}"}}`
+	for i, d := range []string{created, listed, forgejo, script, failed, tool} {
 		if _, err := s.store.UpsertItem(t.Context(), th.ID, fmt.Sprintf("k%d", i), "tool", []byte(d), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := s.threadPRs(t.Context(), th.ID)
-	if len(got) != 2 || got[0] != "https://github.com/athenastudioAI/athena/pull/3980" || got[1] != "https://git.bjelke.org/me/app/pulls/12" {
+	want := []string{"https://github.com/athenastudioAI/athena/pull/3980", "https://git.bjelke.org/me/app/pulls/12",
+		"https://github.com/athenastudioAI/athena/pull/8462", "https://github.com/me/app/pull/5"}
+	if !slices.Equal(got, want) {
 		t.Fatalf("prs: %v", got)
 	}
 }

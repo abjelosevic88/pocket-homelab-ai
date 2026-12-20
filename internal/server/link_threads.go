@@ -851,6 +851,61 @@ var prURL = regexp.MustCompile(`https?://[\w.-]+(?::\d+)?/[\w.-]+/[\w.-]+/pulls?
 // agent merely listed or read are not taken for its own.
 var prCreate = regexp.MustCompile(`(?i)\b(gh|tea|hub)\s+(pr|pull-request|pulls)\s+create\b|create_pull_request|/pulls\b[^\n]*-X\s*POST|-X\s*POST[^\n]*/pulls\b`)
 
+// toolAsked decodes a stored tool item into what was asked (the tool's name
+// and every text of its input) and what came back. ok is false for data that
+// isn't a tool item. The patterns can't run on the stored JSON itself: a line
+// break is the two characters \n there, so "gh" on a line of its own in a
+// longer script reads "ngh" and is no word any more.
+func toolAsked(data string) (asked, output string, ok bool) {
+	var it struct {
+		Tool struct {
+			Name   string          `json:"name"`
+			Input  json.RawMessage `json:"input"`
+			Output string          `json:"output"`
+		} `json:"tool"`
+	}
+	if json.Unmarshal([]byte(data), &it) != nil || it.Tool.Name == "" {
+		return "", "", false
+	}
+	var b strings.Builder
+	b.WriteString(it.Tool.Name)
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			b.WriteString("\n")
+			b.WriteString(x)
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	var in any
+	if len(it.Tool.Input) > 0 && json.Unmarshal(it.Tool.Input, &in) == nil {
+		walk(in)
+	}
+	return b.String(), it.Tool.Output, true
+}
+
+// createdPRs: the pull requests one stored tool item opened. Only what the
+// command printed counts, so the pull requests a new one's description
+// mentions are not taken for it.
+func createdPRs(data string) []string {
+	asked, output, ok := toolAsked(data)
+	if !ok { // not a tool item as Pocket AI writes them: read it as text
+		asked, output = data, data
+	}
+	if !prCreate.MatchString(asked) {
+		return nil
+	}
+	return prURL.FindAllString(output, -1)
+}
+
 // threadPRs lists the pull requests opened by commands in a thread, oldest first.
 func (s *Server) threadPRs(ctx context.Context, threadID string) []string {
 	out := []string{}
@@ -862,10 +917,10 @@ func (s *Server) threadPRs(ctx context.Context, threadID string) []string {
 	seen := map[string]bool{}
 	for rows.Next() {
 		var data string
-		if rows.Scan(&data) != nil || !prCreate.MatchString(data) {
+		if rows.Scan(&data) != nil {
 			continue
 		}
-		for _, u := range prURL.FindAllString(data, -1) {
+		for _, u := range createdPRs(data) {
 			if !seen[u] {
 				seen[u] = true
 				out = append(out, u)
@@ -873,6 +928,17 @@ func (s *Server) threadPRs(ctx context.Context, threadID string) []string {
 		}
 	}
 	return out
+}
+
+// GET /threads/{id}/pull-requests: the pull requests this conversation opened,
+// for the page to ask again while the conversation is open (one may have just
+// been opened).
+func (s *Server) handleThreadPRs(w http.ResponseWriter, r *http.Request) {
+	t := s.threadAs(w, r, accessView)
+	if t == nil {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pull_requests": s.threadPRs(r.Context(), t.ID)})
 }
 
 // handleLinkPRs lists the pull requests the person's recent conversations from

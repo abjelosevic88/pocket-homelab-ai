@@ -163,6 +163,8 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   // the list's copy is fresher while the detail loads
   const listCopy = threads?.find(t => t.id === id) || null
   const t = thread || listCopy
+  const threadRef = useRef<Thread | null>(null) // for what runs later (timers): the conversation shown now
+  threadRef.current = t || null
   // skip remembering as an archived tab when the user is archiving it right now (which closes the tab)
   const archivingRef = useRef(false)
   // a panel's participant or an archived chat is not in the active list: its tab gets its name & state from here
@@ -218,13 +220,42 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
     return () => setViewing(null)
   }, [id, load, setViewing])
 
+  // The header's pull requests while the conversation is open: asked again
+  // when a command prints a pull request's address and when a turn ends, so a
+  // pull request opened just now shows without loading the page again. The
+  // issue is read again too (the agent may have linked the pull request to it).
+  const prTimer = useRef(0)
+  const refreshPRs = useCallback(() => {
+    window.clearTimeout(prTimer.current)
+    prTimer.current = window.setTimeout(async () => {
+      const ref = projectsRef(threadRef.current || undefined)
+      if (ref) reloadProjectsLink(ref)
+      try {
+        const d = await api.get<{ pull_requests?: string[] }>(`${V1}/threads/${id}/pull-requests`)
+        if (threadRef.current?.id === id) setThreadPRs(d.pull_requests || [])
+      } catch { /* the chips stay as they were */ }
+    }, 1500)
+  }, [id])
+  useEffect(() => () => window.clearTimeout(prTimer.current), [id])
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    const running = thread?.status === 'running'
+    if (wasRunning.current && !running && thread) refreshPRs()
+    wasRunning.current = running
+  }, [thread?.id, thread?.status, refreshPRs]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // live updates for this thread
   const [hbRev, setHbRev] = useState(0) // heartbeats changed (SSE)
   useEffect(() => {
     if (!id) return
     let first = true
     const close = openSSE(`${V1}/threads/${id}/events`, {
-      item: d => { const it = d as Item; if (it?.key) setItems(list => list ? upsert(list, it) : list) },
+      item: d => {
+        const it = d as Item
+        if (it?.key) setItems(list => list ? upsert(list, it) : list)
+        // a finished command that printed a pull request's address: one may have just been opened or linked
+        if (it?.tool && it.tool.status !== 'running' && /\/pulls?\/\d+/.test(it.tool.output || '')) refreshPRs()
+      },
       delta: d => {
         const { key, field, text } = d as { key: string; field: 'text' | 'output'; text: string }
         setItems(list => {
@@ -246,7 +277,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       ping: () => {},
     }, { onOpen: () => { setStreamDown(false); if (!first) load(); first = false }, onDown: () => setStreamDown(true) })
     return close
-  }, [id, load, upsertThread, dropThread])
+  }, [id, load, upsertThread, dropThread, refreshPRs])
 
   // mark read while looking at it
   useEffect(() => {

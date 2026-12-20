@@ -161,6 +161,13 @@ func (s *Server) handleProjectsLink(w http.ResponseWriter, r *http.Request) {
 		}
 		out["paused"] = paused
 	}
+	// fresh=AS-7: that issue just changed (the conversation linked a pull
+	// request to it), so what is remembered of it is not served
+	for i, rawRef := range strings.Split(r.URL.Query().Get("fresh"), ",") {
+		if ref, _, _, ok := parseProjectsRef(rawRef); ok && i < 5 {
+			projectsCache.Delete(u.Email + "\x00" + ref)
+		}
+	}
 	refs := []string{}
 	for _, rawRef := range strings.Split(r.URL.Query().Get("refs"), ",") {
 		if ref, _, _, ok := parseProjectsRef(rawRef); ok && !slices.Contains(refs, ref) && len(refs) < 40 {

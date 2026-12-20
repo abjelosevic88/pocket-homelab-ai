@@ -28,6 +28,7 @@ func (s *Server) threadRoutes(r chi.Router) {
 	r.Post("/threads", s.handleCreateThread)
 	r.Get("/threads/{id}", s.handleGetThread)
 	r.Get("/threads/{id}/items", s.handleEarlierItems)
+	r.Get("/threads/{id}/pull-requests", s.handleThreadPRs)
 	r.Get("/threads/{id}/review", s.handleGitReview)
 	s.mobileRoutes(r)
 	r.Patch("/threads/{id}", s.handlePatchThread)
