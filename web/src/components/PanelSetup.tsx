@@ -7,7 +7,7 @@ import { useApp } from '../lib/app-context'
 import { planName, providerName, resetsIn, shortProviderName } from '../lib/format'
 import { ACCESS, DEPTHS, WORKTREE_KINDS, KIND_ICON, loginQuota, panelRuns, sameLogin, type Access, type Depth, type Lineup, type OwnKind, type Panel, type PanelDraft, type PanelLogin, type PanelOptions, type PanelStage, type SeatSpec } from '../lib/panels'
 import type { Provider, ProviderId, Upload } from '../lib/types'
-import { DOC_RE, DOC_TYPES, MAX_BYTES, shrink } from './Composer'
+import { AttNotes, DOC_RE, DOC_TYPES, MAX_BYTES, shrink } from './Composer'
 import { effortLabel, effortOptions } from './AgentPicker'
 import { FolderButton } from './FolderPicker'
 import { HostPicker } from './HostPicker'
@@ -547,6 +547,7 @@ export function PanelSetup({ draft, onClose }: { draft: PanelDraft; onClose: () 
                 </div>
               ))}
             </div>}
+            <AttNotes items={pics.map(p => p.upload?.note ? { ...p, upload: { ...p.upload, note: `A scan with no text inside: its pages go to the panel as pictures (a panel takes ${PICS_MAX} pictures in all).` } } : p)} />
           </div>
 
           {!building && <label className="inline-switch pn-draw-switch"><Switch checked={draw} onChange={setDrawSet} label="Draw it" />

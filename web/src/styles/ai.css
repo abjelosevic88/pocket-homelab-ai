@@ -282,6 +282,11 @@
 .att-progress > span:first-child { position: absolute; left: 0; right: 0; top: 0; background: rgba(0, 0, 0, .35); transition: height .15s; }
 .att-progress .spinner { position: relative; border-color: rgba(255, 255, 255, .4); border-top-color: #fff; }
 .att-error { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(220, 38, 38, .55); color: #fff; }
+.att-notes { display: grid; gap: 3px; padding: 8px 12px 0; }
+.att-note { font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.att-note b { font-weight: 600; color: var(--text-2); }
+.att-note.err, .att-note.err b { color: var(--danger); }
+.pn-pics + .att-notes { padding: 6px 0 0; }
 .att-x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .6); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
 .drop-overlay { position: fixed; inset: 0; z-index: 280; background: color-mix(in srgb, var(--accent) 14%, rgba(10, 10, 16, .3)); display: grid; place-items: center; pointer-events: none; animation: fade-in .1s ease; }
 .drop-overlay > div { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 40px; border-radius: 20px; background: var(--raised); box-shadow: var(--shadow-lg); border: 2px dashed var(--accent); color: var(--accent-ink); }

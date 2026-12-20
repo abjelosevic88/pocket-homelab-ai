@@ -407,7 +407,8 @@ export interface Item {
 /** earlier: how many older items were left out (GET /threads/{id}?tail=1). */
 export interface ThreadDetail { thread: Thread; items: Item[]; earlier?: number; pull_requests?: string[] }
 
-export interface Upload { id: string; name: string; mime: string; size: number; url: string; created_at: string }
+/** note: what the person should know about the file as attached (a scan goes as page pictures) */
+export interface Upload { id: string; name: string; mime: string; size: number; url: string; created_at: string; note?: string }
 
 // ---------- workspaces, recipes, schedules ----------
 

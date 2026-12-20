@@ -276,6 +276,9 @@ func (s *Server) historyEntries(ctx context.Context, t *store.Thread, rows []*st
 				return nil, fmt.Errorf("a history attachment belongs to another conversation")
 			}
 			b.WriteString(up.ExtractedText)
+			if len(uploadPages(up.Path)) > 0 {
+				b.WriteString("\n[Scanned PDF: the agent read its pages as pictures, which this history does not carry.]\n")
+			}
 		}
 		if b.Len() > 0 {
 			entries = append(entries, historyEntry{text: b.String(), detail: detail})

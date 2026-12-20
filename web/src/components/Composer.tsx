@@ -35,6 +35,18 @@ export const DOC_RE = new RegExp(`(\\.(${DOC_EXT.join('|')})|\\.env\\.example)$`
 // MIME types next to the extensions: iOS greys files out on unknown extensions alone
 export const DOC_TYPES = DOC_EXT.map(e => '.' + e).join(',') + ',.example,text/*,application/json,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint'
 
+/** Why a file was refused, or what happens to it (a scan goes as page pictures), in words
+ *  under the tiles: the tile's red mark alone says nothing, and a phone has no hover. */
+export function AttNotes({ items }: { items: { lid: string; name: string; error?: string; upload?: Upload }[] }) {
+  const notes = items.filter(a => a.error || a.upload?.note)
+  if (!notes.length) return null
+  return (
+    <div className="att-notes">
+      {notes.map(a => <div key={a.lid} className={`att-note ${a.error ? 'err' : ''}`} role={a.error ? 'alert' : 'status'}>{a.error && a.error.includes(a.name) ? a.error : <><b>{a.name}</b> {a.error ? `was not attached: ${a.error}` : a.upload?.note}</>}</div>)}
+    </div>
+  )
+}
+
 /** Big photos are scaled down in the browser before upload: faster on mobile data, and
  *  the CLIs refuse very large images anyway. Screenshots under the limit pass as they are. */
 export async function shrink(file: File): Promise<File> {
@@ -707,6 +719,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
           ))}
         </div>
       )}
+      <AttNotes items={atts} />
       {atOpen && (
         <div className={`slash-menu at-menu ${menuInside ? 'inside' : ''}`} role="listbox" aria-label={hashApp ? `Search ${hashApp.name}` : 'Mention an app or add from the page'}>
           {atList.map((p, i) => {

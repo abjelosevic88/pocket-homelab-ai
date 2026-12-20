@@ -33,6 +33,9 @@ func (s *Server) uploadRoutes(r chi.Router) {
 type uploadOut struct {
 	*store.Upload
 	URL string `json:"url"`
+	// Note: something the person should know about the file as attached (a
+	// scan goes as page pictures, and only its first pages).
+	Note string `json:"note,omitempty"`
 }
 
 // handleUpload takes images for the next message (multipart field "file").
@@ -83,7 +86,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err, "upload")
 			return
 		}
-		out = append(out, uploadOut{Upload: u, URL: "/api/v1/uploads/" + u.ID})
+		out = append(out, uploadOut{Upload: u, URL: "/api/v1/uploads/" + u.ID, Note: scanNote(u.Path)})
 	}
 	writeJSON(w, http.StatusCreated, out)
 }
@@ -98,6 +101,8 @@ func (e uploadErr) Error() string { return e.msg }
 
 // saveUpload stores a file for a person: pictures as they are, PDFs and
 // documents with their text extracted (that text is what the agent reads).
+// A PDF with no text to speak of (a scan) keeps its pages as pictures too
+// (pdf_pages.go): those are what the agent reads.
 func (s *Server) saveUpload(ctx context.Context, uid int64, filename string, data []byte) (*store.Upload, error) {
 	if int64(len(data)) > s.cfg.UploadMax {
 		return nil, uploadErr{413, fmt.Sprintf("%s is larger than %d MB", filename, s.cfg.UploadMax>>20)}
@@ -109,6 +114,7 @@ func (s *Server) saveUpload(ctx context.Context, uid int64, filename string, dat
 	contentType := http.DetectContentType(data)
 	ext, ok := imageExt[contentType]
 	extracted := ""
+	scan := false
 	if !ok {
 		var err error
 		ext = strings.ToLower(filepath.Ext(filename))
@@ -118,6 +124,7 @@ func (s *Server) saveUpload(ctx context.Context, uid int64, filename string, dat
 			}
 			extracted, err = pdfText(ctx, data)
 			contentType = "application/pdf"
+			scan = err == nil && sparsePDFText(extracted)
 		} else if modern, legacy := legacyOffice[ext]; legacy {
 			extracted, err = s.legacyOfficeText(ctx, filename, modern, data)
 			contentType = "application/octet-stream"
@@ -128,14 +135,21 @@ func (s *Server) saveUpload(ctx context.Context, uid int64, filename string, dat
 		if err != nil {
 			return nil, uploadErr{415, err.Error()}
 		}
-		if strings.TrimSpace(extracted) == "" {
-			return nil, uploadErr{422, "No readable text found in " + filename + ". For scanned documents, attach page images or run OCR in Documents first."}
+		if strings.TrimSpace(extracted) == "" && !scan {
+			return nil, uploadErr{422, "No readable text found in " + filename + "."}
 		}
 	}
 	id := uuid.NewString()
 	path := filepath.Join(dir, id+ext)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return nil, err
+	}
+	if scan {
+		// little text with no pictures of the pages is still a document
+		if drawn, _ := renderPDFPages(ctx, path); drawn == 0 && strings.TrimSpace(extracted) == "" {
+			os.Remove(path)
+			return nil, uploadErr{422, "No readable text found in " + filename + ", and its pages could not be turned into pictures here. Attach photos or screenshots of the pages instead."}
+		}
 	}
 	name := filepath.Base(filename)
 	if name == "" || name == "." || name == "blob" || name == "image.png" {
@@ -205,6 +219,7 @@ func (s *Server) removeUploadFile(path string) {
 	p, _ := filepath.Abs(path)
 	if strings.HasPrefix(p, base+string(os.PathSeparator)) {
 		_ = os.Remove(p)
+		_ = os.RemoveAll(pagesDir(p)) // a scan's page pictures
 	}
 }
 
@@ -250,7 +265,7 @@ func pdfTextResult(text string, full bool) string {
 	if full {
 		text += "\n[Text truncated at 180,000 bytes]"
 	}
-	return text + "\n[PDF text only; first 100 pages at most. Layout, images and signatures are not verified.]"
+	return text + pdfTextNote
 }
 
 type boundedOutput struct {
