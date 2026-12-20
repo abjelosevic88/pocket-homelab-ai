@@ -92,42 +92,6 @@ func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.providersFor(r.Context(), userFrom(r.Context()), queryBool(r, "refresh") || s.cliChanged()))
 }
 
-// providers probes both CLIs (cached for 30 minutes).
-func (s *Server) providers(ctx context.Context, refresh bool) []agent.Provider {
-	s.provMu.Lock()
-	defer s.provMu.Unlock()
-	bins := s.cliTargets()
-	if !refresh && s.provList != nil && time.Since(s.provAt) < 30*time.Minute {
-		return s.provList
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
-	defer cancel()
-	out := make([]agent.Provider, 2+len(agent.ACPAgents))
-	done := make(chan struct{}, len(out))
-	go func() { out[0] = agent.ProbeClaude(ctx, s.cfg.ClaudeBin, s.cfg.Home, nil); done <- struct{}{} }()
-	go func() { out[1] = agent.ProbeCodex(ctx, s.cfg.CodexBin, s.cfg.Home, nil); done <- struct{}{} }()
-	s.probeACP(ctx, out, 2, done)
-	for range out {
-		<-done
-	}
-	for i := range out { // a CLI that is missing still answers with lists, not null
-		if out[i].Models == nil {
-			out[i].Models = []agent.Model{}
-		}
-		if out[i].Efforts == nil {
-			out[i].Efforts = []string{}
-		}
-		if out[i].Modes == nil {
-			out[i].Modes = []agent.Mode{}
-		}
-		if out[i].Speeds == nil {
-			out[i].Speeds = []agent.Speed{}
-		}
-	}
-	s.provList, s.provAt, s.provBins = out, time.Now(), bins
-	return out
-}
-
 // cliChanged: a CLI was updated or reinstalled since it was last asked (it
 // points at another file), so the list the app shows is asked again now.
 func (s *Server) cliChanged() bool {

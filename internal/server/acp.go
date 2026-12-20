@@ -64,13 +64,6 @@ func validEnvName(k string) bool {
 	return false
 }
 
-// forgetProviders makes the next provider list ask the CLIs again.
-func (s *Server) forgetProviders() {
-	s.provMu.Lock()
-	s.provList = nil
-	s.provMu.Unlock()
-}
-
 // probeACP probes every ACP agent (into out, from index from).
 func (s *Server) probeACP(ctx context.Context, out []agent.Provider, from int, done chan<- struct{}) {
 	for i, ag := range agent.ACPAgents {

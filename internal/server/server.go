@@ -71,10 +71,13 @@ type Server struct {
 
 	links *linkManager // one link per machine: machine_link.go
 
+	// the agents of this server and their models: providers_cache.go
 	provMu   sync.Mutex
 	provList []agent.Provider
 	provAt   time.Time
 	provBins string        // where the CLIs pointed when last asked (cliTargets)
+	provGen  int           // goes up when a list asked before now is no longer good enough
+	provRun  chan struct{} // the CLIs are being asked right now; closed when the answer is in
 	provWarm chan struct{} // closed when Bootstrap's first provider probe is done (tests wait for it)
 
 	inferenceSlots      chan struct{}
@@ -185,6 +188,7 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	go s.autoTitleLoop(ctx) // short names for threads still called after their first message (autotitle.go)
 	_, _ = s.store.DB.ExecContext(ctx, `UPDATE app_calls SET status=CASE WHEN status='pending' THEN 'denied' WHEN is_write=1 THEN 'unknown' ELSE 'interrupted' END WHERE status IN ('running','pending')`)
 	go agent.WarmSessions(s.homes(ctx)) // first parse of every session file takes a while
+	s.loadProviders()                   // what the CLIs said before the restart, until they are asked again
 	s.provWarm = make(chan struct{})
 	go func() { // warm the provider cache
 		defer close(s.provWarm)
