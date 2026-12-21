@@ -602,9 +602,27 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
               if (wtPR && !prMap.has(wtPR)) prMap.set(wtPR, { number: prNum(wtPR), url: wtPR })
               for (const u of threadPRs) if (u && !prMap.has(u)) prMap.set(u, { number: prNum(u), url: u })
               const prs = [...prMap.values()]
+              const prLabel = (pr: ProjectsPR) => pr.number ? `PR #${pr.number}` : 'Pull request'
+              if (prs.length > 1) {
+                // several pull requests: one chip that lists them, so the header stays one row on a phone
+                const states = prs.map(p => p.state || '')
+                const groupState = (['open', 'draft', 'merged', 'closed'] as const).find(s => states.includes(s)) || ''
+                return (
+                  <MenuButton className={`proj-pr-chip proj-pr-group ${groupState}`} label={`${prs.length} pull requests`} width={260}
+                    items={() => [{ heading: `${prs.length} pull requests` } as MenuItem, ...prs.map(pr => ({
+                      label: <span className="proj-pr-item"><span className="tnum">{prLabel(pr)}</span>{pr.title && <span className="ellipsis muted">{pr.title}</span>}</span>,
+                      icon: 'merge', hint: pr.state || undefined,
+                      onSelect: () => { window.open(pr.url, '_blank', 'noopener') },
+                    }))]}>
+                    <Icon name="merge" size={11} />
+                    <span className="tnum">{prs.length} PRs</span>
+                    <Icon name="chevron-down" size={10} />
+                  </MenuButton>
+                )
+              }
               return prs.map(pr => (
                 <a key={pr.url} className={`proj-pr-chip ${pr.state || ''}`} href={pr.url} target="_blank" rel="noreferrer"
-                  title={[pr.number ? `PR #${pr.number}` : 'Pull request', pr.title, pr.state].filter(Boolean).join(' · ')}>
+                  title={[prLabel(pr), pr.title, pr.state].filter(Boolean).join(' · ')}>
                   <Icon name="merge" size={11} />
                   <span className="tnum">{pr.number ? `PR #${pr.number}` : 'PR'}</span>
                   <Icon name="external" size={10} />

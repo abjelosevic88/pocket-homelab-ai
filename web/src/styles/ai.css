@@ -381,6 +381,10 @@ a.proj-ref-chip:hover { background: color-mix(in srgb, var(--proj) 20%, transpar
 .proj-pr-chip.closed { border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); color: var(--danger); }
 .proj-pr-chip.closed:hover { background: var(--danger-soft); border-color: var(--danger); }
 .proj-pr-chip.draft { color: var(--muted); }
+.proj-pr-group { font-family: inherit; line-height: inherit; cursor: pointer; }
+.proj-pr-group[aria-expanded="true"] { background: var(--proj-soft); }
+.proj-pr-item { display: flex; align-items: baseline; gap: 7px; min-width: 0; max-width: 340px; }
+.proj-pr-item .tnum { font-weight: 600; flex-shrink: 0; }
 @media (max-width: 760px) { .archived-banner { padding: 7px 12px; gap: 8px; } }
 .inline-ico { display: inline-block; vertical-align: -1px; margin-right: 4px; }
 @media (max-width: 760px) {
