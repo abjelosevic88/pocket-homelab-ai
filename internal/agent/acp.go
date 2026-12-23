@@ -317,6 +317,10 @@ type acpSession struct {
 	ctx  context.Context
 	info acpSessionInfo
 
+	// A permission request can follow the RPC response before SetMode
+	// wakes up. Wait for the confirmed policy before answering it.
+	modeMu    sync.Mutex
+	autoAllow bool
 	mu        sync.Mutex
 	sessionID string
 	running   bool
@@ -417,11 +421,8 @@ func StartACP(ctx context.Context, ag ACPAgent, o Options, sink Sink) (Session, 
 	}
 	// the thread's mode and model, when they are not what the agent began with
 	if o.Mode != "" {
-		if err := s.setMode(ictx, o.Mode); err != nil {
+		if err := s.setMode(ictx, o.Mode, true); err != nil {
 			s.notice("warn", "Could not switch "+ag.Name+" to mode "+o.Mode+": "+err.Error())
-		} else {
-			acp, _ := ag.mode(o.Mode)
-			s.setCurrentMode(acp)
 		}
 	}
 	if _, cur := s.info.models(); o.Model != "" && o.Model != "default" && o.Model != cur {
@@ -438,20 +439,46 @@ func StartACP(ctx context.Context, ag ACPAgent, o Options, sink Sink) (Session, 
 	return s, nil
 }
 
-func (s *acpSession) setMode(ctx context.Context, mode string) error {
-	mode, _ = s.a.ag.mode(mode)
-	if _, cur := s.info.modes(); mode == cur {
+// The native mode can differ from the choice in Pocket. In particular,
+// Antigravity uses accept-edits for both Accept edits and Full access.
+func (s *acpSession) setMode(ctx context.Context, choice string, initial bool) error {
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
+	mode, auto := s.a.ag.mode(choice)
+	s.mu.Lock()
+	_, current := s.info.modes()
+	opt := s.info.option("mode")
+	legacy := s.info.Modes != nil
+	s.mu.Unlock()
+	// Only the initial snapshot is authoritative. A live mode notification
+	// can still be queued behind an earlier tool event.
+	if initial && mode == current {
+		s.autoAllow = auto
 		return nil
 	}
-	if o := s.info.option("mode"); o != nil {
-		_, err := s.c.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.sessionID, "configId": o.ID, "value": mode})
-		return err
-	}
-	if s.info.Modes == nil {
+	if opt != nil {
+		res, err := s.c.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.sessionID, "configId": opt.ID, "value": mode})
+		if err != nil {
+			return err
+		}
+		var reply acpSessionInfo
+		if json.Unmarshal(res, &reply) == nil {
+			if _, applied := reply.modes(); applied != "" && applied != mode {
+				return fmt.Errorf("agent kept mode %s", applied)
+			}
+		}
+	} else if legacy {
+		if _, err := s.c.call(ctx, "session/set_mode", map[string]any{"sessionId": s.sessionID, "modeId": mode}); err != nil {
+			return err
+		}
+	} else {
 		return errors.New("it has no modes")
 	}
-	_, err := s.c.call(ctx, "session/set_mode", map[string]any{"sessionId": s.sessionID, "modeId": mode})
-	return err
+	s.autoAllow = auto
+	s.mu.Lock()
+	s.setCurrentMode(mode)
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *acpSession) setModel(ctx context.Context, model string) error {
@@ -549,19 +576,9 @@ func (s *acpSession) SetMode(mode string) error {
 	if s.opts.Restricted {
 		return errors.New("Pocket Ask permissions cannot be changed")
 	}
-	s.mu.Lock()
-	s.opts.Mode = mode
-	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
-	err := s.setMode(ctx, mode)
-	if err == nil {
-		acp, _ := s.a.ag.mode(mode)
-		s.mu.Lock()
-		s.setCurrentMode(acp)
-		s.mu.Unlock()
-	}
-	return err
+	return s.setMode(ctx, mode, false)
 }
 
 // setCurrentMode notes the agent's mode now (called with mu held).
@@ -739,6 +756,9 @@ func (s *acpSession) request(id json.RawMessage, method string, params json.RawM
 	}
 	_ = json.Unmarshal(params, &p)
 	key := "rq-" + strings.Trim(string(id), `"`)
+	s.modeMu.Lock()
+	auto := s.autoAllow
+	s.modeMu.Unlock()
 	s.mu.Lock()
 	// the tool it is about, as far as it is known
 	t := s.tools[p.ToolCall.ID]
@@ -748,7 +768,6 @@ func (s *acpSession) request(id json.RawMessage, method string, params json.RawM
 	}
 	p.ToolCall.apply(t)
 	tc := *t
-	_, auto := s.a.ag.mode(s.opts.Mode)
 	// Pocket's own tools need no yes here: Pocket AI asks the person itself
 	// before one changes something, as with Claude Code (--allowedTools
 	// mcp__pocket__*). Antigravity asks about every MCP tool, even in Auto.

@@ -450,6 +450,7 @@ func (hs *wtHolds) release(threadID string) {
 
 // sendHeld hands a message that waited for setup to the agent.
 func (s *Server) sendHeld(threadID, key string, in agent.Input) {
+	defer s.lockThreadEdit(threadID)()
 	t, err := s.store.GetThreadAny(s.rt.ctx, threadID)
 	if err != nil {
 		return

@@ -1219,6 +1219,10 @@ func (rt *engine) setMode(t *store.Thread, mode string) {
 		r.mu.Unlock()
 		return
 	}
+	rt.allowPending(t, r, mode)
+}
+
+func (rt *engine) allowPending(t *store.Thread, r *run, mode string) {
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.pending))
 	for id := range r.pending {

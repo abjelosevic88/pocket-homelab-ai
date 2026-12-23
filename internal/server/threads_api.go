@@ -529,6 +529,9 @@ type startInBackground struct{}
 // sendStarting hands the first message to an agent that is still to start,
 // after the request that posted it has been answered.
 func (s *Server) sendStarting(threadID, key string, in agent.Input) {
+	// As in postMessage, keep a permission change from falling between
+	// reading the startup options and registering the live session.
+	defer s.lockThreadEdit(threadID)()
 	t, err := s.store.GetThreadAny(s.rt.ctx, threadID)
 	if err != nil {
 		return
@@ -652,6 +655,22 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	// A mode change can arrive while a first message is still starting.
+	// Read the saved mode after that start and any earlier switch finish.
+	var liveACP *run
+	if in.Mode != nil && agent.IsACP(t.Provider) {
+		defer s.lockThreadEdit(t.ID)()
+		liveACP = s.rt.get(t.ID)
+		if liveACP != nil {
+			// Keep status and usage callbacks from saving an older mode.
+			liveACP.eventMu.Lock()
+			defer liveACP.eventMu.Unlock()
+		}
+		t = s.thread(w, r)
+		if t == nil {
+			return
+		}
+	}
 	movedTo := ""
 	if in.Provider != nil && *in.Provider != t.Provider && t.Source == "ask" {
 		writeErr(w, 400, "An Ask chat keeps its engine: start a new one with the other model")
@@ -768,15 +787,35 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		// picker shows the switch; no notice in the conversation.
 		restart = true
 	}
-	modeChanged := false
-	if in.Mode != nil && *in.Mode != t.Mode {
+	// Re-selecting a saved mode also re-applies it to a live ACP session.
+	// Its native mode may have changed independently since the last click.
+	applyLive := liveACP != nil && movedTo == ""
+	prevMode := t.Mode
+	modeChanged := in.Mode != nil && (*in.Mode != prevMode || applyLive)
+	ctx := r.Context()
+	if modeChanged {
 		if !validMode(t.Provider, *in.Mode) {
 			writeErr(w, http.StatusBadRequest, "unknown mode")
 			return
 		}
-		t.Mode, modeChanged = *in.Mode, true
+		if applyLive {
+			if err := liveACP.sess.SetMode(*in.Mode); err != nil {
+				s.log.Warn("set mode", "thread", t.ID, "err", err)
+				writeErr(w, http.StatusConflict, providerName(t.Provider)+" did not confirm the permission change. Try again or stop the current turn.")
+				return
+			}
+			// The agent already changed. Finish saving if the browser disconnects.
+			ctx = context.WithoutCancel(ctx)
+		}
+		t.Mode = *in.Mode
 	}
-	if err := s.store.UpdateThread(r.Context(), t); err != nil {
+	if err := s.store.UpdateThread(ctx, t); err != nil {
+		if applyLive {
+			if revertErr := liveACP.sess.SetMode(prevMode); revertErr != nil {
+				s.log.Warn("restore mode", "thread", t.ID, "err", revertErr)
+				_ = liveACP.sess.Close()
+			}
+		}
 		s.fail(w, err, "update thread")
 		return
 	}
@@ -798,7 +837,9 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if modeChanged && !restart {
+	if applyLive {
+		s.rt.allowPending(t, liveACP, t.Mode)
+	} else if modeChanged && !restart {
 		// Applied to the live session; requests the new mode would allow
 		// are answered right away.
 		s.rt.setMode(t, t.Mode)
@@ -809,7 +850,11 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 		}
 		s.rt.stop(t.ID)
 	}
-	t, _ = s.store.GetThread(r.Context(), me(r), t.ID)
+	t, err := s.store.GetThread(ctx, me(r), t.ID)
+	if err != nil {
+		s.fail(w, err, "reload thread")
+		return
+	}
 	s.rt.publishThread(t)
 	writeJSON(w, http.StatusOK, t)
 }
