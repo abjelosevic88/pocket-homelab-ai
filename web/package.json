@@ -15,7 +15,8 @@
     "test:panelmachine": "node --test tests/panel-machine.test.ts",
     "test:newthreadchoice": "node --test tests/new-thread-choice.test.ts",
     "test:mobile": "node tests/mobile.mjs",
-    "test:worktrees": "node tests/worktree-cleanup.mjs"
+    "test:worktrees": "node tests/worktree-cleanup.mjs",
+    "test:voice": "node --test tests/voice.test.ts"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

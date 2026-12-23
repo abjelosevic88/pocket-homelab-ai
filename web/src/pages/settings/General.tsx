@@ -9,6 +9,7 @@ import { useDisplay } from '../../lib/display'
 import { useIsMobile } from '../../components/ui'
 import { type SidebarEntry, sidebarLayout, sidebarSetting } from '../../lib/sidebar'
 import { comboOf, isMac, keyCaps, SHORTCUTS, type ShortcutId, useShortcuts } from '../../lib/shortcuts'
+import { clampVoiceRate, formatVoiceRate, listSpeechVoices, loadVoicePrefs, saveVoicePrefs, speakVoiceTest, subscribeVoicePrefs, type VoicePrefs } from '../../lib/voice'
 
 export function GeneralTab() {
   const { settings, user, themeMode, setThemeMode } = useApp()
@@ -100,6 +101,8 @@ export function GeneralTab() {
           ]} />
         </SettingRow>
       </Section>
+
+      <VoiceSettingsSection />
 
       <ShortcutsSection />
 
@@ -270,5 +273,58 @@ function SidebarSection() {
         </>}
       </Section>
     </div>
+  )
+}
+
+
+/** Voice conversation preferences kept in this browser (voice, speed, short replies, hands-free). */
+function VoiceSettingsSection() {
+  const [prefs, setPrefs] = useState<VoicePrefs>(() => loadVoicePrefs())
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => listSpeechVoices())
+
+  useEffect(() => {
+    const unsub = subscribeVoicePrefs(setPrefs)
+    const refresh = () => setVoices(listSpeechVoices())
+    refresh()
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', refresh)
+    }
+    return () => {
+      unsub()
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', refresh)
+      }
+    }
+  }, [])
+
+  const update = (patch: Partial<VoicePrefs>) => setPrefs(saveVoicePrefs(patch))
+
+  return (
+    <Section title="Voice conversation" sub="Used when you tap the waveform button in any chat. Saved in this browser.">
+      <SettingRow title="Voice speed" help="Slow down or speed up spoken replies (0.75× to 1.5×).">
+        <div className="voice-settings-speed">
+          <input type="range" min={0.75} max={1.5} step={0.05} value={prefs.rate} aria-label="Voice speed"
+            onChange={e => update({ rate: clampVoiceRate(parseFloat(e.target.value)) })} />
+          <span className="voice-rate-val tnum">{formatVoiceRate(prefs.rate)}</span>
+          <button type="button" className="btn sm ghost" onClick={() => speakVoiceTest(prefs)}>
+            <Icon name="volume" size={14} />Test
+          </button>
+        </div>
+      </SettingRow>
+      {voices.length > 0 && (
+        <SettingRow title="Voice" help="Browser and OS voices available on this device.">
+          <select className="voice-select" aria-label="Voice" value={prefs.voiceURI} onChange={e => update({ voiceURI: e.target.value })}>
+            <option value="">Automatic (best available)</option>
+            {voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}
+          </select>
+        </SettingRow>
+      )}
+      <SettingRow title="Short spoken replies" help="Asks the agent to answer in 1–2 plain spoken sentences without markdown.">
+        <Switch label="Short spoken replies" checked={prefs.shortReplies} onChange={shortReplies => update({ shortReplies })} />
+      </SettingRow>
+      <SettingRow title="Hands-free conversation loop" help="Automatically sends when you pause speaking and reopens the mic after each reply.">
+        <Switch label="Hands-free conversation loop" checked={prefs.handsFree} onChange={handsFree => update({ handsFree })} />
+      </SettingRow>
+    </Section>
   )
 }

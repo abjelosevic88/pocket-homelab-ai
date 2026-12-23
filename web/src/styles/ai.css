@@ -934,3 +934,261 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   .skills-more-list .sk-title.static { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 .sched-once-icon { display: inline-flex; width: 34px; justify-content: center; margin-top: 2px; color: var(--muted); flex-shrink: 0; }
+
+
+/* === Voice Conversation Mode === */
+.voice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0);
+  transition: background 0.3s ease;
+}
+.voice-overlay.phase-listening {
+  background: radial-gradient(circle at 50% 25%, color-mix(in srgb, var(--accent) 16%, transparent), var(--bg) 68%);
+}
+.voice-overlay.phase-speaking {
+  background: radial-gradient(circle at 50% 25%, rgba(20, 184, 166, 0.16), var(--bg) 68%);
+}
+.voice-overlay.phase-waiting,
+.voice-overlay.phase-transcribing {
+  background: radial-gradient(circle at 50% 25%, rgba(99, 102, 241, 0.15), var(--bg) 68%);
+}
+.voice-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+}
+.voice-title-block { min-width: 0; }
+.voice-title { font-size: 15px; font-weight: 600; }
+.voice-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.voice-top-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+.voice-settings-card {
+  width: min(440px, calc(100% - 32px));
+  margin: 0 auto 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface, var(--bg-2));
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.voice-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.voice-setting-row label { font-weight: 500; flex-shrink: 0; }
+.voice-rate-ctrl,
+.voice-settings-speed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.voice-rate-ctrl input[type="range"],
+.voice-settings-speed input[type="range"] {
+  width: 140px;
+  accent-color: var(--accent);
+}
+.voice-rate-val {
+  min-width: 40px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--muted);
+}
+.voice-rate-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.voice-select {
+  max-width: 240px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.voice-error {
+  width: min(480px, calc(100% - 32px));
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--fg);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-error span { flex: 1; }
+
+.voice-center {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 12px 24px;
+}
+.voice-orb-btn {
+  position: relative;
+  width: 204px;
+  height: 204px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  --orb-color: var(--muted);
+}
+.voice-orb-btn.phase-listening { --orb-color: var(--accent); }
+.voice-orb-btn.phase-speaking { --orb-color: #14b8a6; }
+.voice-orb-btn.phase-waiting,
+.voice-orb-btn.phase-transcribing { --orb-color: #6366f1; }
+
+.voice-orb-halo,
+.voice-orb-mid,
+.voice-orb-core {
+  position: absolute;
+  border-radius: 50%;
+  transition: transform 0.12s ease-out, background 0.25s ease;
+}
+.voice-orb-halo {
+  width: 184px;
+  height: 184px;
+  background: color-mix(in srgb, var(--orb-color) 16%, transparent);
+}
+.voice-orb-mid {
+  width: 146px;
+  height: 146px;
+  background: color-mix(in srgb, var(--orb-color) 26%, transparent);
+}
+.voice-orb-core {
+  width: 112px;
+  height: 112px;
+  background: var(--orb-color);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--orb-color) 40%, transparent);
+}
+.voice-orb-btn.phase-waiting .voice-orb-halo,
+.voice-orb-btn.phase-transcribing .voice-orb-halo {
+  animation: voiceBreathe 1.6s ease-in-out infinite;
+}
+@keyframes voiceBreathe {
+  0%, 100% { transform: scale(0.95); }
+  50% { transform: scale(1.12); }
+}
+.voice-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: spin 0.8s linear infinite;
+}
+
+.voice-status { text-align: center; }
+.voice-headline { font-size: 18px; font-weight: 600; }
+.voice-hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+.voice-transcript {
+  width: min(560px, 100%);
+  max-height: 180px;
+  overflow-y: auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.voice-user-line { font-size: 14px; color: var(--muted); }
+.voice-agent-line { font-size: 16px; line-height: 1.45; }
+
+.voice-request {
+  width: min(560px, calc(100% - 28px));
+  margin: 0 auto 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.voice-bottom {
+  width: min(460px, 100%);
+  margin: 0 auto;
+  padding: 16px 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.voice-pill {
+  width: 72px;
+  height: 54px;
+  border-radius: 16px;
+  border: 0;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.voice-pill.on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.voice-center-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.voice-round-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 0;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.voice-round-btn.primary {
+  background: var(--fg);
+  color: var(--bg);
+}
+.voice-round-btn.accent {
+  width: 60px;
+  height: 60px;
+  background: var(--accent);
+  color: #fff;
+}
+.voice-main-pill {
+  height: 50px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font-weight: 600;
+  gap: 8px;
+}

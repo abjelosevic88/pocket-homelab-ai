@@ -20,6 +20,7 @@ import { useHostName } from '../components/HostPicker'
 import { WorktreeChip } from '../components/Worktree'
 import { CacheChip, ContextMeter, ProviderBadge } from '../components/bits'
 import { Composer, type ComposerHandle } from '../components/Composer'
+import { VoiceMode } from '../components/VoiceMode'
 import { Icon } from '../components/icons'
 import { AskButton } from '../components/AskButton'
 import { BatchReview, ThreadEvidence } from '../components/AppEvidence'
@@ -136,6 +137,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   const [moving, setMoving] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
   const [scheduling, setScheduling] = useState(false)
+  const [voiceOpen, setVoiceOpen] = useState(false)
   const [atBottom, setAtBottom] = useState(true)
   const [newBelow, setNewBelow] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -507,6 +509,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   // side questions and Look up: the chat's owner, as /btw
   const sideOK = owner && t.source !== 'ask'
   const canSend = canRun && access !== 'view'
+  const canVoice = canSend && !(t.external && !t.live && !t.reattached)
   const sharedOwner = t.shares?.length ? { id: t.owner_id, name: t.owner_name || 'Owner' } : undefined
   const running = t.status === 'running'
   const rewindDisabled = rewinding || running || t.status === 'waiting' || !!t.external || t.queued > 0 || t.pending > 0 || !!t.subagents?.length || !!t.background?.length
@@ -532,8 +535,10 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
     } catch (e) { toast(errMsg(e), 'err') }
   }
   const menu: MenuItem[] = !owner ? [
+    ...(canVoice ? [{ label: 'Voice conversation', icon: 'waveform' as const, onSelect: () => setVoiceOpen(true) }] : []),
     { label: 'Export as Markdown', icon: 'download', onSelect: () => download(`${V1}/threads/${id}/export.md`) },
   ] : [
+    ...(canVoice ? [{ label: 'Voice conversation', icon: 'waveform' as const, onSelect: () => setVoiceOpen(true) }] : []),
     { label: t.shares?.length ? 'Sharing…' : 'Share…', icon: 'users', onSelect: () => setSharing(true) }, 'sep',
     { label: 'Run something later…', icon: 'clock', disabled: t.source === 'ask' || !canRun, hint: 'A one-time or repeating schedule', onSelect: () => setScheduling(true) },
     { label: 'Save as workflow', icon: 'zap', onSelect: () => navigate('/workflows', { state: { name: t.title, prompt: t.last_prompt || '' } }) },
@@ -647,6 +652,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
           </div>
         </div>
         <div className="thread-head-actions">
+          {canVoice && <button type="button" className="btn ghost icon-only" aria-label="Voice conversation" title="Voice conversation" onClick={() => setVoiceOpen(true)}><Icon name="waveform" size={17} /></button>}
           {!!t.notebook && !embedded && <button type="button" className={`btn ghost sm nb-toggle ${nbPane ? 'on' : ''}`} aria-pressed={nbPane} title={nbPane ? 'Hide the sources' : 'Show the notebook’s sources next to the chat'} onClick={() => showNbPane(!nbPane)}><Icon name="book" size={15} /><span className="nb-toggle-label">Sources</span></button>}
           {!embedded && <AskButton />}
           <MenuButton items={menu} label="Thread menu" align="right"><Icon name="more" size={17} /></MenuButton>
@@ -735,6 +741,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
         </div>
       </div>
 
+      {voiceOpen && canVoice && <VoiceMode thread={t} items={items || []} pending={pending} onSend={(text, sendNow) => send(aboutOn ? withReading(readingNow, text) : text, [], sendNow)} onInterrupt={interrupt} onRequestDone={key => setItems(list => list && list.map(x => x.key === key && x.request ? { ...x, request: { ...x.request, status: 'answered' } } : x))} onClose={() => setVoiceOpen(false)} />}
       {scheduling && <ScheduleDialog draft={draftFromThread(t)} onClose={() => setScheduling(false)} onSaved={() => setScheduling(false)} />}
       {mcpOpen && <McpDialog threadId={id} onClose={() => setMcpOpen(false)} onRestart={restartSession} />}
       {moving && <FolderPicker value={t.cwd} host={t.host_id || 0} onClose={() => setMoving(false)} onPick={async cwd => {
