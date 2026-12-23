@@ -10,6 +10,7 @@ import type { ProviderId, Thread, WorktreeRepoInfo, WorktreeSpec } from '../lib/
 import { accountOptions, AgentPicker, defaultsFor } from '../components/AgentPicker'
 import { type NewThreadChoice, resolveNewThreadChoice, type SavedNewThreadChoice, serializeNewThreadChoice } from '../lib/newThreadChoice'
 import { Composer, type ComposerHandle } from '../components/Composer'
+import { VoiceMode } from '../components/VoiceMode'
 import { BranchButton } from '../components/BranchPicker'
 import { FolderButton } from '../components/FolderPicker'
 import { HostPicker } from '../components/HostPicker'
@@ -135,6 +136,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
   const [askAccount, setAskAccount] = useState<number | null>(null) // null = my default Claude account
   const askAccounts = accountOptions(accounts, 'claude', askAccount ?? settings?.claude?.account_id ?? 0)
   const [noMemory, setNoMemory] = useState(false)
+  const [voiceOpen, setVoiceOpen] = useState(false)
   const [connected, setConnected] = useState<boolean | null>(null)
   const appComposer = useRef<ComposerHandle>(null)
   const checkAsk = useCallback(() => { api.get<{ connected: boolean }>(`${V1}/assistant/status`).then(v => setConnected(v.connected)).catch(() => setConnected(false)) }, [])
@@ -146,8 +148,8 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
     window.addEventListener('focus', checkAsk)
     return () => { clearInterval(t); window.removeEventListener('focus', checkAsk) }
   }, [connected, checkAsk])
-  const askApps = async (text: string, uploadIds: string[]) => {
-    try { const t = await api.post<Thread>(`${V1}/ask/threads`, { text, model: askModel, no_memory: noMemory, upload_ids: uploadIds, account_id: askAccount ?? undefined }); upsertThread(t); navigate(`/t/${t.id}`); return true }
+  const askApps = async (text: string, uploadIds: string[], openVoice = false) => {
+    try { const t = await api.post<Thread>(`${V1}/ask/threads`, { text, model: askModel, no_memory: noMemory, upload_ids: uploadIds, account_id: askAccount ?? undefined }); upsertThread(t); navigate(`/t/${t.id}`, openVoice ? { state: { startVoice: true } } : undefined); return true }
     catch (e) { toast(errMsg(e), 'err'); return false }
   }
 
@@ -270,7 +272,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
     toast('Send a first message — then /mcp shows that conversation’s MCP servers')
     return true
   }
-  const send = async (text: string, uploadIds: string[]) => {
+  const send = async (text: string, uploadIds: string[], openVoice = false) => {
     if (!choice) return false
     if (wtSpec && repo === null && wtSpec.mode !== 'existing' && !(embedded && draft)) { toast('Still checking the folder for the worktree — try again in a second', 'err'); return false }
     const ws = workspaces.find(w => w.path === choice.cwd)
@@ -288,7 +290,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
         // the thread page shows how it goes (chip + switch); only failures need a word here
         api.post<Thread>(`${V1}/threads/${t.id}/remote-control`, { on: true }).then(upsertThread, e => toast('Remote Control: ' + errMsg(e), 'err'))
       }
-      navigate(`/t/${t.id}`, { replace: !!draft && embedded })
+      navigate(`/t/${t.id}`, { replace: !!draft && embedded, state: openVoice ? { startVoice: true } : undefined })
       return true
     } catch (e) {
       if (draft && e instanceof ApiError && e.status === 409 && e.data.thread_id) { navigate(`/t/${e.data.thread_id}`); return true }
@@ -366,7 +368,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
             {connected === false && <div className="callout info ask-connect"><Icon name="sparkles" size={15} />
               <span className="grow">Ask reads your Pocket apps as you, so connect it once: sign in to Pocket Core in the panel and approve.</span>
               <button type="button" className="btn primary sm" onClick={() => window.dispatchEvent(new CustomEvent('pocket-ask'))}>Connect Ask</button></div>}
-            <Composer ref={appComposer} big draftKey="new-apps" onSend={askApps} placeholder="Ask about your money, notes, tasks, documents… or attach a receipt" footer={<div className="app-composer-options">
+            <Composer ref={appComposer} big draftKey="new-apps" onSend={askApps} onStartVoice={() => setVoiceOpen(true)} placeholder="Ask about your money, notes, tasks, documents… or attach a receipt" footer={<div className="app-composer-options">
               <Select className="ghost inline" size="sm" label="App assistant model" value={askModel} onChange={setAskModel} options={[{ value: 'haiku', label: 'Haiku' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'opus', label: 'Opus' }]} />
               {askAccounts.length > 0 && <Select className="ghost inline" size="sm" label="Claude account" value={askAccount ?? settings?.claude?.account_id ?? 0} onChange={setAskAccount} options={askAccounts} width={280}
                 renderValue={o => <span className="ellipsis"><Icon name="user" size={12} className="inline-ico" />{o?.label ?? 'Account'}</span>} />}
@@ -407,7 +409,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
                 </div>
               )}
               {draft && <DraftFiles files={draftFiles} source={draft.ref} onRemove={id => setDraftFiles(f => f.filter(x => x.id !== id))} />}
-              <Composer ref={serverComposer} big autoFocus draftKey={draft ? `link-${draft.id}` : 'new'} onSend={send} onCommand={startFirst} skills={choice?.provider ? { provider: choice.provider, cwd: choice.cwd, account_id: choice.account_id, host_id: hostId, host_home: hostId ? choice.host_home : undefined } : undefined}
+              <Composer ref={serverComposer} big autoFocus draftKey={draft ? `link-${draft.id}` : 'new'} onSend={send} onStartVoice={() => setVoiceOpen(true)} onCommand={startFirst} skills={choice?.provider ? { provider: choice.provider, cwd: choice.cwd, account_id: choice.account_id, host_id: hostId, host_home: hostId ? choice.host_home : undefined } : undefined}
                 placeholder={`Ask ${shortProviderName(choice.provider)} anything${hostId ? ` on ${hosts.find(h => h.id === hostId)?.name}` : ''}${choice.cwd && !wtSpec ? ` in ${shortPath(choice.cwd)}` : ''}${wtWhere}… paste a screenshot, type / for recipes`}
                 footer={<AgentPicker compact switchProvider host={hostId} value={choice} onChange={patch => setChoice(c => c && { ...c, ...patch })} remote={remoteSwitch} />} />
               {providers.length > 0 && !providers.some(p => p.available) && (
@@ -418,6 +420,13 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
 
         </div>
       </div>
+      {voiceOpen && (
+        <VoiceMode
+          title={mode === 'apps' ? 'Ask my apps' : (choice ? `New ${shortProviderName(choice.provider)} chat` : 'New voice chat')}
+          onSend={text => mode === 'apps' ? askApps(text, [], true) : send(text, [], true)}
+          onClose={() => setVoiceOpen(false)}
+        />
+      )}
     </div>
   )
 }

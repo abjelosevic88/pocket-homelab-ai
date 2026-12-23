@@ -943,41 +943,56 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   z-index: 950;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  color: var(--fg);
+  background-color: var(--bg);
+  color: var(--text);
   padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0);
   transition: background 0.3s ease;
 }
 .voice-overlay.phase-listening {
-  background: radial-gradient(circle at 50% 25%, color-mix(in srgb, var(--accent) 16%, transparent), var(--bg) 68%);
+  background:
+    radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 62%),
+    var(--bg);
 }
 .voice-overlay.phase-speaking {
-  background: radial-gradient(circle at 50% 25%, rgba(20, 184, 166, 0.16), var(--bg) 68%);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(20, 184, 166, 0.14), transparent 62%),
+    var(--bg);
 }
 .voice-overlay.phase-waiting,
 .voice-overlay.phase-transcribing {
-  background: radial-gradient(circle at 50% 25%, rgba(99, 102, 241, 0.15), var(--bg) 68%);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(99, 102, 241, 0.14), transparent 62%),
+    var(--bg);
 }
 .voice-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 20px;
+  padding: 16px 24px;
 }
 .voice-title-block { min-width: 0; }
-.voice-title { font-size: 15px; font-weight: 600; }
+.voice-title { font-size: 15px; font-weight: 600; color: var(--text); }
 .voice-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.voice-top-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.voice-top-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.voice-top-actions .icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.voice-top-actions .icon-btn:hover { background: var(--surface-3); }
 
 .voice-settings-card {
   width: min(440px, calc(100% - 32px));
   margin: 0 auto 10px;
-  padding: 14px 16px;
+  padding: 16px 18px;
   border-radius: 16px;
-  background: var(--surface, var(--bg-2));
+  background: var(--raised);
   border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -988,6 +1003,7 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   justify-content: space-between;
   gap: 12px;
   font-size: 13px;
+  color: var(--text);
 }
 .voice-setting-row label { font-weight: 500; flex-shrink: 0; }
 .voice-rate-ctrl,
@@ -1018,18 +1034,19 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
 }
 
 .voice-error {
   width: min(480px, calc(100% - 32px));
   margin: 0 auto 8px;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border-radius: 12px;
-  background: rgba(245, 158, 11, 0.14);
-  color: var(--fg);
+  background: var(--warning-soft);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  color: var(--text);
   font-size: 13px;
   display: flex;
   align-items: center;
@@ -1074,12 +1091,12 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
 .voice-orb-halo {
   width: 184px;
   height: 184px;
-  background: color-mix(in srgb, var(--orb-color) 16%, transparent);
+  background: color-mix(in srgb, var(--orb-color) 14%, transparent);
 }
 .voice-orb-mid {
   width: 146px;
   height: 146px;
-  background: color-mix(in srgb, var(--orb-color) 26%, transparent);
+  background: color-mix(in srgb, var(--orb-color) 24%, transparent);
 }
 .voice-orb-core {
   width: 112px;
@@ -1088,7 +1105,7 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   color: #fff;
   display: grid;
   place-items: center;
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--orb-color) 40%, transparent);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--orb-color) 38%, transparent);
 }
 .voice-orb-btn.phase-waiting .voice-orb-halo,
 .voice-orb-btn.phase-transcribing .voice-orb-halo {
@@ -1108,7 +1125,7 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
 }
 
 .voice-status { text-align: center; }
-.voice-headline { font-size: 18px; font-weight: 600; }
+.voice-headline { font-size: 18px; font-weight: 600; color: var(--text); }
 .voice-hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
 
 .voice-transcript {
@@ -1121,7 +1138,7 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   gap: 10px;
 }
 .voice-user-line { font-size: 14px; color: var(--muted); }
-.voice-agent-line { font-size: 16px; line-height: 1.45; }
+.voice-agent-line { font-size: 16px; line-height: 1.45; color: var(--text); }
 
 .voice-request {
   width: min(560px, calc(100% - 28px));
@@ -1133,18 +1150,18 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
 .voice-bottom {
   width: min(460px, 100%);
   margin: 0 auto;
-  padding: 16px 20px 24px;
+  padding: 16px 20px 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 .voice-pill {
-  width: 72px;
+  width: 74px;
   height: 54px;
   border-radius: 16px;
-  border: 0;
-  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
   color: var(--muted);
   display: flex;
   flex-direction: column;
@@ -1152,43 +1169,104 @@ button.sk-chip:hover { background: var(--surface-2); border-color: var(--border-
   justify-content: center;
   gap: 3px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 550;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
+.voice-pill:hover { background: var(--surface-3); color: var(--text); }
 .voice-pill.on {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--accent-ink);
 }
 .voice-center-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 .voice-round-btn {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  border: 0;
-  background: color-mix(in srgb, var(--fg) 9%, transparent);
-  color: var(--fg);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
 }
+.voice-round-btn:hover { background: var(--surface-3); }
+.voice-round-btn:active { transform: scale(0.95); }
 .voice-round-btn.primary {
-  background: var(--fg);
+  border-color: transparent;
+  background: var(--text);
   color: var(--bg);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
 }
+.voice-round-btn.primary:hover { opacity: 0.9; background: var(--text); }
 .voice-round-btn.accent {
   width: 60px;
   height: 60px;
+  border-color: transparent;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
+  box-shadow: 0 8px 22px var(--accent-shadow);
 }
+.voice-round-btn.accent:hover { background: var(--accent-hover); }
 .voice-main-pill {
   height: 50px;
   padding: 0 24px;
   border-radius: 999px;
   font-weight: 600;
   gap: 8px;
+}
+
+.voice-hub-banner {
+  width: min(500px, calc(100% - 32px));
+  margin: 0 auto 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.voice-hub-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.voice-hub-text strong { font-size: 13px; font-weight: 600; color: var(--text); }
+.voice-hub-text span { font-size: 12px; color: var(--muted); }
+.voice-hub-progress {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.voice-hub-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.voice-hub-progress-row span:first-child { flex: 1; }
+.voice-hub-bar {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.voice-hub-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+  transition: width 0.2s ease;
 }

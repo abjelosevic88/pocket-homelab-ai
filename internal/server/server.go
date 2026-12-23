@@ -266,6 +266,8 @@ func (s *Server) Router() http.Handler {
 		r.Get("/api/v1/dictation", s.handleDictation)
 		r.Post("/api/v1/dictation", s.handleDictate)
 		r.Post("/api/v1/dictations", s.handleKeepDictation)
+		r.Get("/api/v1/tts", s.handleTTSStatus)
+		r.Post("/api/v1/tts", s.handleTTSSpeak)
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {

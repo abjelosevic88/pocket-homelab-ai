@@ -137,7 +137,14 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   const [moving, setMoving] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
   const [scheduling, setScheduling] = useState(false)
-  const [voiceOpen, setVoiceOpen] = useState(false)
+  const location = useLocation()
+  const [voiceOpen, setVoiceOpen] = useState(() => !!(location.state as { startVoice?: boolean } | null)?.startVoice)
+  useEffect(() => {
+    if ((location.state as { startVoice?: boolean } | null)?.startVoice) {
+      setVoiceOpen(true)
+      navigate(location.pathname + location.search, { replace: true, state: null })
+    }
+  }, [id, location.pathname, location.search, location.state, navigate])
   const [atBottom, setAtBottom] = useState(true)
   const [newBelow, setNewBelow] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)

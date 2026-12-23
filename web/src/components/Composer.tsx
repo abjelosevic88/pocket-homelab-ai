@@ -243,6 +243,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
   autoFocus?: boolean
   running?: boolean
   onStop?: () => void
+  onStartVoice?: () => void
   disabled?: boolean
   footer?: React.ReactNode
   draftKey?: string
@@ -253,7 +254,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
   onCommand?: (name: string, args: string) => boolean
   /** Ask about the chat without sending to the agent (/btw, the ? button): answered on the side. */
   onSide?: (question: string) => void
-}>(function Composer({ onSend, placeholder = 'Ask anything…', autoFocus, running, onStop, disabled, footer, draftKey, big, skills: skillScope, onCommand, onSide }, ref) {
+}>(function Composer({ onSend, placeholder = 'Ask anything…', autoFocus, running, onStop, onStartVoice, disabled, footer, draftKey, big, skills: skillScope, onCommand, onSide }, ref) {
   const { settings } = useApp()
   const { toast } = useToast()
   const [text, setText] = useState(() => (draftKey && sessionStorage.getItem('pai-draft-' + draftKey)) || '')
@@ -779,6 +780,10 @@ export const Composer = React.forwardRef<ComposerHandle, {
         )}
         {running && onStop && !text.trim() && atts.length === 0 ? (
           <button type="button" className="stop-round" aria-label="Stop" title="Stop (⌘.)" onClick={onStop}><span /></button>
+        ) : onStartVoice && !running && !sending && !text.trim() && atts.length === 0 && !listening && !writing ? (
+          <button type="button" className="btn primary icon-only send-btn" aria-label="Start voice conversation" title="Start voice conversation" onClick={onStartVoice}>
+            <Icon name="waveform" size={18} strokeWidth={2} />
+          </button>
         ) : (
           <button type="button" className="btn primary icon-only send-btn" aria-label={running ? defaultNow ? 'Send now' : 'Queue message' : 'Send'} title={running ? defaultNow ? isAcp(skillScope?.provider) ? 'Stop & send — this agent cannot read messages while it works' : 'Send now — the agent reads it after its current step' : 'Queue — sent when the agent is done' : 'Send'} disabled={!canSend} onClick={() => { void send() }}>
             {sending ? <Spinner size={14} /> : <Icon name="arrow-up" size={17} strokeWidth={2.2} />}

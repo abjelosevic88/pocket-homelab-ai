@@ -9,14 +9,24 @@ import type { Item, Thread } from '../lib/types'
 import {
   clampVoiceRate,
   cleanSpeechText,
+  DEFAULT_POCKET_VOICES,
+  EMPTY_HUB_TTS,
+  fetchHubTTSStatus,
+  fetchTTSStatus,
   formatVoiceRate,
+  getHubTTSBridge,
+  type HubTTSStatus,
   listSpeechVoices,
   loadVoicePrefs,
+  normalizeHubTTSStatus,
+  resolveTTSEngine,
   saveVoicePrefs,
   SentenceStreamSplitter,
   speakVoiceTest,
   subscribeVoicePrefs,
+  type TTSStatus,
   type VoicePrefs,
+  type WebTTSEngine,
   WebVoiceSpeaker,
 } from '../lib/voice'
 import { Icon } from './icons'
@@ -55,16 +65,17 @@ function recordExt(mime: string): string {
 }
 
 interface Props {
-  thread: Thread
-  items: Item[]
-  pending: Item[]
+  thread?: Thread
+  title?: string
+  items?: Item[]
+  pending?: Item[]
   onSend: (text: string, sendNow: boolean) => Promise<boolean>
-  onInterrupt: () => Promise<void>
-  onRequestDone: (key: string) => void
+  onInterrupt?: () => Promise<void>
+  onRequestDone?: (key: string) => void
   onClose: () => void
 }
 
-export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onRequestDone, onClose }: Props) {
+export function VoiceMode({ thread, title, items = [], pending = [], onSend, onInterrupt, onRequestDone, onClose }: Props) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [level, setLevel] = useState(0)
   const [heardSpeech, setHeardSpeech] = useState(false)
@@ -77,6 +88,14 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [prefs, setPrefs] = useState<VoicePrefs>(() => loadVoicePrefs())
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => listSpeechVoices())
+  const [ttsStatus, setTtsStatus] = useState<TTSStatus>({
+    available: true,
+    engine: 'pocket-tts',
+    voices: DEFAULT_POCKET_VOICES,
+    default_voice: 'alba',
+  })
+  const [hubTTS, setHubTTS] = useState<HubTTSStatus>(EMPTY_HUB_TTS)
+  const [dismissedHubBanner, setDismissedHubBanner] = useState(false)
 
   // Latest state refs for async callbacks
   const activeRef = useRef(true)
@@ -91,6 +110,11 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
   pendingRef.current = pending
   const viaVoiceRef = useRef<boolean | null>(viaVoice)
   viaVoiceRef.current = viaVoice
+  const onSendRef = useRef(onSend)
+  onSendRef.current = onSend
+  const onInterruptRef = useRef(onInterrupt)
+  onInterruptRef.current = onInterrupt
+  const bootedRef = useRef(false)
 
   const turnTokenRef = useRef(0)
   const sentFirstRef = useRef(false)
@@ -229,7 +253,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
 
   const startWatchReply = useCallback((tok: number) => {
     if (watchTimerRef.current !== null) clearInterval(watchTimerRef.current)
-    let sawBusy = threadRef.current.status === 'running' || threadRef.current.status === 'waiting'
+    let sawBusy = threadRef.current?.status === 'running' || threadRef.current?.status === 'waiting'
     let startedSpeaking = false
     const startedAt = Date.now()
 
@@ -238,7 +262,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
         if (watchTimerRef.current !== null) { clearInterval(watchTimerRef.current); watchTimerRef.current = null }
         return
       }
-      const st = threadRef.current.status
+      const st = threadRef.current?.status ?? 'idle'
       const hasPending = pendingRef.current.length > 0
       if (st === 'running' || st === 'waiting') sawBusy = true
 
@@ -279,7 +303,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
         }
         if (startedSpeaking) {
           speakerRef.current?.finishTurn()
-        } else if (st === 'error' && threadRef.current.error) {
+        } else if (st === 'error' && threadRef.current?.error) {
           setError(threadRef.current.error)
           setPhaseSync('idle')
           setStatusNote('')
@@ -300,6 +324,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
 
     baselineKeysRef.current = new Set(itemsRef.current.map(it => it.key))
     splitterRef.current.reset()
+    speakerRef.current?.prewarm(prefsRef.current.pocketVoice)
 
     const outgoing = prefsRef.current.shortReplies
       ? `${sentFirstRef.current
@@ -308,7 +333,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
       : spoken
     sentFirstRef.current = true
 
-    const ok = await onSend(outgoing, true)
+    const ok = await onSendRef.current(outgoing, true)
     if (!activeRef.current || turnTokenRef.current !== tok) return
     if (!ok) {
       setError('Could not send message.')
@@ -318,7 +343,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
     }
     setStatusNote('Thinking…')
     startWatchReply(tok)
-  }, [onSend, setPhaseSync, startWatchReply])
+  }, [setPhaseSync, startWatchReply])
 
   const finishVoiceRecording = useCallback(() => {
     if (phaseRef.current !== 'listening') return
@@ -411,6 +436,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
       const ctx = new AudioCtx()
+      if (ctx.state === 'suspended') { void ctx.resume().catch(() => {}) }
       audioCtxRef.current = ctx
       const src = ctx.createMediaStreamSource(stream)
       const analyser = ctx.createAnalyser()
@@ -441,7 +467,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
         }
 
         const startThreshold = Math.max(noiseFloorDB + 11, -38)
-        const stopThreshold = Math.max(noiseFloorDB + 6, -43)
+        const stopThreshold = Math.max(noiseFloorDB + 4, -46)
 
         if (db >= startThreshold) {
           speechTicks += 1
@@ -458,7 +484,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
           } else {
             silenceTicks += 1
           }
-          if (prefsRef.current.handsFree && silenceTicks >= 17 && speechTotalTicks >= 5) {
+          if (prefsRef.current.handsFree && silenceTicks >= 38 && speechTotalTicks >= 5) {
             finishVoiceRecording()
             return
           }
@@ -499,7 +525,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
         if (turnTokenRef.current === tok && phaseRef.current === 'listening' && liveTranscriptRef.current.trim()) {
           finishVoiceRecording()
         }
-      }, 900)
+      }, 1900)
     }
 
     r.onresult = e => {
@@ -572,17 +598,28 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
 
   startListeningRef.current = startListening
 
-  // Boot: check Pocket Voice status, then start listening or attach to a running turn
+  // Boot once on mount: unlock WebKit audio + check Pocket Voice & PocketTTS status
   useEffect(() => {
+    if (bootedRef.current) return
+    bootedRef.current = true
     let cancelled = false
-    api.get<{ voice: boolean }>(`${V1}/dictation`)
-      .then(d => !!d?.voice)
-      .catch(() => false)
-      .then(hasVoice => {
+    speakerRef.current?.unlock()
+    Promise.all([
+      api.get<{ voice: boolean }>(`${V1}/dictation`).then(d => !!d?.voice).catch(() => false),
+      fetchTTSStatus(),
+      fetchHubTTSStatus(),
+    ]).then(([hasVoice, tts, hub]) => {
         if (cancelled || !activeRef.current) return
+        setTtsStatus(tts)
+        setHubTTS(hub)
+        if (speakerRef.current) {
+          speakerRef.current.serverAvailable = tts.available
+          speakerRef.current.hubLocalReady = hub.ready
+          if (hub.ready) speakerRef.current.prewarm(prefsRef.current.pocketVoice)
+        }
         setViaVoice(hasVoice)
         viaVoiceRef.current = hasVoice
-        if (threadRef.current.status === 'running') {
+        if (threadRef.current?.status === 'running') {
           const tok = ++turnTokenRef.current
           const list = itemsRef.current
           let lastUserIdx = -1
@@ -597,7 +634,8 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
         }
       })
     return () => { cancelled = true }
-  }, [setPhaseSync, startListening, startWatchReply])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const pause = () => {
     turnTokenRef.current += 1
@@ -612,7 +650,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
     turnTokenRef.current += 1
     clearTimers()
     speakerRef.current?.stop(false)
-    if (threadRef.current.status === 'running') void onInterrupt()
+    if (threadRef.current?.status === 'running') void onInterruptRef.current?.()
     startListening()
   }
 
@@ -620,7 +658,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
     turnTokenRef.current += 1
     clearTimers()
     speakerRef.current?.stop(false)
-    await onInterrupt()
+    await onInterruptRef.current?.()
     if (activeRef.current) startListening()
   }
 
@@ -637,6 +675,7 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
   }
 
   const handleOrbClick = () => {
+    speakerRef.current?.unlock()
     if (phase === 'idle') {
       setError(null)
       startListening()
@@ -662,14 +701,22 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
 
   const shownUser = phase === 'listening' && liveText ? liveText : userText
   const orbScale = phase === 'listening' || phase === 'speaking' ? 1 + Math.min(1, level) * 0.32 : 1
+  const activeEngine = resolveTTSEngine(prefs.ttsEngine, hubTTS.ready, ttsStatus.available)
+  const engineLabel = activeEngine === 'hub-local' ? 'On-device PocketTTS'
+    : activeEngine === 'pocket-tts' ? 'PocketTTS (server)'
+    : 'Browser voice'
+  const pocketVoices = activeEngine === 'hub-local' ? hubTTS.voices : ttsStatus.voices
+  const showHubDownloadBanner = hubTTS.supported && !hubTTS.ready && !dismissedHubBanner
 
   return (
     <div className={`voice-overlay phase-${phase}`} role="dialog" aria-modal="true" aria-label="Voice conversation">
       <div className="voice-top">
         <div className="voice-title-block">
-          <div className="voice-title ellipsis">{threadTitle(thread)}</div>
+          <div className="voice-title ellipsis">{thread ? threadTitle(thread) : (title || 'New voice chat')}</div>
           <div className="voice-sub">
             {viaVoice === null ? 'Connecting…' : viaVoice ? 'Pocket Voice' : 'Browser mic'}
+            {' · '}
+            {engineLabel}
             {' · '}
             {formatVoiceRate(prefs.rate)}
           </div>
@@ -700,11 +747,31 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
                 {formatVoiceRate(r)}
               </button>
             ))}
-            <button type="button" className="btn sm ghost" style={{ marginLeft: 'auto' }} onClick={() => speakVoiceTest(prefs)}>
+            <button type="button" className="btn sm ghost" style={{ marginLeft: 'auto' }} onClick={() => speakVoiceTest(prefs, ttsStatus.available, hubTTS.ready)}>
               <Icon name="volume" size={14} />Test
             </button>
           </div>
-          {voices.length > 0 && (
+          {(hubTTS.supported || ttsStatus.available) && (
+            <div className="voice-setting-row">
+              <label htmlFor="vm-engine">Speak with</label>
+              <select id="vm-engine" className="voice-select" value={prefs.ttsEngine} onChange={e => updatePrefs({ ttsEngine: e.target.value as WebTTSEngine })}>
+                <option value="auto">Automatic ({hubTTS.ready ? 'On-device PocketTTS' : ttsStatus.available ? 'PocketTTS server' : 'Browser'})</option>
+                {hubTTS.ready && <option value="hub-local">On-device PocketTTS (Pocket Hub)</option>}
+                {ttsStatus.available && <option value="server-tts">PocketTTS Neural (server)</option>}
+                <option value="browser">Browser voice</option>
+              </select>
+            </div>
+          )}
+          {activeEngine !== 'browser' && pocketVoices.length > 0 ? (
+            <div className="voice-setting-row">
+              <label htmlFor="vm-pvoice">Voice</label>
+              <select id="vm-pvoice" className="voice-select" value={pocketVoices.includes(prefs.pocketVoice) ? prefs.pocketVoice : pocketVoices[0]} onChange={e => updatePrefs({ pocketVoice: e.target.value })}>
+                {pocketVoices.map(v => (
+                  <option key={v} value={v}>{v.charAt(0).toUpperCase() + v.slice(1)}</option>
+                ))}
+              </select>
+            </div>
+          ) : voices.length > 0 ? (
             <div className="voice-setting-row">
               <label htmlFor="vm-voice">Voice</label>
               <select id="vm-voice" className="voice-select" value={prefs.voiceURI} onChange={e => updatePrefs({ voiceURI: e.target.value })}>
@@ -714,6 +781,34 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
                 ))}
               </select>
             </div>
+          ) : null}
+        </div>
+      )}
+
+      {showHubDownloadBanner && (
+        <div className="voice-hub-banner">
+          {hubTTS.downloading ? (
+            <div className="voice-hub-progress">
+              <div className="voice-hub-progress-row">
+                <span>{hubTTS.label || 'Downloading PocketTTS…'}</span>
+                <span className="tnum">{Math.round(hubTTS.progress * 100)}%</span>
+                <button type="button" className="btn sm ghost" onClick={() => getHubTTSBridge()?.cancelDownload()}>Cancel</button>
+              </div>
+              <div className="voice-hub-bar"><span style={{ width: `${Math.round(hubTTS.progress * 100)}%` }} /></div>
+            </div>
+          ) : (
+            <>
+              <div className="voice-hub-text">
+                <strong>Download PocketTTS to Pocket Hub ({hubTTS.sizeLabel})</strong>
+                <span>{hubTTS.error || 'Instant local Neural Engine speech with zero server delay.'}</span>
+              </div>
+              <button type="button" className="btn sm primary" onClick={() => getHubTTSBridge()?.download()}>
+                {hubTTS.error ? 'Retry' : 'Download'}
+              </button>
+              <button type="button" className="btn sm ghost icon-only" aria-label="Dismiss" onClick={() => setDismissedHubBanner(true)}>
+                <Icon name="x" size={14} />
+              </button>
+            </>
           )}
         </div>
       )}
@@ -750,9 +845,9 @@ export function VoiceMode({ thread, items, pending, onSend, onInterrupt, onReque
         </div>
       </div>
 
-      {pending.length > 0 && pending[0].request && (
+      {thread && pending.length > 0 && pending[0].request && (
         <div className="voice-request">
-          <RequestCard threadId={thread.id} req={pending[0].request} onDone={() => onRequestDone(pending[0].key)} />
+          <RequestCard threadId={thread.id} req={pending[0].request} onDone={() => onRequestDone?.(pending[0].key)} />
         </div>
       )}
 

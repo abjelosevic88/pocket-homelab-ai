@@ -9,7 +9,7 @@ import { useDisplay } from '../../lib/display'
 import { useIsMobile } from '../../components/ui'
 import { type SidebarEntry, sidebarLayout, sidebarSetting } from '../../lib/sidebar'
 import { comboOf, isMac, keyCaps, SHORTCUTS, type ShortcutId, useShortcuts } from '../../lib/shortcuts'
-import { clampVoiceRate, formatVoiceRate, listSpeechVoices, loadVoicePrefs, saveVoicePrefs, speakVoiceTest, subscribeVoicePrefs, type VoicePrefs } from '../../lib/voice'
+import { clampVoiceRate, DEFAULT_POCKET_VOICES, EMPTY_HUB_TTS, fetchHubTTSStatus, fetchTTSStatus, formatVoiceRate, getHubTTSBridge, type HubTTSStatus, listSpeechVoices, loadVoicePrefs, normalizeHubTTSStatus, resolveTTSEngine, saveVoicePrefs, speakVoiceTest, subscribeVoicePrefs, type TTSStatus, type VoicePrefs, type WebTTSEngine } from '../../lib/voice'
 
 export function GeneralTab() {
   const { settings, user, themeMode, setThemeMode } = useApp()
@@ -281,16 +281,31 @@ function SidebarSection() {
 function VoiceSettingsSection() {
   const [prefs, setPrefs] = useState<VoicePrefs>(() => loadVoicePrefs())
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => listSpeechVoices())
+  const [ttsStatus, setTtsStatus] = useState<TTSStatus>({
+    available: true,
+    engine: 'pocket-tts',
+    voices: DEFAULT_POCKET_VOICES,
+    default_voice: 'alba',
+  })
+  const [hubTTS, setHubTTS] = useState<HubTTSStatus>(EMPTY_HUB_TTS)
 
   useEffect(() => {
     const unsub = subscribeVoicePrefs(setPrefs)
+    let cancelled = false
+    void fetchTTSStatus().then(s => { if (!cancelled) setTtsStatus(s) })
+    void fetchHubTTSStatus().then(h => { if (!cancelled) setHubTTS(h) })
+    const unsubHub = getHubTTSBridge()?.onEvent(ev => {
+      if (ev.type === 'status') setHubTTS(normalizeHubTTSStatus(ev))
+    })
     const refresh = () => setVoices(listSpeechVoices())
     refresh()
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.addEventListener?.('voiceschanged', refresh)
     }
     return () => {
+      cancelled = true
       unsub()
+      unsubHub?.()
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.removeEventListener?.('voiceschanged', refresh)
       }
@@ -298,27 +313,65 @@ function VoiceSettingsSection() {
   }, [])
 
   const update = (patch: Partial<VoicePrefs>) => setPrefs(saveVoicePrefs(patch))
+  const activeEngine = resolveTTSEngine(prefs.ttsEngine, hubTTS.ready, ttsStatus.available)
+  const pocketVoices = activeEngine === 'hub-local' ? hubTTS.voices : ttsStatus.voices
 
   return (
     <Section title="Voice conversation" sub="Used when you tap the waveform button in any chat. Saved in this browser.">
-      <SettingRow title="Voice speed" help="Slow down or speed up spoken replies (0.75× to 1.5×).">
-        <div className="voice-settings-speed">
-          <input type="range" min={0.75} max={1.5} step={0.05} value={prefs.rate} aria-label="Voice speed"
-            onChange={e => update({ rate: clampVoiceRate(parseFloat(e.target.value)) })} />
-          <span className="voice-rate-val tnum">{formatVoiceRate(prefs.rate)}</span>
-          <button type="button" className="btn sm ghost" onClick={() => speakVoiceTest(prefs)}>
-            <Icon name="volume" size={14} />Test
-          </button>
-        </div>
-      </SettingRow>
-      {voices.length > 0 && (
+      {hubTTS.supported && (
+        <SettingRow
+          title="On-device PocketTTS (Pocket Hub)"
+          help={hubTTS.ready
+            ? 'Downloaded on this device — streams neural speech locally on the Neural Engine with near-zero delay.'
+            : `Download PocketTTS 18M (${hubTTS.sizeLabel}) to Pocket Hub for instant local speech without server round-trip.`}>
+          {hubTTS.ready ? (
+            <span className="pill ok">Ready on this device</span>
+          ) : hubTTS.downloading ? (
+            <div className="voice-settings-speed">
+              <span className="tnum" style={{ fontSize: 12, color: 'var(--muted)' }}>{hubTTS.label || 'Downloading…'} {Math.round(hubTTS.progress * 100)}%</span>
+              <button type="button" className="btn sm ghost" onClick={() => getHubTTSBridge()?.cancelDownload()}>Cancel</button>
+            </div>
+          ) : (
+            <button type="button" className="btn sm primary" onClick={() => getHubTTSBridge()?.download()}>
+              Download ({hubTTS.sizeLabel})
+            </button>
+          )}
+        </SettingRow>
+      )}
+      {(hubTTS.supported || ttsStatus.available) && (
+        <SettingRow title="Speak replies with" help="Automatic uses Pocket Hub’s on-device Neural Engine model when downloaded, else your server’s PocketTTS.">
+          <select className="voice-select" aria-label="Speak replies with" value={prefs.ttsEngine} onChange={e => update({ ttsEngine: e.target.value as WebTTSEngine })}>
+            <option value="auto">Automatic ({hubTTS.ready ? 'On-device PocketTTS' : ttsStatus.available ? 'PocketTTS server' : 'Browser'})</option>
+            {hubTTS.ready && <option value="hub-local">On-device PocketTTS (Pocket Hub)</option>}
+            {ttsStatus.available && <option value="server-tts">PocketTTS Neural (server)</option>}
+            <option value="browser">Browser voice</option>
+          </select>
+        </SettingRow>
+      )}
+      {activeEngine !== 'browser' && pocketVoices.length > 0 ? (
+        <SettingRow title="Voice" help="Built-in Kyutai PocketTTS voices.">
+          <select className="voice-select" aria-label="Voice" value={pocketVoices.includes(prefs.pocketVoice) ? prefs.pocketVoice : pocketVoices[0]} onChange={e => update({ pocketVoice: e.target.value })}>
+            {pocketVoices.map(v => <option key={v} value={v}>{v.charAt(0).toUpperCase() + v.slice(1)}</option>)}
+          </select>
+        </SettingRow>
+      ) : voices.length > 0 ? (
         <SettingRow title="Voice" help="Browser and OS voices available on this device.">
           <select className="voice-select" aria-label="Voice" value={prefs.voiceURI} onChange={e => update({ voiceURI: e.target.value })}>
             <option value="">Automatic (best available)</option>
             {voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}
           </select>
         </SettingRow>
-      )}
+      ) : null}
+      <SettingRow title="Voice speed" help="Slow down or speed up spoken replies (0.75× to 1.5×).">
+        <div className="voice-settings-speed">
+          <input type="range" min={0.75} max={1.5} step={0.05} value={prefs.rate} aria-label="Voice speed"
+            onChange={e => update({ rate: clampVoiceRate(parseFloat(e.target.value)) })} />
+          <span className="voice-rate-val tnum">{formatVoiceRate(prefs.rate)}</span>
+          <button type="button" className="btn sm ghost" onClick={() => speakVoiceTest(prefs, ttsStatus.available, hubTTS.ready)}>
+            <Icon name="volume" size={14} />Test
+          </button>
+        </div>
+      </SettingRow>
       <SettingRow title="Short spoken replies" help="Asks the agent to answer in 1–2 plain spoken sentences without markdown.">
         <Switch label="Short spoken replies" checked={prefs.shortReplies} onChange={shortReplies => update({ shortReplies })} />
       </SettingRow>
