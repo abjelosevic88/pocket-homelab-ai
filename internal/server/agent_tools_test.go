@@ -56,12 +56,21 @@ func (c agentToolClient) call(name string, args any, failOK ...bool) map[string]
 // endpoint (no app connection: the agent tools come anyway).
 func agentParent(t *testing.T, s *Server, u *store.User, root, mode string) (*store.Thread, *run, *startingSession, agentToolClient) {
 	t.Helper()
+	return agentParentFor(t, s, u, root, mode, "claude")
+}
+
+func agentParentFor(t *testing.T, s *Server, u *store.User, root, mode, provider string) (*store.Thread, *run, *startingSession, agentToolClient) {
+	t.Helper()
 	th := thread(t, s, u.ID, root)
+	th.Provider = provider
+	if err := s.store.SetThreadProvider(context.Background(), th.ID, provider); err != nil {
+		t.Fatal(err)
+	}
 	th.Mode = mode
 	if err := s.store.UpdateThread(context.Background(), th); err != nil {
 		t.Fatal(err)
 	}
-	r := &run{threadID: th.ID, userID: u.ID, provider: "claude", lastUsed: time.Now(), pending: map[string]bool{}, live: map[string]*agent.Item{}, dirty: map[string]bool{}, cancel: func() {}}
+	r := &run{threadID: th.ID, userID: u.ID, provider: provider, lastUsed: time.Now(), pending: map[string]bool{}, live: map[string]*agent.Item{}, dirty: map[string]bool{}, cancel: func() {}}
 	sess := &startingSession{sink: &runSink{rt: s.rt, r: r}, sent: make(chan agent.Input, 8)}
 	r.sess = sess
 	s.rt.mu.Lock()
@@ -76,6 +85,9 @@ func agentParent(t *testing.T, s *Server, u *store.User, root, mode string) (*st
 	}
 	if !strings.Contains(opts.SystemPrompt, "pocket_agent_start") || !strings.Contains(opts.SystemPrompt, "enable the Ask connection") {
 		t.Fatalf("instructions: %q", opts.SystemPrompt)
+	}
+	if strings.Contains(opts.SystemPrompt, sendFileTool.Name) != offersFileTool(th) {
+		t.Fatalf("wrong file instructions for %s", provider)
 	}
 	raw, _ := os.ReadFile(opts.MCPConfig)
 	var conf struct {

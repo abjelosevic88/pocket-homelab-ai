@@ -1,12 +1,14 @@
 // A thread's items, in order: what you said, what the agent said and did.
 import { useApp } from '../lib/app-context'
-import { memo, useRef, useState } from 'react'
+import { memo, useContext, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fmtBytes, fmtCost, fmtDuration, fmtTokens } from '../lib/format'
 import { V1 } from '../lib/api'
 import type { Item, ItemImage, SentFile, Todo, ToolInfo, TurnInfo } from '../lib/types'
 import { Icon } from './icons'
-import { Markdown } from './Markdown'
+import { FileLinkContext, Markdown } from './Markdown'
+import { linkedFiles } from '../lib/filelinks'
+import { baseOf, fileKind, rawURL } from '../lib/files'
 import { RequestSummary } from './RequestCard'
 import { ToolRow } from './ToolRow'
 import { ToolActivity } from './ToolActivity'
@@ -77,7 +79,7 @@ function logImages(threadId: string | undefined, key: string, n: number): ItemIm
   }) as ItemImage)
 }
 
-// Files the agent sent (Claude Code's SendUserFile), as cards like in the
+// Files the agent sent, as cards like in the
 // Claude apps. Pocket AI keeps a copy of each and serves it: pictures show
 // right away, pages/PDFs/text open in a viewer, the rest downloads.
 function sentURL(threadId: string, key: string, n: number, download = false) {
@@ -85,37 +87,51 @@ function sentURL(threadId: string, key: string, n: number, download = false) {
 }
 const fileExt = (name: string) => { const m = name.match(/\.([A-Za-z0-9]{1,5})$/); return m ? m[1].toUpperCase() : 'FILE' }
 const isImage = (f: SentFile) => f.image || (f.mime || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|avif)$/i.test(f.name)
-type View = 'page' | 'pdf' | 'text' | 'audio' | 'video' | ''
+type View = 'image' | 'page' | 'pdf' | 'text' | 'audio' | 'video' | ''
 function viewOf(f: SentFile): View {
   const m = f.mime || '', n = f.name.toLowerCase()
   if (m === 'text/html' || /\.(html?|svg)$/.test(n) || m === 'image/svg+xml') return 'page'
   if (m === 'application/pdf' || n.endsWith('.pdf')) return 'pdf'
-  if (m.startsWith('audio/')) return 'audio'
-  if (m.startsWith('video/')) return 'video'
-  if (m.startsWith('text/') || m === 'application/json' || /\.(md|txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|conf|xml|go|py|js|mjs|ts|tsx|jsx|css|sh|sql|rs|rb|java|kt|swift|c|h|cpp|cs|php|lua|nix|diff|patch)$/.test(n)) return 'text'
+  if (isImage(f)) return 'image'
+  if (m.startsWith('audio/') || fileKind(n) === 'audio') return 'audio'
+  if (m.startsWith('video/') || fileKind(n) === 'video') return 'video'
+  if (m.startsWith('text/') || m === 'application/json' || /\.(md|markdown|txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|conf|xml|go|py|js|mjs|ts|tsx|jsx|css|sh|sql|rs|rb|java|kt|swift|c|h|cpp|cs|php|lua|nix|diff|patch)$/.test(n)) return 'text'
   return ''
 }
 
 function SentFiles({ tool, itemKey, threadId }: { tool: ToolInfo; itemKey: string; threadId?: string }) {
-  const [open, setOpen] = useState<number | null>(null)
-  const files = tool.files || []
   const caption = typeof (tool.input as { caption?: unknown } | null)?.caption === 'string' ? tool.title : ''
   if (tool.status === 'error' || tool.status === 'denied' || !threadId) {
     return <ToolRow tool={tool} />
   }
-  const attach = tool.display === 'attach'
-  const pics = attach ? [] : files.map((f, n) => ({ f, n })).filter(x => isImage(x.f))
-  const cards = files.map((f, n) => ({ f, n })).filter(x => !pics.includes(x))
+  return <FileCards files={tool.files || []} itemKey={itemKey} threadId={threadId} caption={caption} attach={tool.display === 'attach'} busy={tool.status === 'running'} />
+}
+
+// Earlier chats have links only. Resolve those under the viewer's own Files
+// permissions on click. Never prefetch paths from assistant prose.
+const LinkedFiles = memo(function LinkedFiles({ text, threadId, itemKey, sent }: { text: string; threadId: string; itemKey: string; sent?: string[] }) {
+  const place = useContext(FileLinkContext)
+  const paths = useMemo(() => place?.showFileCards ? linkedFiles(text, place.cwd) : [], [text, place])
+  const files = paths.filter(p => !sent?.includes(p)).map(path => ({ name: baseOf(path), path }))
+  if (!files.length || !place) return null
+  return <FileCards files={files} itemKey={itemKey} threadId={threadId} linkedHost={place.host} />
+})
+
+function FileCards({ files, itemKey, threadId, caption, attach, busy, linkedHost }: { files: SentFile[]; itemKey: string; threadId: string; caption?: string; attach?: boolean; busy?: boolean; linkedHost?: number }) {
+  const [open, setOpen] = useState<number | null>(null)
+  const url = (n: number, download = false) => linkedHost === undefined ? sentURL(threadId, itemKey, n, download)
+    : rawURL(linkedHost, files[n].path, download) + (download ? '' : '&preview=1')
+  const pics = attach || linkedHost !== undefined ? [] : files.map((f, n) => ({ f, n })).filter(x => isImage(x.f))
   const shown = open === null ? null : files[open]
   return (
-    <div className="sent-files" id={`item-${itemKey}`}>
+    <div className="sent-files" id={linkedHost === undefined ? `item-${itemKey}` : undefined}>
       {caption && <div className="sent-caption">{caption}</div>}
-      {tool.status === 'running' && <div className="sent-card busy"><span className="sent-ext">{files[0] ? fileExt(files[0].name) : 'FILE'}</span><span className="sent-name ellipsis">{files.map(f => f.name).join(', ') || 'File'}</span><span className="muted small">sending…</span></div>}
-      {tool.status === 'done' && pics.length > 0 && <Images images={pics.map(({ f, n }) => ({ id: `${itemKey}-${n}`, name: f.name, url: sentURL(threadId, itemKey, n) }) as ItemImage)} />}
-      {tool.status === 'done' && cards.map(({ f, n }) => {
+      {busy && <div className="sent-card busy"><span className="sent-ext">{files[0] ? fileExt(files[0].name) : 'FILE'}</span><span className="sent-name ellipsis">{files.map(f => f.name).join(', ') || 'File'}</span><span className="muted small">sending…</span></div>}
+      {!busy && pics.length > 0 && <Images images={pics.map(({ f, n }) => ({ id: `${itemKey}-${n}`, name: f.name, url: url(n) }) as ItemImage)} />}
+      {!busy && files.map((f, n) => {
         // Text files open right here, to read and copy, and still download.
-        if (viewOf(f) === 'text') return <SentText key={n} f={f} url={sentURL(threadId, itemKey, n)} download={sentURL(threadId, itemKey, n, true)} threadId={threadId} />
-        const view = attach ? '' : viewOf(f)
+        if (viewOf(f) === 'text') return <SentText key={n} f={f} url={url(n)} download={url(n, true)} threadId={threadId} />
+        const view = attach || (linkedHost === undefined && isImage(f)) ? '' : viewOf(f)
         const body = <>
           <span className="sent-ext">{fileExt(f.name)}</span>
           <span className="sent-name ellipsis" title={f.path}>{f.name}</span>
@@ -124,16 +140,16 @@ function SentFiles({ tool, itemKey, threadId }: { tool: ToolInfo; itemKey: strin
         </>
         return view
           ? <button key={n} type="button" className="sent-card" onClick={() => setOpen(n)} aria-label={`Open ${f.name}`}>{body}</button>
-          : <a key={n} className="sent-card" href={sentURL(threadId, itemKey, n, true)} download={f.name} aria-label={`Download ${f.name}`}>{body}</a>
+          : <a key={n} className="sent-card" href={url(n, true)} download={f.name} aria-label={`Download ${f.name}`}>{body}</a>
       })}
       {shown && open !== null && (
         <Modal size="xl" className="sent-view" onClose={() => setOpen(null)} title={<span className="sent-view-head">
           <span className="sent-ext">{fileExt(shown.name)}</span><span className="ellipsis">{shown.name}</span>
           <span className="grow" />
-          <a className="btn ghost icon-only sm" href={sentURL(threadId, itemKey, open)} target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"><Icon name="external" size={15} /></a>
-          <a className="btn ghost icon-only sm" href={sentURL(threadId, itemKey, open, true)} download={shown.name} title="Download" aria-label="Download"><Icon name="download" size={15} /></a>
+          <a className="btn ghost icon-only sm" href={url(open)} target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"><Icon name="external" size={15} /></a>
+          <a className="btn ghost icon-only sm" href={url(open, true)} download={shown.name} title="Download" aria-label="Download"><Icon name="download" size={15} /></a>
         </span>}>
-          <SentView f={shown} url={sentURL(threadId, itemKey, open)} />
+          <SentView f={shown} url={url(open)} />
         </Modal>
       )}
     </div>
@@ -189,6 +205,7 @@ function SentText({ f, url, download, threadId }: { f: SentFile; url: string; do
 
 function SentView({ f, url }: { f: SentFile; url: string }) {
   switch (viewOf(f)) {
+    case 'image': return <img className="sent-media" src={url} alt={f.name} />
     case 'audio': return <audio className="sent-media" src={url} controls autoPlay />
     case 'video': return <video className="sent-media" src={url} controls playsInline />
     // The server fences pages off too (CSP sandbox): no cookies, no API.
@@ -350,11 +367,11 @@ function TurnFoot({ t, onFork, onRewindHere, rewindDisabled, text, panel, onLook
   )
 }
 
-export function Timeline({ items, showThinking, streamingKey, onFork, onLookup, threadId, onResend, onDropUnsent, onEdit, onRewind, rewindDisabled, owner, onMoveFolder, panelFrom }: { items: Item[]; showThinking: boolean; streamingKey?: string; onFork?: (after: string) => void;
+export function Timeline({ items, showThinking, streamingKey, onFork, onLookup, threadId, claudeLog, onResend, onDropUnsent, onEdit, onRewind, rewindDisabled, owner, onMoveFolder, panelFrom }: { items: Item[]; showThinking: boolean; streamingKey?: string; onFork?: (after: string) => void;
   /** a reply's footer offers Look up: its text */
   onLookup?: (text: string) => void;
   /** replies can be sent to a panel of models: the conversation, what to call it, and a reply's text for the turn it ended */
-  panelFrom?: { threadId: string; name: string; material: (turnKey: string) => string }; threadId?: string; onResend?: (it: Item) => void; onDropUnsent?: (it: Item) => void; onEdit?: (it: Item) => void; onRewind?: (it: Item, keepText?: boolean) => void; rewindDisabled?: boolean; owner?: Owner; onMoveFolder?: () => void }) {
+  panelFrom?: { threadId: string; name: string; material: (turnKey: string) => string }; threadId?: string; claudeLog?: boolean; onResend?: (it: Item) => void; onDropUnsent?: (it: Item) => void; onEdit?: (it: Item) => void; onRewind?: (it: Item, keepText?: boolean) => void; rewindDisabled?: boolean; owner?: Owner; onMoveFolder?: () => void }) {
   // Items there when the thread opened render still; anything that arrives
   // while you watch slides in.
   const initial = useRef<Set<string> | null>(null)
@@ -368,7 +385,12 @@ export function Timeline({ items, showThinking, streamingKey, onFork, onLookup, 
   // previous footer, whole.
   const said = new Map<string, string>()
   let parts: string[] = []
+  const sentByReply = new Map<string, string[]>()
+  let sent: string[] | undefined
   for (const it of shown) {
+    if (it.kind === 'turn' || (it.kind === 'user' && !it.queued)) sent = undefined
+    if (it.tool?.kind === 'file' && it.tool.status === 'done') sent = [...(sent || []), ...(it.tool.files || []).map(f => f.path)]
+    if (it.kind === 'assistant' && sent) sentByReply.set(it.key, sent)
     if (it.kind === 'assistant' && it.text?.trim()) parts.push(it.text.trim())
     if (it.kind === 'turn') { said.set(it.key, parts.join('\n\n')); parts = [] }
   }
@@ -387,7 +409,8 @@ export function Timeline({ items, showThinking, streamingKey, onFork, onLookup, 
         <div key={entry.key} className={`tl-item ${initial.current!.has(it.key) ? '' : 'appear'} ${it.key === streamingKey ? 'streaming' : ''}`}>
           {entry.type === 'tools' ? <ToolActivity items={entry.items} /> : it.kind === 'turn' && it.turn ? <TurnFoot t={it.turn} text={said.get(it.key)} onLookup={onLookup && said.get(it.key) ? () => onLookup(said.get(it.key)!) : undefined} onFork={onFork ? () => onFork(it.key) : undefined} panel={panelFrom && said.get(it.key) ? { name: panelFrom.name, threadId: panelFrom.threadId, material: () => panelFrom.material(it.key) } : undefined}
               onRewindHere={onRewind && nextUser.has(it.key) ? () => onRewind(nextUser.get(it.key)!, false) : undefined} rewindDisabled={rewindDisabled} />
-            : <ItemView item={it} showThinking={showThinking} threadId={threadId} ownerId={owner?.id} ownerName={owner?.name} onMoveFolder={onMoveFolder} />}
+            : <ItemView item={it} showThinking={showThinking} threadId={claudeLog || it.tool?.kind === 'file' ? threadId : undefined} ownerId={owner?.id} ownerName={owner?.name} onMoveFolder={onMoveFolder} />}
+          {threadId && it.kind === 'assistant' && it.key !== streamingKey && it.text && <LinkedFiles text={it.text} threadId={threadId} itemKey={it.key} sent={sentByReply.get(it.key)} />}
           {it.kind === 'user' && !it.queued && !it.unsent && (onEdit || onRewind) && <div className="message-actions">
             {onEdit && <button type="button" className="btn ghost icon-only xs" disabled={rewindDisabled} onClick={() => onEdit(it)} title={rewindDisabled ? 'Stop the agent and clear its queue before editing' : 'Edit message'} aria-label="Edit message"><Icon name="edit" size={14} /></button>}
             {onRewind && <button type="button" className="btn ghost icon-only xs" disabled={rewindDisabled} onClick={() => onRewind(it)} title={rewindDisabled ? 'Stop the agent and clear its queue before rewinding' : 'Rewind here (removes this message and everything after it)'} aria-label="Rewind here"><Icon name="undo" size={14} /></button>}

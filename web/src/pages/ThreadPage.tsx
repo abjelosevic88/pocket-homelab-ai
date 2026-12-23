@@ -187,7 +187,8 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   // a Projects conversation whose workspace isn't the one open in Projects
   const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id, t?.source, t?.source_ref]))
   // Paths the agent writes open in the file viewer on the machine it runs on.
-  const filePlace = useMemo(() => t ? { host: t.host_id || 0, cwd: t.cwd || '' } : null, [t?.host_id, t?.cwd])
+  const showFileCards = !!t && accessOf(t, user) === 'owner' && (t.provider === 'codex' || t.provider === 'antigravity') && t.source !== 'ask' && t.source !== 'panel'
+  const filePlace = useMemo(() => t ? { host: t.host_id || 0, cwd: t.cwd || '', showFileCards } : null, [t?.host_id, t?.cwd, showFileCards])
   const paused = projectsPaused(t || undefined)
 
   const load = useCallback(async () => {
@@ -690,7 +691,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
               {t.source === 'rewind' && <div className="notice info"><Icon name="undo" size={14} /><span>Continued from an earlier message. <button type="button" className="link-btn" onClick={() => navigate(`/t/${t.source_ref}`)}>Open original conversation</button>. Files and app changes already made are unchanged.</span></div>}
               {t.source === 'import' && items.length > 0 && <div className="notice info"><Icon name="history" size={14} /><span>Imported from the server’s {providerName(t.provider)} history — sending a message continues that session.</span></div>}
               <FileLinkContext.Provider value={filePlace}>
-              <Timeline key={id} threadId={t.provider === 'claude' ? id : undefined} items={visible} onResend={canSend ? resend : undefined} onDropUnsent={canSend ? dropUnsent : undefined} showThinking={!!settings?.show_thinking} streamingKey={streamingKey}
+              <Timeline key={id} threadId={id} claudeLog={t.provider === 'claude'} items={visible} onResend={canSend ? resend : undefined} onDropUnsent={canSend ? dropUnsent : undefined} showThinking={!!settings?.show_thinking} streamingKey={streamingKey}
                 onFork={owner && t.source !== 'ask' && t.provider_session_id && canRun ? forkNewTab : undefined}
                 onLookup={sideOK ? text => side.showTerms(lookupTerms(text)) : undefined}
                 panelFrom={owner && canRun && t.source !== 'ask' && t.source !== 'panel' ? { threadId: t.id, name: threadTitle(t), material: key => reviewMaterial(items || [], key, 'The answer in the conversation') } : undefined}

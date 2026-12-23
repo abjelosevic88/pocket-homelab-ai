@@ -89,3 +89,84 @@ func TestSentTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestCodingAgentAttachments(t *testing.T) {
+	for _, provider := range []string{"codex", "antigravity"} {
+		t.Run(provider, func(t *testing.T) {
+			s, h, root := testServer(t)
+			alice, u := person(t, s, h, "alice@example.test", "admin", true)
+			bob, _ := person(t, s, h, "bob@example.test", "member", true)
+			dir := filepath.Join(root, "work")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			th, _, _, tools := agentParentFor(t, s, u, dir, "default", provider)
+			list, _ := json.Marshal(tools.rpc("tools/list", map[string]any{}))
+			if !strings.Contains(string(list), sendFileTool.Name) {
+				t.Fatal("file tool not advertised")
+			}
+			page := filepath.Join(dir, "report 1.html")
+			if err := os.WriteFile(page, []byte("<h1>Done</h1>"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(root, filepath.Join(dir, "outside")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "private.txt"), []byte("private"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(root, "private.txt"), filepath.Join(dir, "link")); err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []string{"", "missing", "../private.txt", "outside/private.txt", "link", dir} {
+				if got := tools.call(sendFileTool.Name, map[string]string{"path": bad}, true); got["error"] == nil {
+					t.Fatalf("unexpected attachment %q: %v", bad, got)
+				}
+			}
+			name := filepath.Base(page)
+			path := page
+			if provider == "codex" {
+				path = name
+			}
+			if got := tools.call(sendFileTool.Name, map[string]string{"path": path, "caption": "Results"}); got["attached"] != name {
+				t.Fatalf("result %v", got)
+			}
+			if err := os.Remove(page); err != nil {
+				t.Fatal(err)
+			}
+			items, err := s.store.ListItems(context.Background(), th.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cards int
+			for _, item := range items {
+				var it agent.Item
+				if json.Unmarshal(item.Data, &it) != nil || it.Tool == nil || it.Tool.Kind != "file" {
+					continue
+				}
+				cards++
+				if it.Tool.Status != "done" || it.Tool.Title != "Results" || len(it.Tool.Files) != 1 || it.Tool.Files[0].Size != 13 || it.Tool.Files[0].Name != name {
+					t.Fatalf("card %+v", it.Tool)
+				}
+				url := "/api/v1/threads/" + th.ID + "/sent-file?key=" + it.Key + "&n=0"
+				for _, suffix := range []string{"", "&download=1"} {
+					code, b := alice.call("GET", url+suffix, nil)
+					if code != 200 || string(b) != "<h1>Done</h1>" {
+						t.Fatalf("file %d %s", code, b)
+					}
+					bob.want("GET", url+suffix, nil, 404, nil)
+				}
+			}
+			if cards != 1 {
+				t.Fatalf("got %d cards", cards)
+			}
+			for _, source := range []string{"ask", "panel"} {
+				other := *th
+				other.Source = source
+				if offersFileTool(&other) {
+					t.Fatalf("file tool allowed in %s", source)
+				}
+			}
+		})
+	}
+}

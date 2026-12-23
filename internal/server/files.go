@@ -285,6 +285,15 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	}
 	want := r.URL.Query().Get("path")
 	download := r.URL.Query().Get("download") == "1"
+	headers := func(name string, head []byte) {
+		ctype := contentType(name, head)
+		rawHeaders(w, name, ctype, download)
+		// Older conversation links can preview HTML under the same strict
+		// sandbox as other raw files. The Files editor still gets source.
+		if !download && r.URL.Query().Get("preview") == "1" && strings.HasPrefix(ctype, "text/html") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+	}
 	if p.h != nil {
 		data, err := s.readRemoteFile(r.Context(), p.h, want)
 		if err != nil {
@@ -292,7 +301,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name := path.Base(want)
-		rawHeaders(w, name, contentType(name, data[:min(512, len(data))]), download)
+		headers(name, data[:min(512, len(data))])
 		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(string(data)))
 		return
 	}
@@ -315,7 +324,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
 	_, _ = f.Seek(0, io.SeekStart)
-	rawHeaders(w, fi.Name(), contentType(fi.Name(), head[:n]), download)
+	headers(fi.Name(), head[:n])
 	http.ServeContent(w, r, "", fi.ModTime(), f) // ranges: video can seek
 }
 

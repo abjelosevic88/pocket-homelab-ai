@@ -121,10 +121,14 @@ func withAgentTools(result any, t *store.Thread) any {
 	}
 	m, ok := result.(map[string]any)
 	if !ok {
-		return map[string]any{"tools": agentTools()}
+		m = map[string]any{}
 	}
 	list, _ := m["tools"].([]askTool)
-	m["tools"] = append(append([]askTool{}, list...), agentTools()...)
+	list = append(append([]askTool{}, list...), agentTools()...)
+	if offersFileTool(t) {
+		list = append(list, sendFileTool)
+	}
+	m["tools"] = list
 	return m
 }
 
@@ -343,6 +347,9 @@ func (s *Server) callAgentTool(ctx, session context.Context, t *store.Thread, si
 	}
 	if strings.HasPrefix(name, "pocket_panel_") {
 		return s.callPanelTool(ctx, session, owner, t, sink, name, raw)
+	}
+	if name == sendFileTool.Name && offersFileTool(t) {
+		return s.sendWorkspaceFile(ctx, t, sink, raw)
 	}
 	switch name {
 	case "pocket_agent_options":

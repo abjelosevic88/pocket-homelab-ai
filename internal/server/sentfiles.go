@@ -18,17 +18,78 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/agent"
 	"github.com/abjelosevic88/pocket-homelab-ai/internal/store"
 )
 
-// Files the agent sent the person (Claude Code's SendUserFile). The CLI only
+// Files the agent sent the person (Claude Code's SendUserFile or Pocket's file tool). The CLI only
 // hands over the path; Pocket AI copies the file as soon as it is sent (the
 // agent may change or delete it later, a worktree may be cleaned up) and
 // serves the copy: DATA_DIR/sent/<thread>/<item>-<n>.
 
 // sentMax: bigger files are not copied (the card says so).
 const sentMax = 100 << 20
+
+func offersFileTool(t *store.Thread) bool {
+	return agentToolsOn(t) && (t.Provider == "codex" || t.Provider == "antigravity")
+}
+
+var sendFileTool = askTool{
+	Name:        "pocket_agent_send_file",
+	Description: "Attach a finished file to this conversation for inline preview and download. Use once per file you deliver, up to 100 MiB. The saved copy is visible to everyone who can view the conversation.",
+	InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"File inside the conversation folder, relative or absolute."},"caption":{"type":"string","description":"Optional short description."}},"required":["path"],"additionalProperties":false}`),
+}
+
+// Save before replying to the CLI. It can remove the original immediately.
+// Only the running conversation supplies the user, machine and working folder.
+func (s *Server) sendWorkspaceFile(ctx context.Context, t *store.Thread, sink *runSink, raw json.RawMessage) json.RawMessage {
+	var in struct{ Path, Caption string }
+	if json.Unmarshal(raw, &in) != nil || in.Path == "" || strings.ContainsRune(in.Path, 0) || !filepath.IsAbs(t.Cwd) {
+		return toolFailure("Choose a file in the conversation folder")
+	}
+	if s.rt.turnSender(t) != t.UserID {
+		return toolFailure("Only the conversation owner can send files from this folder")
+	}
+	path := filepath.Clean(in.Path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(t.Cwd, path)
+	}
+	rel, err := filepath.Rel(t.Cwd, path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." || (t.HostID == 0 && !s.ownFolder(ctx, t.UserID, path)) {
+		return toolFailure("Save the file inside the conversation folder before sending it")
+	}
+	key := "sent-" + uuid.NewString()
+	f := agent.SentFile{Name: filepath.Base(path), Path: path}
+	p := s.sentPath(t.ID, key, 0)
+	size, err := s.copySent(ctx, t, p, path, true)
+	if err != nil {
+		return toolFailure("Could not attach " + f.Name + ": " + err.Error())
+	}
+	if !sink.beginEvent() {
+		_ = os.Remove(p)
+		return toolFailure("Could not keep the attachment")
+	}
+	defer sink.r.eventMu.Unlock()
+	if s.rt.get(t.ID) != sink.r || ctx.Err() != nil {
+		_ = os.Remove(p)
+		return toolFailure("This session has ended")
+	}
+	f.Size = size
+	f.Mime, _ = sentType(f)
+	f.Image = strings.HasPrefix(f.Mime, "image/")
+	tool := &agent.Tool{Kind: "file", Name: "SendUserFile", Title: f.Name, Files: []agent.SentFile{f}, Status: "done"}
+	if caption := oneLine(in.Caption, 300); caption != "" {
+		tool.Title = caption
+		tool.Input, _ = json.Marshal(map[string]string{"caption": caption})
+	}
+	if s.rt.saveItem(t.ID, agent.Item{Key: key, Kind: "tool", Tool: tool}) == nil {
+		_ = os.Remove(p)
+		return toolFailure("Could not save the attachment")
+	}
+	return toolResult(map[string]any{"attached": f.Name, "size": f.Size}, false)
+}
 
 // sentRead prints a file as base64 (one way for this server, a person's
 // jail and a machine over ssh). $1 path, $2 the most bytes.
@@ -101,23 +162,34 @@ func (s *Server) sentCopy(ctx context.Context, t *store.Thread, key string, n in
 	if _, err := os.Stat(p); err == nil {
 		return p, nil
 	}
-	data, err := s.readSent(ctx, t, f.Path)
+	// Pocket's own file tool always takes a snapshot before publishing.
+	// A missing snapshot must never be replaced by a later file at that path.
+	if strings.HasPrefix(key, "sent-") {
+		return "", errSentGone
+	}
+	_, err := s.copySent(ctx, t, p, f.Path, false)
+	return p, err
+}
+
+func (s *Server) copySent(ctx context.Context, t *store.Thread, p, path string, workspaceOnly bool) (int64, error) {
+	data, err := s.readSent(ctx, t, path, workspaceOnly)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return "", err
+		return 0, err
 	}
 	tmp := p + ".tmp"
+	defer os.Remove(tmp)
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return "", err
+		return 0, err
 	}
-	return p, os.Rename(tmp, p)
+	return int64(len(data)), os.Rename(tmp, p)
 }
 
 // readSent reads a file where the thread's agent runs: on this server (in
 // its person's jail when they have one) or on its machine over ssh.
-func (s *Server) readSent(ctx context.Context, t *store.Thread, path string) ([]byte, error) {
+func (s *Server) readSent(ctx context.Context, t *store.Thread, path string, workspaceOnly bool) ([]byte, error) {
 	if path == "" {
 		return nil, errSentGone
 	}
@@ -127,7 +199,20 @@ func (s *Server) readSent(ctx context.Context, t *store.Thread, path string) ([]
 		}
 		path = filepath.Join(t.Cwd, path)
 	}
-	max := strconv.Itoa(sentMax)
+	script := sentRead
+	args := []string{path, strconv.Itoa(sentMax)}
+	if workspaceOnly {
+		// Resolve the parent on the agent's machine, inside its jail if any.
+		// Stay in that directory for the read and refuse a linked leaf.
+		script = `cd -P "$3" || exit 3
+root=$(pwd -P) || exit 3
+cd -P "${1%/*}/" || exit 3
+case "$(pwd -P)/" in "${root%/}/"*) ;; *) echo "outside the conversation folder" >&2; exit 3;; esac
+set -- "./${1##*/}" "$2"
+[ ! -L "$1" ] || { echo "send the file itself, not a symbolic link" >&2; exit 3; }
+` + sentRead
+		args = append(args, t.Cwd)
+	}
 	var out, errOut string
 	var err error
 	h, herr := s.host(ctx, t.HostID)
@@ -135,13 +220,16 @@ func (s *Server) readSent(ctx context.Context, t *store.Thread, path string) ([]
 		return nil, herr
 	}
 	if h != nil {
-		out, errOut, err = remoteOf(h).Run(agent.Repeatable(ctx), 3*time.Minute, sentRead, path, max)
+		if !s.mayUseHost(ctx, t.UserID, h) {
+			return nil, errSentGone
+		}
+		out, errOut, err = remoteOf(h).Run(agent.Repeatable(ctx), 3*time.Minute, script, args...)
 	} else {
 		dir := ""
 		if s.jailed(ctx, t.UserID) {
 			dir = s.personHome(t.UserID)
 		}
-		cmd, cerr := agent.LocalCmd(ctx, dir, nil, "sh", "-c", sentRead, "sh", path, max)
+		cmd, cerr := agent.LocalCmd(ctx, dir, nil, "sh", append([]string{"-c", script, "sh"}, args...)...)
 		if cerr != nil {
 			return nil, cerr
 		}

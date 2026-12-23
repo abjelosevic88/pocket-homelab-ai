@@ -4,10 +4,10 @@
 // conversation's folder, "…:12" or "#L12" after it) and an absolute path
 // written as inline code (`/tmp/report.zip`). Left alone, a link to /home/…
 // opened Pocket AI's own address /home/… — a blank page.
-// No imports: tests/filelinks.test.ts runs it under plain node.
+import { marked } from 'marked'
 
 /** Where paths in a message are: the machine (0 = this server) and the folder relative paths start from. */
-export interface FileLinkPlace { host: number; cwd: string }
+export interface FileLinkPlace { host: number; cwd: string; showFileCards?: boolean }
 
 // First path segments that are Pocket AI's own pages or API, never a file.
 const APP = new Set(['t', 'f', 'files', 'term', 'terminal', 'recipes', 'schedules', 'history', 'shared', 'today', 'briefing',
@@ -41,7 +41,7 @@ function looksAbsolute(p: string): boolean {
 
 /** The local path a Markdown link points at, or '' when it is a web link (or a Pocket AI page). */
 export function linkPath(href: string, cwd: string): string {
-  const h = href.trim()
+  const h = href.trim().replace(/^sandbox:(?=\/[^/])/i, '')
   if (!h || h.startsWith('#') || h.startsWith('?')) return ''
   if (/^file:\/\//i.test(h)) {
     const p = clean(h.replace(/^file:\/\/(localhost)?/i, ''))
@@ -62,4 +62,24 @@ export function codePath(text: string): string {
   const p = clean(t)
   if (p.includes(':') || !looksAbsolute(p)) return ''
   return p.startsWith('~') ? p : normalize(p)
+}
+
+// Older agent replies can link the original instead of sending a snapshot.
+// Keep ordinary source references, web links and examples in code blocks alone.
+const deliverable = /\.(?:pdf|html?|svg|md|markdown|txt|csv|tsv|json|xml|logs?|png|jpe?g|webp|gif|avif|mp[34]|wav|ogg|webm|mov|m4[av]|zip|tgz|gz|tar|7z|docx?|xlsx?|pptx?|od[stp]|rtf|patch|diff)$/i
+
+export function linkedFiles(text: string, cwd: string): string[] {
+  if (!/[\[`]/.test(text)) return []
+  const paths = new Set<string>()
+  try {
+    marked.walkTokens(marked.lexer(text), token => {
+      const link = token.type === 'link' || token.type === 'image'
+      if (!link && token.type !== 'codespan') return
+      const raw = link ? token.href : token.text
+      if (!raw || lineSuffix.test(raw) || raw.includes('?') || raw.includes('#')) return
+      const p = link ? linkPath(raw, cwd) : codePath(raw)
+      if (deliverable.test(p) && !/[\x00-\x1f]/.test(p)) paths.add(p)
+    })
+  } catch { return [] }
+  return [...paths]
 }

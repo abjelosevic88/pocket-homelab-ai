@@ -18,6 +18,7 @@ try {
   try {
    const login = await c.request.post(base + '/api/v1/auth/login', { data: { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD } }); assert(login.ok(), 'Test account login failed')
    await c.addInitScript(({theme,width}) => {
+    if (window !== window.top) return // The attachment viewer runs in an isolated frame.
     localStorage.setItem('pai-theme', theme)
     const v = new EventTarget(); Object.assign(v, { height: 844, width, offsetTop: 0, offsetLeft: 0, scale: 1 })
     Object.defineProperty(window, 'visualViewport', { value: v })
@@ -43,6 +44,13 @@ try {
     if (p === '/api/v1/app-calls/fixture-action') return json(calls[0])
     if (p.startsWith('/api/v1/memory')) { if (method === 'POST') memories.push({ ...route.request().postDataJSON(), id: 1 }); if (method === 'DELETE') memories = []; if (method === 'PUT') memories = [route.request().postDataJSON()]; return json(method === 'GET' ? memories : memories[0] || {}) }
     if (p.startsWith('/api/v1/workflows')) { if (method === 'POST') workflows.push({ ...route.request().postDataJSON(), id: 1 }); return json(method === 'GET' ? workflows : workflows[0] || {}) }
+    if (p === '/api/v1/threads/delivery') return json({ thread: { id: 'delivery', provider: theme === 'light' ? 'codex' : 'antigravity', source: 'web', title: 'Files', cwd: '/app', status: 'idle' }, items: [
+     { key: 'sent-1', kind: 'tool', tool: { name: 'SendUserFile', kind: 'file', status: 'done', files: [{ name: 'report.html', path: '/app/report.html' }] } },
+     { key: 'answer', kind: 'assistant', text: '[Report](report.html) and [Notes](file:///app/notes.md)' },
+    ] })
+    if (p === '/api/v1/threads/delivery/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' })
+    if (p === '/api/v1/threads/delivery/sent-file') return route.fulfill({ contentType: 'text/html', headers: url.searchParams.get('download') === '1' ? { 'Content-Disposition': 'attachment; filename=report.html' } : {}, body: '<h1>Report preview</h1>' })
+    if (p === '/api/v1/files/raw' && url.searchParams.get('path') === '/app/notes.md') return route.fulfill({ contentType: 'text/plain', body: '# File contents' })
     if (p === '/api/v1/threads/fixture') return json({ thread: { id: 'fixture', provider: 'claude', title: 'Fixture app question', source: 'ask', status: 'waiting', cwd: '/app', no_memory: false }, items: [
      { key: 'u', kind: 'user', text: 'Compare these records', files: [{ id: 'doc', name: 'invoice.csv', url: '/api/v1/uploads/doc' }] },
      { key: 'a', kind: 'assistant', text: '| Category | Amount |\n|---|---:|\n| Groceries | 123.45 EUR |\n\n[Open source](https://notes.example/note/1)\n\n<script>window.badMarkdown=true</script>' },
@@ -130,6 +138,19 @@ try {
    await p.goto(base + '/t/fixture'); await p.locator('.batch-review').waitFor(); assert.equal(await p.locator('.md table').count(), 1); assert.equal(await p.evaluate(() => !!window.badMarkdown), false); assert.equal(await p.locator('a.file-chip').count(), 1)
    if(env.AI_TEST_DEBUG) { console.log(await p.evaluate(() => Object.fromEntries(['.app','.thread-page','.thread-bottom','.req-dock','.batch-review','.batch-review summary','.composer'].map(s => { const e=document.querySelector(s), r=e?.getBoundingClientRect();return [s,r?{top:r.top,bottom:r.bottom,scroll:e.scrollHeight,client:e.clientHeight}:null] })))); await p.screenshot({path:'/tmp/pocket-batch-debug.png'}) }
    await p.locator('.batch-review > summary').click(); await p.locator('.batch-review input[type=checkbox]').first().check(); await p.getByRole('button', { name: 'Allow 1 selected' }).click(); await p.waitForTimeout(150); assert.deepEqual(pending, ['ask-1']); await overflow()
+   await p.goto(base + '/t/delivery')
+   await p.getByRole('button', { name: 'Show notes.md' }).click()
+   await p.locator('.sent-text-body h1').filter({ hasText: 'File contents' }).waitFor()
+   assert.match(await p.getByLabel('Download notes.md').getAttribute('href'), /download=1/)
+   await p.getByRole('button', { name: 'Open report.html' }).click()
+   await p.frameLocator('.sent-frame').getByText('Report preview').waitFor()
+   const download = p.locator('.sent-view a[download]')
+   assert.match(await download.getAttribute('href'), /sent-file[?]key=sent-1&n=0&download=1/)
+   const [saved] = await Promise.all([p.waitForEvent('download'), download.click()])
+   assert.equal(saved.suggestedFilename(), 'report.html')
+   // Chromium handles the download outside the mocked route. The server
+   // suite verifies the saved bytes after removal of the original file.
+   await overflow()
    assert.deepEqual(errors, []); summary.push({ width, theme, checks: 'home, searchable dropdowns, keyboard, briefing expansion/search/summary, unavailable sources, memory, workflow, actions, markdown, attachment, selected approval, overflow' })
   } finally { await c.close() }
  }

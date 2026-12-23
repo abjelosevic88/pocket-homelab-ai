@@ -402,6 +402,9 @@ func (s *Server) preparePocketTools(ctx context.Context, t *store.Thread, sink *
 		if apps {
 			o.SystemPrompt += "\n\n" + guidance
 		}
+		if offersFileTool(t) {
+			o.SystemPrompt += "\n\nWhen delivering a file to the person, use pocket_agent_send_file once per finished file in the conversation folder. It shows a preview and download card. Do not repeat the file link in your reply. Leave ordinary source references as links."
+		}
 		o.SystemPrompt += appsNote + linkNote + "\n\n" + agentToolsInstructions
 		return nil
 	}
