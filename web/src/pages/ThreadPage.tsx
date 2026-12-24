@@ -171,18 +171,22 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
 
   // the list's copy is fresher while the detail loads
   const listCopy = threads?.find(t => t.id === id) || null
-  const t = thread || listCopy
+  const t = (thread?.id === id ? thread : null) || listCopy
   const threadRef = useRef<Thread | null>(null) // for what runs later (timers): the conversation shown now
   threadRef.current = t || null
-  // skip remembering as an archived tab when the user is archiving it right now (which closes the tab)
+  // skip remembering as an archived tab when the thread was open as active
+  // (archiving closes the tab instead of turning it into an archived tab)
   const archivingRef = useRef(false)
-  // a panel's participant or an archived chat is not in the active list: its tab gets its name & state from here
+  const openedActiveRef = useRef('')
+  if (t && t.id === id && !t.archived) openedActiveRef.current = id
+  // a panel's participant or an already-archived chat you opened is not in the active list: its tab gets its name & state from here
   useEffect(() => {
-    if (!t) return
-    if (t.source === 'panel') rememberTab(t.id, { title: t.title, provider: t.provider })
-    else if (t.archived) { if (!archivingRef.current) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true }) }
-    else if (listCopy) forgetTabInfo(t.id)
-  }, [t?.id, t?.source, t?.title, t?.preview, t?.provider, t?.archived, listCopy]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!t || t.id !== id) return
+    if (t.source === 'panel' && !t.archived) rememberTab(t.id, { title: t.title, provider: t.provider })
+    else if (t.archived) {
+      if (!archivingRef.current && openedActiveRef.current !== id) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true })
+    } else if (listCopy) forgetTabInfo(t.id)
+  }, [id, t?.id, t?.source, t?.title, t?.preview, t?.provider, t?.archived, listCopy]) // eslint-disable-line react-hooks/exhaustive-deps
   const hostName = useHostName(t?.host_id)
   // a Projects conversation whose workspace isn't the one open in Projects
   const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id, t?.source, t?.source_ref]))
@@ -223,6 +227,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
 
   useEffect(() => {
     archivingRef.current = false
+    if (openedActiveRef.current !== id) openedActiveRef.current = ''
     setThread(null); setThreadPRs([]); setItems(null); setEarlier(0); setMissing(false); setEditingTitle(false); atBottomRef.current = true; setAtBottom(true); setNewBelow(false)
     loadedRef.current = null // the last conversation's messages aren't this one's
     load()
@@ -281,13 +286,24 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       },
       history_reset: d => { setItems(d as Item[]); setEarlier(0); atBottomRef.current = true; setAtBottom(true); setNewBelow(false) },
       item_removed: d => { const { key } = d as { key: string }; setItems(list => list ? list.filter(x => x.key !== key) : list) },
-      thread: d => { const th = d as Thread; if (th?.id === id) { setThread(th); upsertThread(th) } },
+      thread: d => {
+        const th = d as Thread
+        if (th?.id !== id) return
+        if (th.archived && openedActiveRef.current === id && !embedded && tabBarOn()) {
+          forgetTabInfo(id)
+          dropThread(id)
+          if (!archivingRef.current && (window.location.pathname === `/t/${id}` || window.location.pathname.startsWith(`/t/${id}/`))) navigate(pathAfterDelete(id))
+          return
+        }
+        setThread(th)
+        upsertThread(th)
+      },
       revoked: () => { setMissing(true); dropThread(id) }, // no longer shared with you
       heartbeats: () => setHbRev(n => n + 1),
       ping: () => {},
     }, { onOpen: () => { setStreamDown(false); if (!first) load(); first = false }, onDown: () => setStreamDown(true) })
     return close
-  }, [id, load, upsertThread, dropThread, refreshPRs])
+  }, [id, embedded, load, navigate, upsertThread, dropThread, refreshPRs])
 
   // mark read while looking at it
   useEffect(() => {
@@ -573,7 +589,12 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       const want = !t.archived
       if (want) archivingRef.current = true
       const th = await patch({ archived: want })
-      if (th?.archived) { forgetTabInfo(id); dropThread(id); if (!embedded && tabBarOn()) navigate(pathAfterDelete(id)); toast('Archived') }
+      if (th?.archived) {
+        forgetTabInfo(id)
+        dropThread(id)
+        if (!embedded && tabBarOn() && (window.location.pathname === `/t/${id}` || window.location.pathname.startsWith(`/t/${id}/`))) navigate(pathAfterDelete(id))
+        toast('Archived')
+      }
       else { archivingRef.current = false; if (th) toast('Moved out of archive') }
     } },
     settings?.delete_no_confirm

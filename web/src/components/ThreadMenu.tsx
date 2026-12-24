@@ -32,7 +32,8 @@ export function useThreadMenu() {
   const [renaming, setRenaming] = useState<Thread | null>(null)
   const [sharing, setSharing] = useState<Thread | null>(null)
   const [deleting, setDeleting] = useState<Thread | null>(null)
-  const isOpen = (t: Thread) => loc.pathname.startsWith(`/t/${t.id}`)
+  const isOpen = (t: Thread) => loc.pathname === `/t/${t.id}` || loc.pathname.startsWith(`/t/${t.id}/`)
+  const isOpenNow = (id: string) => window.location.pathname === `/t/${id}` || window.location.pathname.startsWith(`/t/${id}/`)
 
   const patch = async (t: Thread, p: Patch) => {
     try {
@@ -42,7 +43,7 @@ export function useThreadMenu() {
       if (th.archived && (!isOpen(t) || tabBarOn())) {
         forgetTabInfo(t.id)
         dropThread(t.id)
-        if (isOpen(t)) navigate(pathAfterDelete(t.id))
+        if (isOpenNow(t.id)) navigate(pathAfterDelete(t.id))
       } else upsertThread(th)
       return th
     } catch (e) { toast(errMsg(e), 'err') }
@@ -53,7 +54,7 @@ export function useThreadMenu() {
       await api.del(`${V1}/threads/${t.id}`)
       forgetTabInfo(t.id)
       dropThread(t.id)
-      if (isOpen(t)) navigate(pathAfterDelete(t.id))
+      if (isOpenNow(t.id)) navigate(pathAfterDelete(t.id))
       toast('Thread deleted')
     } catch (e) { toast(errMsg(e), 'err') }
   }

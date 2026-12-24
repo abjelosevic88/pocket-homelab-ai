@@ -18,6 +18,7 @@ import { idsOf, isTermTab, TERM_TAB, tabPath, useMachineItems, useTerminals } fr
 import { baseOf, fileIcon, fileTab, isFileTab, parseFileTab } from '../lib/files'
 import { RunDots } from './RunningList'
 import { forgetTabInfo, isPanelTab, KIND_ICON, panelTab, tabInfoStore } from '../lib/panels'
+import { goneTabIds } from '../lib/tabPrune'
 
 const KEY = 'pai-tabs'
 const load = (key = KEY): string[] => { try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : [] } catch { return [] } }
@@ -363,8 +364,19 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
   // panels, their participants, and opened archived chats (not in the active list): what their tabs show
   const extra = useSyncExternalStore(tabInfoStore.subscribe, tabInfoStore.get)
   // tabs of threads that are gone (deleted or archived) drop out — except the
-  // one on screen and archived chats explicitly opened (tracked in `extra`)
-  const gone = tabs.filter(id => id !== active && !isFileTab(id) && (extra[id] ? !!extra[id].gone : isPanelTab(id) ? false : isTermTab(id) ? term.list !== null && !termGroup(id) : !!threads && !byId.has(id)))
+  // one currently on screen (e.g. an archived chat you opened from Archive)
+  const gone = goneTabIds({
+    tabs,
+    active,
+    extra,
+    threadsLoaded: !!threads,
+    hasThread: id => byId.has(id),
+    isFileTab,
+    isPanelTab,
+    isTermTab,
+    termsLoaded: term.list !== null,
+    hasTermGroup: id => !!termGroup(id),
+  })
   const shown = tabs.filter(id => !gone.includes(id))
   useEffect(() => { if (gone.length) close(gone, false) }, [gone.join()]) // eslint-disable-line react-hooks/exhaustive-deps
   const scroller = useRef<HTMLDivElement>(null)

@@ -148,7 +148,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
     window.addEventListener('focus', checkAsk)
     return () => { clearInterval(t); window.removeEventListener('focus', checkAsk) }
   }, [connected, checkAsk])
-  const askApps = async (text: string, uploadIds: string[], openVoice = false) => {
+  const askApps = async (text: string, uploadIds: string[], _sendNow?: boolean, openVoice = false) => {
     try { const t = await api.post<Thread>(`${V1}/ask/threads`, { text, model: askModel, no_memory: noMemory, upload_ids: uploadIds, account_id: askAccount ?? undefined }); upsertThread(t); navigate(`/t/${t.id}`, openVoice ? { state: { startVoice: true } } : undefined); return true }
     catch (e) { toast(errMsg(e), 'err'); return false }
   }
@@ -272,7 +272,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
     toast('Send a first message — then /mcp shows that conversation’s MCP servers')
     return true
   }
-  const send = async (text: string, uploadIds: string[], openVoice = false) => {
+  const send = async (text: string, uploadIds: string[], _sendNow?: boolean, openVoice = false) => {
     if (!choice) return false
     if (wtSpec && repo === null && wtSpec.mode !== 'existing' && !(embedded && draft)) { toast('Still checking the folder for the worktree — try again in a second', 'err'); return false }
     const ws = workspaces.find(w => w.path === choice.cwd)
@@ -423,7 +423,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
       {voiceOpen && (
         <VoiceMode
           title={mode === 'apps' ? 'Ask my apps' : (choice ? `New ${shortProviderName(choice.provider)} chat` : 'New voice chat')}
-          onSend={text => mode === 'apps' ? askApps(text, [], true) : send(text, [], true)}
+          onSend={text => mode === 'apps' ? askApps(text, [], true, true) : send(text, [], true, true)}
           onClose={() => setVoiceOpen(false)}
         />
       )}

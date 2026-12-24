@@ -1,4 +1,4 @@
-import { forgetTabInfo, hasTabInfo, panelTabEvent, rememberTab } from './panels'
+import { forgetTabInfo, panelTabEvent, rememberTab, tabInfoStore } from './panels'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, V1 } from './api'
 import { threadTitle } from './format'
@@ -206,7 +206,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const upsertThread = useCallback((t: Thread) => {
     if (t.archived) {
-      if (hasTabInfo(t.id)) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true })
+      if (tabInfoStore.get()[t.id]?.archived) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true })
+      else forgetTabInfo(t.id)
     } else if (t.source !== 'panel') {
       forgetTabInfo(t.id)
     }
