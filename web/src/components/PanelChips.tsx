@@ -35,7 +35,7 @@ export function PhaseChip({ t }: { t: Thread }) {
 /** "Part of a panel" in the header of a participant's conversation. */
 export function PanelParentChip({ t }: { t: Thread }) {
   const navigate = useNavigate()
-  if (t.source !== 'panel' || !t.source_ref) return null
+  if ((t.source !== 'panel' && t.source !== 'panel-chat') || !t.source_ref) return null
   return (
     <button type="button" className="agent-parent-chip" onClick={() => navigate(`/panels/${t.source_ref}`)} title="This conversation is one participant of a panel — open the panel">
       <Icon name="panel" size={12} /><span className="ellipsis">Part of a panel</span>

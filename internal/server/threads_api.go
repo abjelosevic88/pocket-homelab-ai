@@ -764,6 +764,9 @@ func (s *Server) handlePatchThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Pinned != nil {
 		t.Pinned = *in.Pinned
+		if t.Pinned {
+			s.promotePanelThread(r.Context(), t)
+		}
 	}
 	if in.Archived != nil {
 		if *in.Archived && in.IfIdle && (t.Pinned || t.Status == "running" || t.Status == "waiting" || s.rt.isBusy(t.ID) || s.store.ThreadHasScheduledWork(r.Context(), t.ID)) {
@@ -895,6 +898,19 @@ func (s *Server) deleteThread(ctx context.Context, t *store.Thread) error {
 	return nil
 }
 
+// promotePanelThread moves a panel participant conversation to "panel-chat"
+// once the person directly continues or favorites it, so it joins the thread
+// list, "Running now", live SSE updates, and tabs while keeping its
+// "Part of a panel" link via source_ref.
+func (s *Server) promotePanelThread(ctx context.Context, t *store.Thread) {
+	if t == nil || t.Source != "panel" {
+		return
+	}
+	if err := s.store.SetThreadSource(ctx, t.ID, "panel-chat"); err == nil {
+		t.Source = "panel-chat"
+	}
+}
+
 func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if !s.requireRun(w, r) {
 		return
@@ -920,6 +936,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "this session is running somewhere else right now (a terminal or another app); reply when it has finished")
 		return
 	}
+	s.promotePanelThread(r.Context(), t)
 	if t.Archived {
 		t.Archived = false
 	}

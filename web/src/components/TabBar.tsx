@@ -504,6 +504,8 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
           const file = isFileTab(id) ? parseFileTab(id) : null
           const pn = !t ? extra[id] : undefined // a panel, a participant, or an opened archived conversation
           const archived = !!pn?.archived
+          const pnRun = pn && !archived ? running.find(x => x.thread_id === id) : undefined
+          const pnStatus = pnRun ? pnRun.status : pn?.status
           return (
             <div key={id} role="tab" aria-selected={on} tabIndex={0} draggable
               className={`tab ${on ? 'on' : ''} ${archived ? 'archived' : ''} ${drag === id ? 'dragging' : ''} ${t?.unread && !on ? 'unread' : ''} ${r.group ? `grouped tg-${r.group.color}` : ''} ${t?.pinned ? 'fav' : ''} ${colors[id] ? `tc tc-${colors[id]}` : ''}`}
@@ -525,7 +527,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
                 move(drag, id)
               }}>
               {archived ? <span className="tab-ico archived" aria-label="Archived"><Icon name="archive" size={13} /></span>
-              : pn ? <span className={`tab-ico ${pn.provider || 'term'}`}>{pn.status === 'running' ? <span className="tab-busy" role="img" aria-label="Running" /> : <Icon name={pn.provider ? providerIcon(pn.provider) : KIND_ICON[pn.kind || ''] || 'panel'} size={13} />}</span>
+              : pn ? <span className={`tab-ico ${pn.provider || 'term'}`}>{pnStatus === 'running' || pnStatus === 'waiting' ? <span className={`tab-busy ${pnStatus === 'waiting' ? 'waiting' : ''}`} role="img" aria-label={pnStatus === 'waiting' ? 'Waiting for you' : 'Running'} /> : <Icon name={pn.provider ? providerIcon(pn.provider) : KIND_ICON[pn.kind || ''] || 'panel'} size={13} />}</span>
               : file ? <span className="tab-ico term"><Icon name={fileIcon(file.path)} size={13} /></span> : isTermTab(id) ? <span className="tab-ico term">
                 {tBusy ? <span className="tab-term-busy" role="img" aria-label="Running a command"><RunDots size={11} /></span> : <Icon name="terminal" size={13} />}
               </span> : <span className={`tab-ico ${t?.provider || ''}`}>

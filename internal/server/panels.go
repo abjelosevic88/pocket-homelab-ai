@@ -1341,8 +1341,8 @@ func (s *Server) deletePanel(ctx context.Context, p *store.Panel) error {
 		}
 		if th, err := s.store.GetThreadAny(ctx, st.ThreadID); err == nil && th.UserID == p.UserID && th.Source == "panel" && th.WorktreeID == 0 {
 			_ = s.deleteThread(ctx, th)
-		} else if err == nil && th.UserID == p.UserID && th.Source == "panel" {
-			// one with a worktree stays, its work is there: an ordinary conversation from now on
+		} else if err == nil && th.UserID == p.UserID && (th.Source == "panel" || th.Source == "panel-chat") {
+			// one with a worktree or continued directly stays: an ordinary conversation from now on
 			_, _ = s.store.DB.ExecContext(ctx, `UPDATE threads SET source = 'web', source_ref = '' WHERE id = ?`, th.ID)
 			th.Source, th.SourceRef = "web", ""
 			s.rt.publishThread(th)

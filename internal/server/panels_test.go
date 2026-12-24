@@ -758,3 +758,127 @@ func TestPanelScopedLimits(t *testing.T) {
 		t.Fatalf("panel status %q err %q", p.Status, p.Error)
 	}
 }
+
+// Continuing a panel participant conversation (or starring it) promotes it from
+// hidden "panel" to "panel-chat": it joins the thread list and "Running now",
+// keeps its panel reference, and survives deleting the panel.
+func TestContinuedPanelThreadPromotesToListAndRunning(t *testing.T) {
+	fastPanels(t)
+	s, h, root := testServer(t)
+	c, _ := person(t, s, h, "panel-chat@example.test", "admin", true)
+	fakeClaude(t, s, root)
+	if err := os.WriteFile(s.cfg.ClaudeBin, []byte(panelClaude), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	var started struct {
+		ID string `json:"id"`
+	}
+	c.want("POST", "/api/v1/panels", map[string]any{
+		"kind": "ask", "question": "Quick check", "depth": "quick", "cwd": root,
+		"seats": []map[string]any{
+			{"provider": "claude", "model": "default"},
+			{"provider": "claude", "model": "default"},
+			{"provider": "claude", "model": "default"},
+		},
+	}, 201, &started)
+	p := panelDone(t, s, started.ID)
+	if p.Status != "done" {
+		t.Fatalf("panel status %q err %q", p.Status, p.Error)
+	}
+
+	ctx := context.Background()
+	seats, err := s.store.PanelSeats(ctx, p.ID)
+	if err != nil || len(seats) != 3 {
+		t.Fatalf("seats %+v %v", seats, err)
+	}
+	repliedID, starredID, untouchedID := seats[0].ThreadID, seats[1].ThreadID, seats[2].ThreadID
+
+	// Initially none of the seats appear in the regular thread list.
+	var list []struct {
+		ID        string `json:"id"`
+		Source    string `json:"source"`
+		SourceRef string `json:"source_ref"`
+	}
+	c.want("GET", "/api/v1/threads", nil, 200, &list)
+	if len(list) != 0 {
+		t.Fatalf("expected 0 threads before continuing, got %+v", list)
+	}
+
+	// Send a direct follow-up to seat 0: promotes to "panel-chat" while keeping source_ref.
+	var sent struct {
+		Thread struct {
+			ID        string `json:"id"`
+			Source    string `json:"source"`
+			SourceRef string `json:"source_ref"`
+		} `json:"thread"`
+	}
+	c.want("POST", "/api/v1/threads/"+repliedID+"/messages", map[string]any{"text": "follow up from user"}, 200, &sent)
+	if sent.Thread.Source != "panel-chat" || sent.Thread.SourceRef != p.ID {
+		t.Fatalf("sent thread = %+v, want source=panel-chat source_ref=%s", sent.Thread, p.ID)
+	}
+
+	// Wait for the fake turn to finish, then verify a running panel-chat thread appears in /api/v1/running.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		cur, err := s.store.GetThreadAny(ctx, repliedID)
+		if err == nil && cur.Status == "idle" && !s.rt.isBusy(repliedID) {
+			break
+		}
+	}
+	th, err := s.store.GetThreadAny(ctx, repliedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th.Status = "running"
+	if err := s.store.UpdateThread(ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	var running []struct {
+		ThreadID string `json:"thread_id"`
+		Status   string `json:"status"`
+	}
+	c.want("GET", "/api/v1/running", nil, 200, &running)
+	foundRunning := false
+	for _, r := range running {
+		if r.ThreadID == repliedID && r.Status == "running" {
+			foundRunning = true
+		}
+	}
+	if !foundRunning {
+		t.Fatalf("expected promoted panel-chat thread %s in /running, got %+v", repliedID, running)
+	}
+
+	// Starring seat 1 also promotes it to "panel-chat".
+	var patched struct {
+		Source    string `json:"source"`
+		SourceRef string `json:"source_ref"`
+		Pinned    bool   `json:"pinned"`
+	}
+	c.want("PATCH", "/api/v1/threads/"+starredID, map[string]any{"pinned": true}, 200, &patched)
+	if patched.Source != "panel-chat" || patched.SourceRef != p.ID || !patched.Pinned {
+		t.Fatalf("patched thread = %+v, want source=panel-chat pinned=true", patched)
+	}
+
+	// Both promoted seats now appear in /api/v1/threads; the untouched seat stays hidden.
+	list = nil
+	c.want("GET", "/api/v1/threads", nil, 200, &list)
+	got := map[string]string{}
+	for _, it := range list {
+		got[it.ID] = it.Source
+	}
+	if len(list) != 2 || got[repliedID] != "panel-chat" || got[starredID] != "panel-chat" {
+		t.Fatalf("threads list = %+v, want replied and starred as panel-chat", list)
+	}
+
+	// Deleting the panel deletes the untouched seat, while preserving both promoted seats as plain "web" threads.
+	c.want("DELETE", "/api/v1/panels/"+p.ID, nil, 204, nil)
+	if _, err := s.store.GetThreadAny(ctx, untouchedID); err == nil {
+		t.Fatalf("untouched panel seat %s should have been deleted with the panel", untouchedID)
+	}
+	for _, keepID := range []string{repliedID, starredID} {
+		kept, err := s.store.GetThreadAny(ctx, keepID)
+		if err != nil || kept.Source != "web" || kept.SourceRef != "" {
+			t.Fatalf("continued thread %s after panel delete = %+v %v, want source=web source_ref=''", keepID, kept, err)
+		}
+	}
+}

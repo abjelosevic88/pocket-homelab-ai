@@ -182,11 +182,13 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   // a panel's participant or an already-archived chat you opened is not in the active list: its tab gets its name & state from here
   useEffect(() => {
     if (!t || t.id !== id) return
-    if (t.source === 'panel' && !t.archived) rememberTab(t.id, { title: t.title, provider: t.provider })
-    else if (t.archived) {
+    if (t.source === 'panel' && !t.archived) {
+      const st = t.status === 'waiting' || t.pending > 0 ? 'waiting' : t.status === 'running' ? 'running' : ''
+      rememberTab(t.id, { title: t.title, provider: t.provider, status: st })
+    } else if (t.archived) {
       if (!archivingRef.current && openedActiveRef.current !== id) rememberTab(t.id, { title: threadTitle(t), provider: t.provider, archived: true })
     } else if (listCopy) forgetTabInfo(t.id)
-  }, [id, t?.id, t?.source, t?.title, t?.preview, t?.provider, t?.archived, listCopy]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, t?.id, t?.source, t?.title, t?.preview, t?.provider, t?.status, t?.pending, t?.archived, listCopy]) // eslint-disable-line react-hooks/exhaustive-deps
   const hostName = useHostName(t?.host_id)
   // a Projects conversation whose workspace isn't the one open in Projects
   const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id, t?.source, t?.source_ref]))

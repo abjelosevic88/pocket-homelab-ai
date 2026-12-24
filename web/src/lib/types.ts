@@ -268,7 +268,7 @@ export interface Thread {
   pinned: boolean
   archived: boolean
   unread: boolean
-  source: 'web' | 'recipe' | 'schedule' | 'import' | 'api' | 'ask' | 'fork' | 'rewind' | 'quick-chat' | 'agent' | 'panel'
+  source: 'web' | 'recipe' | 'schedule' | 'import' | 'api' | 'ask' | 'fork' | 'rewind' | 'quick-chat' | 'agent' | 'panel' | 'panel-chat'
   source_ref: string
   preview: string
   usage: Usage

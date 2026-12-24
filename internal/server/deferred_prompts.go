@@ -162,6 +162,10 @@ func (s *Server) handleCreateDeferred(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "save waiting prompt")
 		return
 	}
+	if t.Source == "panel" {
+		s.promotePanelThread(r.Context(), t)
+		s.rt.publishThread(t)
+	}
 	writeJSON(w, 201, map[string]any{"queued": true, "thread": t})
 }
 

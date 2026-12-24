@@ -131,6 +131,13 @@ func (s *Store) SetThreadProvider(ctx context.Context, id, provider string) erro
 	return err
 }
 
+// SetThreadSource updates a thread's source (e.g. promoting a panel
+// participant thread to "panel-chat" once the person continues or stars it).
+func (s *Store) SetThreadSource(ctx context.Context, id, source string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE threads SET source = ? WHERE id = ?`, source, id)
+	return err
+}
+
 // claimSession records that the thread's CLI session is its person's (the
 // first claim wins).
 func (s *Store) claimSession(ctx context.Context, t *Thread) {
