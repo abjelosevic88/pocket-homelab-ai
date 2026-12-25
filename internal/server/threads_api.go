@@ -188,6 +188,14 @@ func (s *Server) createThread(ctx context.Context, u *store.User, in newThread, 
 	if err != nil {
 		return nil, err
 	}
+	if host != nil && host.IsKVM() {
+		if in.Provider != "claude" {
+			return nil, badRequest(host.Name + " is a KVM bridge and runs VDI Claude only")
+		}
+		if strings.TrimSpace(in.Cwd) == "" {
+			in.Cwd = kvmRootOf(host)
+		}
+	}
 	prov, ok := s.agentProvider(ctx, in.Provider)
 	if host != nil {
 		// models and modes come from the CLI here; whether it runs is the host's business
@@ -213,7 +221,12 @@ func (s *Server) createThread(ctx context.Context, u *store.User, in newThread, 
 	}
 	if host != nil {
 		t.HostID, t.AccountID, in.AccountID = host.ID, 0, nil // the machine's own login
-		if in.HostHome != "" {
+		if host.IsKVM() {
+			// KVM bridges run VDI Claude directly: do not inherit server-side
+			// Claude model IDs (e.g. opus-5-6), speed, or SSH login folders.
+			t.Model = kvmAllowedModel(in.Model)
+			t.HostHome = ""
+		} else if in.HostHome != "" {
 			if !agent.ValidHostHome(in.Provider, host.Info.Home, in.HostHome) {
 				return nil, badRequest(host.Name + ": " + in.HostHome + " is not a " + in.Provider + " login folder there")
 			}
@@ -234,6 +247,9 @@ func (s *Server) createThread(ctx context.Context, u *store.User, in newThread, 
 	t.Speed = def.Speed
 	if in.Speed != nil {
 		t.Speed = *in.Speed
+	}
+	if host != nil && host.IsKVM() {
+		t.Speed = ""
 	}
 	if err := checkSpeed(prov, t.Model, t.Speed); err != nil {
 		if in.Speed != nil && (source == "web" || source == "quick-chat") {

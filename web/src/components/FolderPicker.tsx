@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 import { api, qs, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { baseName, shortPath } from '../lib/format'
-import type { DirListing } from '../lib/types'
+import { type DirListing, formatKvmPath, isKvmHost, kvmHostRoot } from '../lib/types'
 import { folderHistory, rememberFolder, forgetFolder, type FolderHistory } from '../lib/folder-history'
 import { Icon } from './icons'
 import { errMsg, Loading, Modal, Spinner, useToast } from './ui'
@@ -13,19 +13,24 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
   const { workspaces: all, hosts } = useApp()
   const { toast } = useToast()
   const workspaces = host ? [] : all // folders on this server
-  const where = host ? hosts.find(h => h.id === host)?.name : ''
-  const [path, setPath] = useState(value || '')
+  const hostObj = host ? hosts.find(h => h.id === host) : undefined
+  const where = hostObj?.name || ''
+  const isKvm = isKvmHost(hostObj)
+  const kvmRoot = (kvmHostRoot(hostObj) || '').replace(/\/$/, '')
+  const showPath = (p?: string) => isKvm ? formatKvmPath(p, hostObj) : shortPath(p)
+  const [path, setPath] = useState(value || (isKvm ? kvmRoot : ''))
   const [n, setN] = useState(0) // "Try again"
   const [hidden, setHidden] = useState(false)
   const [list, setList] = useState<DirListing | null>(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
-  const [typed, setTyped] = useState(value || '')
+  const [typed, setTyped] = useState(value || (isKvm ? kvmRoot : ''))
   // another machine: home and the working folders found there (kept while browsing)
   const [places, setPlaces] = useState<string[]>([])
   const [make, setMake] = useState<'' | 'folder' | 'clone'>('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
+  const [syncing, setSyncing] = useState(false)
   const [history, setHistory] = useState<FolderHistory | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -84,10 +89,22 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy('') }
   }
 
+  const syncKvm = async () => {
+    setSyncing(true)
+    try {
+      const r = await api.post<{ ok: boolean; message: string; vdi_root?: string }>(`${V1}/hosts/${host}/kvm/sync-folders`)
+      toast(r.message || 'VDI folders synced', 'ok')
+      setN(x => x + 1)
+    } catch (e) { toast(errMsg(e), 'err') } finally { setSyncing(false) }
+  }
+
+  const effectiveKvmRoot = (kvmRoot || list?.home || '').replace(/\/$/, '')
+  const insideKvmRoot = isKvm && !!effectiveKvmRoot && !!list?.path && (list.path === effectiveKvmRoot || list.path.startsWith(effectiveKvmRoot + '/'))
+  const kvmCrumbs = insideKvmRoot ? list!.path.slice(effectiveKvmRoot.length).split('/').filter(Boolean) : []
   const crumbs = (list?.path || '').split('/').filter(Boolean)
   return (
-    <Modal title={where ? `Working folder on ${where}` : 'Working folder'} onClose={onClose} size="lg" className="folder-modal" footer={<>
-      <span className="muted small grow ellipsis" title={list?.path}>{shortPath(list?.path)}</span>
+    <Modal title={isKvm ? `VDI folders on ${where}` : where ? `Working folder on ${where}` : 'Working folder'} onClose={onClose} size="lg" className="folder-modal" footer={<>
+      <span className="muted small grow ellipsis" title={list?.path}>{showPath(list?.path)}</span>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
       <button type="button" className="btn primary" disabled={!list?.path || !!err || saving || loading} onClick={() => void pick(list!.path)}><span className="hide-narrow">{saving ? 'Saving…' : 'Use this folder'}</span><span className="show-narrow">Use</span></button>
     </>}>
@@ -98,7 +115,7 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
           <div className="remembered-folder-list">
             {history.folders.map(f => <div key={f.path} className="remembered-folder-row">
               <button type="button" className="remembered-folder-pick" disabled={saving} onClick={() => void pick(f.path)} title={f.path}>
-                <Icon name="folder" size={17} /><span><strong>{baseName(f.path) || '/'}</strong><small>{shortPath(f.path)}</small></span>
+                <Icon name="folder" size={17} /><span><strong>{isKvm && f.path.replace(/\/$/, '') === effectiveKvmRoot ? '~ (VDI home)' : (baseName(f.path) || '/')}</strong><small>{showPath(f.path)}</small></span>
                 {f.path === value && <Icon name="check" size={16} />}
               </button>
               <button type="button" className="btn ghost sm" disabled={saving} onClick={() => void forget(f.path)} aria-label={`Forget ${f.path}`} title="Forget shortcut (keeps the folder)"><Icon name="x" size={15} /></button>
@@ -106,12 +123,12 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
           </div>
           <span className="muted xsmall">Synced with your devices. Forgetting a shortcut keeps its folder and chats.</span>
         </section>}
-        <button type="button" className="btn ghost sm" disabled={saving} onClick={() => void pick('')}>Use machine default</button>
+        <button type="button" className="btn ghost sm" disabled={saving} onClick={() => void pick('')}>{isKvm ? 'Use VDI home (~)' : 'Use machine default'}</button>
         {places.length > 1 && (
           <div className="chips">
             {places.map((p, i) => (
               <button key={p} type="button" className={`chip ${p === list?.path ? 'active' : ''}`} title={p} onClick={() => setPath(p)}>
-                <Icon name={i === 0 ? 'home' : 'folder'} size={13} />{i === 0 ? 'Home' : p}
+                <Icon name={i === 0 ? 'home' : 'folder'} size={13} />{i === 0 ? (isKvm ? 'VDI home' : 'Home') : p}
               </button>
             ))}
           </div>
@@ -126,22 +143,38 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
           </div>
         )}
         <form className="row" onSubmit={e => { e.preventDefault(); go() }}>
-          <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="/home/…" spellCheck={false} autoCapitalize="off" aria-label="Folder path — type past the folder to filter it" className="mono" />
+          <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={isKvm ? '~/Projects/… or /home/…/vdi/…' : '/home/…'} spellCheck={false} autoCapitalize="off" aria-label="Folder path — type past the folder to filter it" className="mono" />
           <button type="submit" className="btn">Go</button>
         </form>
         <div className="folder-bar">
           <div className="crumbs grow">
-            <button type="button" className="link-btn" onClick={() => setPath('/')}>/</button>
-            {crumbs.map((c, i) => (
-              <span key={i} className="row" style={{ gap: 2 }}>
-                <button type="button" className="link-btn" onClick={() => setPath('/' + crumbs.slice(0, i + 1).join('/'))}>{c}</button>
-                {i < crumbs.length - 1 && <span className="faint">/</span>}
-              </span>
-            ))}
+            {insideKvmRoot ? <>
+              <button type="button" className="link-btn" onClick={() => setPath(effectiveKvmRoot)}>~</button>
+              {kvmCrumbs.map((c, i) => (
+                <span key={i} className="row" style={{ gap: 2 }}>
+                  <span className="faint">/</span>
+                  <button type="button" className="link-btn" onClick={() => setPath(effectiveKvmRoot + '/' + kvmCrumbs.slice(0, i + 1).join('/'))}>{c}</button>
+                </span>
+              ))}
+            </> : <>
+              <button type="button" className="link-btn" onClick={() => setPath('/')}>/</button>
+              {crumbs.map((c, i) => (
+                <span key={i} className="row" style={{ gap: 2 }}>
+                  <button type="button" className="link-btn" onClick={() => setPath('/' + crumbs.slice(0, i + 1).join('/'))}>{c}</button>
+                  {i < crumbs.length - 1 && <span className="faint">/</span>}
+                </span>
+              ))}
+            </>}
           </div>
           <div className="folder-actions">
+            {isKvm && (
+              <button type="button" className="btn ghost sm" disabled={syncing} onClick={() => void syncKvm()} title="Fetch folders from the VDI over HDMI/USB">
+                {syncing ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
+                {syncing ? 'Syncing…' : 'Sync VDI folders'}
+              </button>
+            )}
             <button type="button" className={`btn ghost sm ${make === 'folder' ? 'active' : ''}`} disabled={!list?.path || !!err} onClick={() => { setMake(make === 'folder' ? '' : 'folder'); setName('') }}><Icon name="plus" size={13} />New folder</button>
-            <button type="button" className={`btn ghost sm ${make === 'clone' ? 'active' : ''}`} disabled={!list?.path || !!err} onClick={() => { setMake(make === 'clone' ? '' : 'clone'); setName('') }}><Icon name="git-branch" size={13} />Clone</button>
+            {!isKvm && <button type="button" className={`btn ghost sm ${make === 'clone' ? 'active' : ''}`} disabled={!list?.path || !!err} onClick={() => { setMake(make === 'clone' ? '' : 'clone'); setName('') }}><Icon name="git-branch" size={13} />Clone</button>}
             <button type="button" className={`btn ghost sm icon-only ${hidden ? 'active' : ''}`} aria-pressed={hidden} title={hidden ? 'Hide hidden folders' : 'Show hidden folders'} aria-label="Show hidden folders" onClick={() => setHidden(h => !h)}><Icon name={hidden ? 'eye' : 'eye-off'} size={13} /></button>
           </div>
         </div>
@@ -157,12 +190,12 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
         {err && <div className="callout danger"><Icon name="alert" size={15} /><span className="grow">{err}</span>
           <button type="button" className="btn sm" disabled={loading} onClick={() => setN(x => x + 1)}>{loading && <Spinner size={12} />}Try again</button></div>}
         {list?.missing && !err && <div className="callout info"><Icon name="info" size={15} />
-          <span className="grow"><code>{shortPath(list.missing)}</code> does not exist {where ? `on ${where}` : 'here'} — showing the nearest folder that does.</span>
+          <span className="grow"><code>{showPath(list.missing)}</code> does not exist {where ? `on ${where}` : 'here'} — showing the nearest folder that does.</span>
           <button type="button" className="btn sm" disabled={!!busy} onClick={() => create()}>{busy === 'missing' && <Spinner size={12} />}Create it</button></div>}
         {!list ? <Loading /> : (
           <div className="dir-list">
-            {list.parent && <button type="button" className="dir-row" onClick={() => setPath(list.parent)}><Icon name="arrow-left" size={15} /><span className="grow">..</span></button>}
-            {dirs.length === 0 && !err && <div className="muted small" style={{ padding: 12 }}>{rest ? `No folder here matches “${rest}”.` : 'No folders inside.'}</div>}
+            {list.parent && (!isKvm || list.path !== effectiveKvmRoot) && <button type="button" className="dir-row" onClick={() => setPath(list.parent)}><Icon name="arrow-left" size={15} /><span className="grow">..</span></button>}
+            {dirs.length === 0 && !err && <div className="muted small" style={{ padding: 12 }}>{rest ? `No folder here matches “${rest}”.` : isKvm ? 'No folders mirrored here yet — click Sync VDI folders above.' : 'No folders inside.'}</div>}
             {dirs.map(d => (
               <button key={d.path} type="button" className="dir-row" onClick={() => setPath(d.path)}>
                 <Icon name="folder" size={15} /><span className="grow ellipsis">{d.name}</span>
@@ -172,7 +205,8 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
             ))}
           </div>
         )}
-        {host ? <p className="muted xsmall" style={{ margin: 0 }}>Any folder the ssh account can open on {where}.</p>
+        {isKvm ? <p className="muted xsmall" style={{ margin: 0 }}>Mirrored VDI folders under <code>{shortPath(effectiveKvmRoot || '~/vdi')}</code> — click <b>Sync VDI folders</b> to pull new folders from the VDI.</p>
+          : host ? <p className="muted xsmall" style={{ margin: 0 }}>Any folder the ssh account can open on {where}.</p>
           : list && list.roots?.length > 0 && <p className="muted xsmall" style={{ margin: 0 }}>Agents may start inside: {list.roots.map(shortPath).join(', ')}</p>}
       </div>
     </Modal>
@@ -181,11 +215,19 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
 
 /** The compact "in ~/Conversations" button that opens the picker. */
 export function FolderButton({ value, host = 0, onChange, className = 'btn ghost sm' }: { value: string; host?: number; onChange: (p: string) => void; className?: string }) {
+  const { hosts } = useApp()
   const [open, setOpen] = useState(false)
+  const hostObj = host ? hosts.find(h => h.id === host) : undefined
+  const isKvm = isKvmHost(hostObj)
+  const kvmRoot = kvmHostRoot(hostObj).replace(/\/$/, '')
+  const label = isKvm
+    ? (!value || (kvmRoot && value.replace(/\/$/, '') === kvmRoot) ? 'VDI ~' : baseName(value))
+    : (value ? baseName(value) : host ? 'Home' : 'Folder')
+  const tip = isKvm ? (formatKvmPath(value, hostObj) || 'VDI home (~)') : (value || 'Working folder')
   return (
     <>
-      <button type="button" className={`${className} folder-btn`} title={value || 'Working folder'} onClick={() => setOpen(true)}>
-        <Icon name="folder" size={14} /><span className="ellipsis">{value ? baseName(value) : host ? 'Home' : 'Folder'}</span>
+      <button type="button" className={`${className} folder-btn`} title={tip} onClick={() => setOpen(true)}>
+        <Icon name="folder" size={14} /><span className="ellipsis">{label}</span>
       </button>
       {open && <FolderPicker value={value} host={host} onPick={onChange} onClose={() => setOpen(false)} />}
     </>

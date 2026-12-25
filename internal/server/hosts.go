@@ -34,6 +34,8 @@ func (s *Server) hostRoutes(r chi.Router) {
 	r.Patch("/hosts/{id}", s.handleUpdateHost)
 	r.Delete("/hosts/{id}", s.handleDeleteHost)
 	r.Post("/hosts/{id}/check", s.handleCheckHost)
+	r.Get("/hosts/{id}/kvm/status", s.handleKVMStatus)
+	r.Post("/hosts/{id}/kvm/sync-folders", s.handleKVMSyncFolders)
 	r.Post("/hosts/{id}/update/{provider}", s.handleCLIUpdate) // id 0 = this server (cli_update.go)
 	r.Get("/cli/latest", s.handleCLILatest)
 	r.Get("/hosts/key", s.handleHostKey)
@@ -155,6 +157,9 @@ type hostIn struct {
 	Name      *string `json:"name"`
 	Target    *string `json:"target"`
 	Port      *int    `json:"port"`
+	Kind      *string `json:"kind"`
+	KVMURL    *string `json:"kvm_url"`
+	KVMRoot   *string `json:"kvm_root"`
 	ClaudeBin *string `json:"claude_bin"`
 	CodexBin  *string `json:"codex_bin"`
 }
@@ -169,11 +174,29 @@ func (in hostIn) apply(h *store.Host) error {
 	if in.Port != nil {
 		h.Port = *in.Port
 	}
+	if in.Kind != nil {
+		h.Kind = strings.ToLower(strings.TrimSpace(*in.Kind))
+	}
+	if in.KVMURL != nil {
+		h.KVMURL = strings.TrimSpace(*in.KVMURL)
+	}
+	if in.KVMRoot != nil {
+		h.KVMRoot = strings.TrimSpace(*in.KVMRoot)
+	}
 	if in.ClaudeBin != nil {
 		h.ClaudeBin = strings.TrimSpace(*in.ClaudeBin)
 	}
 	if in.CodexBin != nil {
 		h.CodexBin = strings.TrimSpace(*in.CodexBin)
+	}
+	if h.Kind != "" && h.Kind != "kvm" {
+		return badRequest("machine type must be ssh (empty) or kvm")
+	}
+	if h.Kind == "" && in.Kind == nil && looksLikeKVM(h) {
+		h.Kind = "kvm"
+	}
+	if h.KVMURL != "" && !strings.HasPrefix(h.KVMURL, "https://") && !strings.HasPrefix(h.KVMURL, "http://") {
+		return badRequest("browser KVM URL must start with https:// or http://")
 	}
 	if h.Target == "" {
 		return badRequest("enter the ssh destination, e.g. me@box or a Host from ~/.ssh/config")
@@ -232,11 +255,14 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.fillHost(r.Context(), h)
 	h.Info = s.checkHost(r.Context(), h)
+	if h.IsKVM() && h.KVMRoot == "" && h.Info.KVM != nil && h.Info.KVM.VDIRoot != "" {
+		h.KVMRoot = h.Info.KVM.VDIRoot
+	}
 	if err := s.store.CreateHost(r.Context(), h); err != nil {
 		s.fail(w, err, "host")
 		return
 	}
-	if h.Info.OK {
+	if h.Info.OK && !h.IsKVM() {
 		s.links.setUpNew(h) // its first check passed: the link is the default for new machines
 	}
 	s.rt.publishHosts()
@@ -258,8 +284,11 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "host")
 		return
 	}
-	if h.Target != before.Target || h.Port != before.Port || h.ClaudeBin != before.ClaudeBin || h.CodexBin != before.CodexBin {
+	if h.Target != before.Target || h.Port != before.Port || h.ClaudeBin != before.ClaudeBin || h.CodexBin != before.CodexBin || h.Kind != before.Kind || h.KVMRoot != before.KVMRoot {
 		h.Info = s.checkHost(r.Context(), h)
+		if h.IsKVM() && h.KVMRoot == "" && h.Info.KVM != nil && h.Info.KVM.VDIRoot != "" {
+			h.KVMRoot = h.Info.KVM.VDIRoot
+		}
 		s.forgetHostLogins(h.ID) // another machine (or CLI) now
 	}
 	forgetHolder(h.ID) // it may point at another machine now
@@ -309,14 +338,20 @@ func (s *Server) handleCheckHost(w http.ResponseWriter, r *http.Request) {
 	// failed check stores an empty Info too, so OS alone would take a
 	// machine that was away last time (with agents on it) for a new one.
 	first := h.Info.CheckedAt == "" && !s.store.HostHasThreads(r.Context(), h.ID)
+	if h.Kind == "" && looksLikeKVM(h) {
+		h.Kind = "kvm"
+	}
 	h.Info = s.checkHost(r.Context(), h)
+	if h.IsKVM() && h.KVMRoot == "" && h.Info.KVM != nil && h.Info.KVM.VDIRoot != "" {
+		h.KVMRoot = h.Info.KVM.VDIRoot
+	}
 	s.dropHostStatus(h.ID) // Accounts asks the machine again too (a CLI may be new there)
 	forgetHolder(h.ID)     // Check: look for it again too
 	if err := s.store.UpdateHost(r.Context(), h); err != nil {
 		s.fail(w, err, "host")
 		return
 	}
-	if first && h.Info.OK {
+	if first && h.Info.OK && !h.IsKVM() {
 		s.links.setUpNew(h) // the link is the default for new machines
 	}
 	s.rt.publishAccounts()
@@ -401,8 +436,11 @@ func (s *Server) personKey(ctx context.Context, u *store.User) (string, error) {
 
 var keyNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// checkHost connects and looks at the CLIs.
+// checkHost connects and looks at the CLIs (or KVM bridge telemetry for KVM hosts).
 func (s *Server) checkHost(ctx context.Context, h *store.Host) store.HostInfo {
+	if h.IsKVM() {
+		return s.checkKVMHost(ctx, h)
+	}
 	info := store.HostInfo{CheckedAt: store.Now(), Versions: map[string]string{}, Missing: map[string]string{}}
 	out, errOut, err := remoteOf(h).Run(agent.StatusScript(ctx), 40*time.Second, hostProbe, hostBin(h, "claude"), hostBin(h, "codex"), hostBin(h, "antigravity"))
 	if err != nil && !strings.Contains(out, "home=") {
@@ -517,6 +555,9 @@ done
 // listRemoteDirs is listDirs for a host. Agents may start in any folder the
 // ssh account can open there: that account's permissions are the boundary.
 func (s *Server) listRemoteDirs(ctx context.Context, h *store.Host, p string, hidden bool) (*dirListing, error) {
+	if h.IsKVM() && strings.TrimSpace(p) == "" {
+		p = kvmRootOf(h)
+	}
 	hiddenArg := "0"
 	if hidden {
 		hiddenArg = "1"
@@ -551,6 +592,16 @@ func (s *Server) listRemoteDirs(ctx context.Context, h *store.Host, p string, hi
 	}
 	sort.Slice(l.Dirs, func(i, j int) bool { return strings.ToLower(l.Dirs[i].Name) < strings.ToLower(l.Dirs[j].Name) })
 	l.Roots = []string{"/"}
+	if h.IsKVM() {
+		vdiRoot := kvmRootOf(h)
+		if strings.HasPrefix(vdiRoot, "~/") && l.Home != "" {
+			vdiRoot = path.Join(l.Home, strings.TrimPrefix(vdiRoot, "~/"))
+		}
+		if vdiRoot != "" {
+			l.Home = vdiRoot
+			l.Places = nil
+		}
+	}
 	if parent := path.Dir(l.Path); parent != l.Path {
 		l.Parent = parent
 	}

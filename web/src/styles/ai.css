@@ -247,6 +247,15 @@
 .agent-chips { display: flex; align-items: center; gap: 0; min-width: 0; }
 .agent-chips .select-trigger { color: var(--muted); font-size: 12.5px; max-width: 220px; }
 .agent-chips .select-trigger:hover { color: var(--text); }
+.kvm-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; margin-left: 4px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.kvm-pill:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+.kvm-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.kvm-pill.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 28%, var(--border)); background: color-mix(in srgb, var(--success) 8%, transparent); }
+.kvm-pill.ok .kvm-pill-dot { background: var(--success); }
+.kvm-pill.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 32%, var(--border)); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.kvm-pill.warn .kvm-pill-dot { background: var(--warning); }
+.kvm-pill.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 32%, var(--border)); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.kvm-pill.err .kvm-pill-dot { background: var(--danger); }
 .folder-btn { max-width: 240px; }
 .folder-btn .ellipsis { min-width: 0; }
 .home-where { display: flex; align-items: center; gap: 6px; min-width: 0; }

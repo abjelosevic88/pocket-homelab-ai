@@ -293,3 +293,14 @@ button.sbset-grip:hover, button.sbset-grip:focus-visible { color: var(--text-2);
   .agent-name .xsmall { display: none; }
 }
 
+/* Settings → Machines: KVM bridge card */
+.kvm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.kvm-stat { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); min-width: 0; }
+.kvm-stat-k { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.kvm-stat-v { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kvm-stat-v.ok .kvm-dot { background: var(--success); }
+.kvm-stat-v.warn .kvm-dot { background: var(--warning); }
+.kvm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+.kvm-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.kvm-screen { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: #0d1016; color: #d8e1ee; font-family: var(--mono); font-size: 11px; line-height: 1.35; max-height: 280px; overflow: auto; white-space: pre; }
+

@@ -4,7 +4,7 @@ import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { planName } from '../lib/format'
 import { providerName } from '../lib/format'
-import { ACP_IDS, type Account, type HostLogin, type Provider, type ProviderId, isAcp } from '../lib/types'
+import { ACP_IDS, type Account, type HostLogin, type KVMStatus, type Provider, type ProviderId, isAcp, isKvmHost } from '../lib/types'
 import { type AgentChoice, defaultsFor, settingsFor } from '../lib/newThreadChoice'
 import { type Option, Select } from './Select'
 import { Segmented } from './ui'
@@ -137,6 +137,49 @@ const ASK_MODELS: Option<string>[] = [
   { value: 'opus', label: 'Opus', description: 'Most capable' },
 ]
 
+/** KVM bridge machines run VDI Claude directly: only VDI-supported aliases apply. */
+const KVM_MODELS: Option<string>[] = [
+  { value: '', label: 'VDI Default', description: 'Uses the default model configured in VDI Claude' },
+  { value: 'opus', label: 'Opus', description: 'Most capable on VDI' },
+  { value: 'sonnet', label: 'Sonnet', description: 'Balanced on VDI' },
+  { value: 'haiku', label: 'Haiku', description: 'Fastest on VDI' },
+]
+
+const KVM_EFFORTS: Option<string>[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'max', label: 'Max' },
+]
+
+const KVM_MODES: Option<string>[] = [
+  { value: 'auto', label: 'Auto', description: 'Run normally on the VDI' },
+  { value: 'plan', label: 'Plan', description: 'Read and plan only before making changes' },
+]
+
+export function normalizeKvmModel(m?: string): string {
+  const v = (m || '').toLowerCase()
+  return v === 'opus' || v === 'sonnet' || v === 'haiku' ? v : ''
+}
+
+const kvmStatusCache = new Map<number, { at: number; p: Promise<KVMStatus | null> }>()
+function useKvmStatus(host: number, enabled: boolean) {
+  const [st, setSt] = useState<KVMStatus | null>(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (!enabled || !host) { setSt(null); return }
+    let c = kvmStatusCache.get(host)
+    if (!c || tick > 0 || Date.now() - c.at > 30e3) {
+      c = { at: Date.now(), p: api.get<KVMStatus>(`${V1}/hosts/${host}/kvm/status`).catch(() => null) }
+      kvmStatusCache.set(host, c)
+    }
+    let live = true
+    c.p.then(r => { if (live) setSt(r) })
+    return () => { live = false }
+  }, [host, enabled, tick])
+  return { status: st, refresh: () => setTick(n => n + 1) }
+}
+
 // A machine's logins (one per login folder there), shared by every picker
 // and asked again after a minute.
 const hostLoginCache = new Map<number, { at: number; list: Promise<HostLogin[]> }>()
@@ -237,11 +280,14 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
   switchProvider?: boolean
 }) {
   const { providers: serverProviders, settings, accounts, hosts } = useApp()
-  const hostHas = (id: ProviderId) => !!hosts.find(h => h.id === host)?.info.versions?.[id]
-  const pid = (value.provider || settings?.default_provider || 'claude') as ProviderId
+  const hostObj = host ? hosts.find(h => h.id === host) : undefined
+  const isKvm = isKvmHost(hostObj)
+  const hostHas = (id: ProviderId) => !!hostObj?.info.versions?.[id]
+  const pid = (isKvm ? 'claude' : (value.provider || settings?.default_provider || 'claude')) as ProviderId
   // on a machine, an ACP agent's models and modes are the ones it has there
-  const onHost = allowDefault || noAccount || ask ? 0 : host
+  const onHost = allowDefault || noAccount || ask || isKvm ? 0 : host
   const hostAcp = useHostAcpModels(onHost, ACP_IDS.filter(hostHas), id => id === pid ? value.host_home || '' : '')
+  const kvmLive = useKvmStatus(host, isKvm && compact && !ask)
   const providers = useMemo(() => serverProviders.map(x => {
     const m = hostAcp[x.id]
     return m ? { ...x, models: m.models, default_model: m.default_model, efforts: m.efforts || [], default_effort: m.default_effort || '', modes: m.modes.length ? m.modes : x.modes, default_mode: m.default_mode || x.default_mode } : x
@@ -260,10 +306,10 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
     onChange(patch)
   }
   const accts = allowDefault || noAccount || host ? [] : accountOptions(accounts, pid, value.account_id || 0)
-  const machineLogins = machineLoginOptions(useHostLogins(allowDefault || noAccount ? 0 : host, accounts), pid, value.host_home || '')
-  const both = switchProvider && !ask && !allowDefault
+  const machineLogins = isKvm ? [] : machineLoginOptions(useHostLogins(allowDefault || noAccount ? 0 : host, accounts), pid, value.host_home || '')
+  const both = switchProvider && !ask && !allowDefault && !isKvm
   const effectiveModel = value.model || def?.model || ''
-  const models = ask ? (pid === 'claude' ? ASK_MODELS : modelOptions(p, false)) : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault, def ? defNote(modelName(p, def.model)) : undefined)
+  const models = isKvm ? KVM_MODELS : ask ? (pid === 'claude' ? ASK_MODELS : modelOptions(p, false)) : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault, def ? defNote(modelName(p, def.model)) : undefined)
   const pickModel = (v: string) => {
     if (!both) return update({ model: v })
     const at = v.indexOf(':')
@@ -272,29 +318,35 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
     // another CLI: its own defaults, then the model picked
     onChange({ provider: np, ...defaultsFor(providers.find(x => x.id === np), settings), ...(model ? { model } : {}) })
   }
-  const efforts = effortOptions(p, allowDefault ? effectiveModel : value.model, allowDefault, def ? defNote(effortLabel(def.effort)) : undefined)
+  const efforts = isKvm ? KVM_EFFORTS : effortOptions(p, allowDefault ? effectiveModel : value.model, allowDefault, def ? defNote(effortLabel(def.effort)) : undefined)
   // a machine's ACP agent left on its own default: show which model that is there
-  const shownModel = value.model || (hostAcp[pid] ? hostAcp[pid]!.default_model : '')
-  const shownEffort = value.effort || (isAcp(pid) ? p?.default_effort || '' : '')
-  const modes = ask ? [] : modeOptions(p, allowDefault, def ? defNote(modeName(p, def.mode)) : undefined)
+  const shownModel = isKvm ? normalizeKvmModel(value.model) : (value.model || (hostAcp[pid] ? hostAcp[pid]!.default_model : ''))
+  const shownEffort = value.effort || (isKvm ? 'high' : (isAcp(pid) ? p?.default_effort || '' : ''))
+  const shownMode = isKvm ? (value.mode === 'plan' ? 'plan' : 'auto') : value.mode
+  const modes = ask ? [] : isKvm ? KVM_MODES : modeOptions(p, allowDefault, def ? defNote(modeName(p, def.mode)) : undefined)
   const defSpeedName = def ? (p?.speeds?.find(s => s.id === (def.speed || ''))?.name || 'Standard') : ''
-  const speeds = ask ? [] : speedOptions(p, allowDefault ? effectiveModel : value.model, allowDefault, def ? defNote(defSpeedName) : undefined)
+  const speeds = ask || isKvm ? [] : speedOptions(p, allowDefault ? effectiveModel : value.model, allowDefault, def ? defNote(defSpeedName) : undefined)
   const size = compact ? 'sm' : ''
   // in a form each dropdown gets its name above it; chips carry an icon instead
   const named = (caption: string, picker: ReactNode) => compact ? picker : <div className="stack tight"><span className="muted xsmall">{caption}</span>{picker}</div>
   const cls = compact ? 'inline ghost' : ''
+  const kvmState = kvmLive.status
+    ? { ok: kvmLive.status.ready, bad: !kvmLive.status.ok, label: kvmLive.status.ready ? 'VDI ready' : (kvmLive.status.status || 'VDI busy'), title: kvmLive.status.error || (kvmLive.status.ready ? 'KVM capture free and USB keyboard ready — click to refresh' : `${kvmLive.status.status} — click to refresh`) }
+    : hostObj?.info.kvm
+      ? { ok: hostObj.info.ok && hostObj.info.kvm.terminal_running && !hostObj.info.kvm.capture_busy && hostObj.info.kvm.hid_ready, bad: !hostObj.info.ok, label: !hostObj.info.ok ? 'VDI offline' : hostObj.info.kvm.capture_busy ? 'Browser KVM open' : !hostObj.info.kvm.terminal_running ? 'Daemon off' : 'VDI ready', title: 'Click to refresh live KVM status' }
+      : null
   const pickers = (
     <>
       {accts.length > 0 && named('Account', <Select size={size} className={cls} label="Account" value={value.account_id || 0} options={accts} onChange={v => onChange({ account_id: v })} width={compact ? 280 : 'trigger'}
         renderValue={o => <span className="ellipsis">{compact && <Icon name="user" size={12} className="inline-ico" />}{o?.label ?? 'Account'}</span>} />)}
       {machineLogins.length > 1 && named('Login', <Select size={size} className={cls} label="Login on that machine" value={value.host_home || ''} options={machineLogins} onChange={v => onChange({ host_home: v })} width={compact ? 320 : 'trigger'}
         renderValue={o => <span className="ellipsis">{compact && <Icon name="server" size={12} className="inline-ico" />}{o?.label ?? 'Login'}</span>} />)}
-      {models.length > 0 && named('Model', <Select size={size} className={cls} label={both ? 'Agent and model' : 'Model'} value={both ? `${pid}:${shownModel}` : shownModel} options={models} onChange={pickModel} width={compact ? 280 : 'trigger'}
+      {models.length > 0 && named('Model', <Select size={size} className={cls} label={isKvm ? 'VDI Claude model' : both ? 'Agent and model' : 'Model'} value={both ? `${pid}:${shownModel}` : shownModel} options={models} onChange={pickModel} width={compact ? 280 : 'trigger'}
         tabs={both} groupIcon={both ? g => { const id = providers.find(x => x.name === g)?.id; return id && <Icon name={id} size={13} className={`prov-glyph ${id}`} /> } : undefined}
-        renderValue={compact ? o => <span className="ellipsis"><Icon name={pid} size={14} className={`inline-ico prov-glyph ${pid}`} />{shortLabel(String(o?.label ?? 'Model'))}</span> : undefined} />)}
+        renderValue={compact ? o => <span className="ellipsis"><Icon name={isKvm ? 'monitor' : pid} size={14} className={`inline-ico ${isKvm ? '' : `prov-glyph ${pid}`}`} />{shortLabel(String(o?.label ?? (isKvm ? 'VDI Default' : 'Model')))}</span> : undefined} />)}
       {efforts.length > 0 && named('Effort', <Select size={size} className={cls} label="Effort" value={allowDefault ? value.effort : shownEffort} options={efforts} onChange={v => update({ effort: v })} width={compact ? 180 : 'trigger'}
         renderValue={o => <span className="ellipsis">{compact ? <Icon name="brain" size={12} className="inline-ico" /> : null}{o?.label ?? 'Effort'}</span>} />)}
-      {modes.length > 0 && named('Permissions', <Select size={size} className={cls} label="Permissions" value={value.mode} options={modes} onChange={v => update({ mode: v })} width={compact ? 300 : 'trigger'}
+      {modes.length > 0 && named('Permissions', <Select size={size} className={cls} label="Permissions" value={shownMode} options={modes} onChange={v => update({ mode: v })} width={compact ? 300 : 'trigger'}
         renderValue={compact ? o => <span className="ellipsis"><Icon name="shield" size={12} className="inline-ico" />{o?.label ?? 'Mode'}</span> : undefined} />)}
       {speeds.length > 0 && (compact ? (() => {
         const fast = (p?.speeds || []).find(x => x.id)
@@ -304,9 +356,15 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
           onClick={() => onChange({ speed: on ? '' : fast.id })}><Icon name="zap" size={15} /></button>
       })() : named('Speed', <Select size={size} className={cls} label="Speed" value={allowDefault && !value.speed ? '__default' : (value.speed || '')} options={speeds}
         onChange={v => update({ speed: v === '__default' ? '' : v })} width="trigger" />))}
-      {compact && remote && pid === 'claude' && !ask && <button type="button" className={`speed-toggle rc-toggle ${remote.on ? 'on' : ''} ${remote.state === 'error' ? 'err' : ''}`} aria-pressed={remote.on} disabled={remote.busy}
+      {compact && remote && pid === 'claude' && !ask && !isKvm && <button type="button" className={`speed-toggle rc-toggle ${remote.on ? 'on' : ''} ${remote.state === 'error' ? 'err' : ''}`} aria-pressed={remote.on} disabled={remote.busy}
         aria-label="Remote Control" title={remote.state === 'error' ? 'Remote Control failed — tap to turn it off' : remote.on ? 'Remote Control is on: open this conversation in claude.ai/code or the Claude app — tap to turn off' : 'Remote Control: continue this conversation from claude.ai/code or the Claude app'}
         onClick={remote.onToggle}><Icon name="smartphone" size={15} /></button>}
+      {compact && isKvm && kvmState && (
+        <button type="button" className={`kvm-pill ${kvmState.ok ? 'ok' : kvmState.bad ? 'err' : 'warn'}`} title={kvmState.title} onClick={kvmLive.refresh}>
+          <span className="kvm-pill-dot" />
+          <span>{kvmState.label}</span>
+        </button>
+      )}
     </>
   )
   if (compact) return <div className="agent-chips">{pickers}</div>

@@ -137,6 +137,9 @@ var (
 // hostLogins asks a machine about all of its logins (cached; after 10
 // minutes the cached answer is still given while a fresh one is asked).
 func (s *Server) hostLogins(ctx context.Context, h *store.Host, refresh bool) []hostLoginView {
+	if h.IsKVM() {
+		return nil
+	}
 	hostLoginsMu.Lock()
 	c, ok := hostLoginsCache[h.ID]
 	hostLoginsMu.Unlock()

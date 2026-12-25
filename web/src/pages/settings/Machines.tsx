@@ -5,11 +5,25 @@
 // choice (0 = this server, a machine's id, new).
 import { useSearchParams } from 'react-router-dom'
 import { useApp } from '../../lib/app-context'
-import { isAcp } from '../../lib/types'
+import { isAcp, isKvmHost, type Host } from '../../lib/types'
 import { Icon } from '../../components/icons'
 import { AccountsSection } from './Accounts'
 import { HostsSection, useHostLogins } from './Hosts'
 import { osIcon, type Health } from './MachineParts'
+
+export function kvmHealth(h: Host): { health: Health; label: string; sub: string } {
+  if (!h.info.checked_at) return { health: 'off', label: 'Not checked', sub: 'KVM bridge' }
+  if (!h.info.ok) return { health: 'error', label: 'Unreachable', sub: 'Unreachable' }
+  const k = h.info.kvm
+  if (!k) return { health: 'ok', label: 'Ready', sub: 'KVM · Ready' }
+  if (!k.terminal_running) return { health: 'warn', label: 'Daemon stopped', sub: 'KVM · Daemon off' }
+  if (k.capture_busy) {
+    const isBrowser = /pocket-kvm/i.test(k.capture_owner || '')
+    return { health: 'warn', label: isBrowser ? 'Browser KVM open' : 'Capture busy', sub: isBrowser ? 'KVM · Browser open' : 'KVM · Busy' }
+  }
+  if (!k.hid_ready) return { health: 'warn', label: 'Keyboard off', sub: 'KVM · Keyboard off' }
+  return { health: 'ok', label: 'Ready', sub: 'KVM · Ready' }
+}
 
 export function MachinesTab() {
   const { user, hosts, accounts, providers: all } = useApp()
@@ -26,6 +40,10 @@ export function MachinesTab() {
   const tabs: { id: number; name: string; icon: string; health: Health; sub: string }[] = [
     { id: 0, name: 'This server', icon: osIcon('', true), health: hereHealth, sub: count(accounts.filter(a => a.signed_in).length, accounts.length) },
     ...hosts.map(h => {
+      if (isKvmHost(h)) {
+        const st = kvmHealth(h)
+        return { id: h.id, name: h.name, icon: 'monitor', health: st.health, sub: st.sub }
+      }
       const list = (logins.byHost[h.id] || []).filter(l => !l.missing)
       const health: Health = h.info.ok ? (Object.keys(h.info.missing || {}).length ? 'warn' : 'ok') : h.info.checked_at ? 'error' : 'off'
       return { id: h.id, name: h.name, icon: osIcon(h.info.os), health,

@@ -12,7 +12,10 @@ type Host struct {
 	Name      string   `json:"name"`
 	Target    string   `json:"target"` // ssh destination: a Host from ~/.ssh/config or user@host
 	Port      int      `json:"port"`
-	ClaudeBin string   `json:"claude_bin"` // empty = "claude" on the remote PATH
+	Kind      string   `json:"kind,omitempty"`     // "" = ssh machine, "kvm" = KVM bridge
+	KVMURL    string   `json:"kvm_url,omitempty"`  // browser KVM URL, e.g. https://kvm.bjelke.org
+	KVMRoot   string   `json:"kvm_root,omitempty"` // VDI mirrored folder root, e.g. /home/user/vdi
+	ClaudeBin string   `json:"claude_bin"`         // empty = "claude" on the remote PATH
 	CodexBin  string   `json:"codex_bin"`
 	Info      HostInfo `json:"info"`
 	CreatedAt string   `json:"created_at"`
@@ -32,6 +35,26 @@ type Host struct {
 	LinkFallback   *LinkFallback `json:"link_fallback,omitempty"`
 }
 
+// IsKVM reports whether this host is a KVM bridge machine rather than a regular
+// SSH Linux/macOS server.
+func (h *Host) IsKVM() bool {
+	return h != nil && h.Kind == "kvm"
+}
+
+// HostKVMInfo holds live telemetry from a KVM bridge (pocket-terminal daemon
+// and USB HID / HDMI capture state).
+type HostKVMInfo struct {
+	CaptureDevice   string   `json:"capture_device,omitempty"`
+	CaptureBusy     bool     `json:"capture_busy,omitempty"`
+	CaptureOwner    string   `json:"capture_owner,omitempty"`
+	HIDReady        bool     `json:"hid_ready,omitempty"`
+	Profiles        []string `json:"profiles,omitempty"`
+	TerminalRunning bool     `json:"terminal_running,omitempty"`
+	BridgeVersion   string   `json:"bridge_version,omitempty"`
+	VDIRoot         string   `json:"vdi_root,omitempty"`
+	Error           string   `json:"error,omitempty"`
+}
+
 // HostInfo is what the last check found on the machine.
 type HostInfo struct {
 	OK        bool              `json:"ok"`
@@ -42,6 +65,7 @@ type HostInfo struct {
 	Versions  map[string]string `json:"versions,omitempty"` // claude | codex → version
 	Missing   map[string]string `json:"missing,omitempty"`  // claude | codex → why it can't run
 	CheckedAt string            `json:"checked_at,omitempty"`
+	KVM       *HostKVMInfo      `json:"kvm,omitempty"`
 }
 
 func scanHost(row interface{ Scan(...any) error }) (*Host, error) {
@@ -50,7 +74,7 @@ func scanHost(row interface{ Scan(...any) error }) (*Host, error) {
 	var uid sql.NullInt64
 	var fallback string
 	if err := row.Scan(&h.ID, &h.Name, &h.Target, &h.Port, &h.ClaudeBin, &h.CodexBin, &info, &h.CreatedAt, &uid,
-		&h.LinkMode, &h.LinkGeneration, &fallback); err != nil {
+		&h.LinkMode, &h.LinkGeneration, &fallback, &h.Kind, &h.KVMURL, &h.KVMRoot); err != nil {
 		return nil, notFound(err)
 	}
 	h.UserID = uid.Int64
@@ -64,7 +88,7 @@ func scanHost(row interface{ Scan(...any) error }) (*Host, error) {
 	return &h, nil
 }
 
-const hostCols = `id, name, target, port, claude_bin, codex_bin, info, created_at, user_id, link_mode, link_generation, link_fallback`
+const hostCols = `id, name, target, port, claude_bin, codex_bin, info, created_at, user_id, link_mode, link_generation, link_fallback, kind, kvm_url, kvm_root`
 
 // ListHosts returns every host, oldest first.
 func (s *Store) ListHosts(ctx context.Context) ([]*Host, error) {
@@ -92,8 +116,8 @@ func (s *Store) GetHost(ctx context.Context, id int64) (*Host, error) {
 // CreateHost inserts a host.
 func (s *Store) CreateHost(ctx context.Context, h *Host) error {
 	h.CreatedAt = Now()
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO hosts (name, target, port, claude_bin, codex_bin, info, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		h.Name, h.Target, h.Port, h.ClaudeBin, h.CodexBin, jsonMarshal(h.Info), h.CreatedAt, sql.NullInt64{Int64: h.UserID, Valid: h.UserID > 0})
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO hosts (name, target, port, claude_bin, codex_bin, info, created_at, user_id, kind, kvm_url, kvm_root) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		h.Name, h.Target, h.Port, h.ClaudeBin, h.CodexBin, jsonMarshal(h.Info), h.CreatedAt, sql.NullInt64{Int64: h.UserID, Valid: h.UserID > 0}, h.Kind, h.KVMURL, h.KVMRoot)
 	if err != nil {
 		return conflict(err)
 	}
@@ -106,8 +130,8 @@ func (s *Store) CreateHost(ctx context.Context, h *Host) error {
 
 // UpdateHost saves a host, its last check included.
 func (s *Store) UpdateHost(ctx context.Context, h *Host) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE hosts SET name = ?, target = ?, port = ?, claude_bin = ?, codex_bin = ?, info = ? WHERE id = ?`,
-		h.Name, h.Target, h.Port, h.ClaudeBin, h.CodexBin, jsonMarshal(h.Info), h.ID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE hosts SET name = ?, target = ?, port = ?, claude_bin = ?, codex_bin = ?, info = ?, kind = ?, kvm_url = ?, kvm_root = ? WHERE id = ?`,
+		h.Name, h.Target, h.Port, h.ClaudeBin, h.CodexBin, jsonMarshal(h.Info), h.Kind, h.KVMURL, h.KVMRoot, h.ID)
 	return err
 }
 

@@ -64,6 +64,35 @@ export type NotifyKind = 'apprise' | 'ntfy' | 'webhook'
 
 export interface AgentDefaults { model: string; effort: string; mode: string; speed?: string; account_id?: number }
 
+export interface HostKVMInfo {
+  capture_device?: string
+  capture_busy?: boolean
+  capture_owner?: string
+  hid_ready?: boolean
+  profiles?: string[]
+  terminal_running?: boolean
+  bridge_version?: string
+  vdi_root?: string
+  error?: string
+}
+
+export interface KVMStatus {
+  ok: boolean
+  ready: boolean
+  status: string
+  capture_device?: string
+  capture_busy: boolean
+  capture_owner?: string
+  hid_ready: boolean
+  profiles?: string[]
+  terminal_running: boolean
+  bridge_version?: string
+  vdi_root?: string
+  screen?: string
+  error?: string
+  checked_at: string
+}
+
 /** A Claude Code / Codex login on the server. id 0 = the server's own login. */
 /** Another machine agents run on, reached over ssh from the server. */
 export interface Host {
@@ -72,6 +101,12 @@ export interface Host {
   /** ssh destination: a Host from ~/.ssh/config or user@host */
   target: string
   port: number
+  /** '' = regular SSH machine, 'kvm' = HDMI+USB KVM bridge */
+  kind?: '' | 'kvm'
+  /** browser KVM URL, e.g. https://kvm.bjelke.org */
+  kvm_url?: string
+  /** Pi-side mirrored VDI folder root, e.g. /home/user/vdi */
+  kvm_root?: string
   claude_bin: string
   codex_bin: string
   info: {
@@ -83,12 +118,34 @@ export interface Host {
     versions?: Partial<Record<ProviderId, string>>
     missing?: Partial<Record<ProviderId, string>>
     checked_at?: string
+    kvm?: HostKVMInfo
   }
   created_at: string
   /** the machine link: off | status | agents (Settings → Machines → Use one connection) */
   link_mode?: 'off' | 'status' | 'agents'
   /** when and why it fell back to ssh per agent */
   link_fallback?: { at: string; why: string }
+}
+
+export function isKvmHost(h?: Host | null): boolean {
+  return h?.kind === 'kvm'
+}
+
+export function kvmHostRoot(h?: Host | null): string {
+  if (!h) return ''
+  if (h.kvm_root) return h.kvm_root
+  if (h.info?.kvm?.vdi_root) return h.info.kvm.vdi_root
+  if (h.info?.home) return `${h.info.home.replace(/\/$/, '')}/vdi`
+  return ''
+}
+
+export function formatKvmPath(p: string | undefined, h?: Host | null): string {
+  if (!p) return ''
+  const root = kvmHostRoot(h).replace(/\/$/, '')
+  if (!root) return p
+  if (p === root) return '~'
+  if (p.startsWith(root + '/')) return '~/' + p.slice(root.length + 1)
+  return p
 }
 
 export interface Account {

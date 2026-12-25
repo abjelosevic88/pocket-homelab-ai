@@ -7,7 +7,7 @@ import { api, ApiError, qs, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { shortPath, shortProviderName } from '../lib/format'
 import type { ProviderId, Thread, WorktreeRepoInfo, WorktreeSpec } from '../lib/types'
-import { accountOptions, AgentPicker, defaultsFor } from '../components/AgentPicker'
+import { accountOptions, AgentPicker, defaultsFor, normalizeKvmModel } from '../components/AgentPicker'
 import { type NewThreadChoice, resolveNewThreadChoice, type SavedNewThreadChoice, serializeNewThreadChoice } from '../lib/newThreadChoice'
 import { Composer, type ComposerHandle } from '../components/Composer'
 import { VoiceMode } from '../components/VoiceMode'
@@ -177,20 +177,48 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
   }, [choice, draftId, providers, settings, lastChoiceKey])
   // a saved machine that was removed: back to this server
   const hostId = choice?.host_id && hosts.some(h => h.id === choice.host_id) ? choice.host_id : 0
+  const selectedHost = hostId ? hosts.find(h => h.id === hostId) : undefined
+  const isKvm = selectedHost?.kind === 'kvm'
   // the start page's repository (for the worktree switch): null = still looking, 'no' = not a git repo
   const [repo, setRepo] = useState<WorktreeRepoInfo | null | 'no'>(null)
   // embedded drafts have no chooser to look at the folder: the server checks it on send
-  const wtSpec = choice?.worktree && (repo !== 'no' || choice.worktree.mode === 'existing' || (embedded && !!draft)) ? choice.worktree : undefined
+  const wtSpec = !isKvm && choice?.worktree && (repo !== 'no' || choice.worktree.mode === 'existing' || (embedded && !!draft)) ? choice.worktree : undefined
   const wtWhere = !wtSpec ? '' : wtSpec.mode === 'existing' ? ` in worktree ${wtSpec.branch}` : wtSpec.mode === 'branch' ? ` in a worktree on ${wtSpec.branch}` : wtSpec.mode === 'pr' ? ` in a worktree of PR #${wtSpec.pr}` : wtSpec.name ? ` in worktree ${wtSpec.name}` : ` in a new worktree from ${wtSpec.base || (repo && repo !== 'no' ? repo.base : 'the default branch')}`
   const pickHost = (id: number) => {
     const revision = ++folderRevision.current
-    const fallback = id ? '' : settings?.default_cwd || ''
-    setChoice(c => c && { ...c, host_id: id, host_home: '', worktree: c.worktree?.mode === 'new' ? { mode: 'new' } : null, cwd: fallback })
+    const target = id ? hosts.find(h => h.id === id) : undefined
+    const targetKvm = target?.kind === 'kvm'
+    const fallback = targetKvm ? (target?.kvm_root || target?.info?.kvm?.vdi_root || '') : (id ? '' : settings?.default_cwd || '')
+    setChoice(c => {
+      if (!c) return c
+      if (targetKvm) {
+        return {
+          ...c,
+          host_id: id,
+          host_home: '',
+          provider: 'claude',
+          model: normalizeKvmModel(c.model),
+          mode: c.mode === 'plan' ? 'plan' : 'auto',
+          speed: '',
+          worktree: null,
+          cwd: fallback,
+        }
+      }
+      return { ...c, host_id: id, host_home: '', worktree: c.worktree?.mode === 'new' ? { mode: 'new' } : null, cwd: fallback }
+    })
     folderHistory(id).then(h => {
       if (folderRevision.current !== revision) return
       setChoice(c => c && c.host_id === id ? { ...c, cwd: restoredFolder(h, fallback) } : c)
     }).catch(e => toast(`Could not load remembered folders: ${errMsg(e)}`, 'err'))
   }
+  useEffect(() => {
+    if (!isKvm || !choice) return
+    const nextModel = normalizeKvmModel(choice.model)
+    const nextMode = choice.mode === 'plan' ? 'plan' : 'auto'
+    if (choice.provider !== 'claude' || choice.model !== nextModel || choice.mode !== nextMode || choice.speed || choice.worktree) {
+      setChoice(c => c && { ...c, provider: 'claude', model: nextModel, mode: nextMode, speed: '', host_home: '', worktree: null })
+    }
+  }, [isKvm, choice])
   // ?worktree=<id>: a new thread in one of my worktrees ("New thread here")
   const wtParam = Number(params.get('worktree')) || 0
   useEffect(() => {
@@ -286,7 +314,7 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
         draft_uploads: draft ? draftFiles.map(f => f.id) : undefined,
       })
       upsertThread(t)
-      if (rcNext && t.provider === 'claude') {
+      if (rcNext && t.provider === 'claude' && !isKvm) {
         // the thread page shows how it goes (chip + switch); only failures need a word here
         api.post<Thread>(`${V1}/threads/${t.id}/remote-control`, { on: true }).then(upsertThread, e => toast('Remote Control: ' + errMsg(e), 'err'))
       }
@@ -394,8 +422,8 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
               <div className="home-agent">
                 <div className="home-where">
                   {!draft && <HostPicker value={hostId} onChange={pickHost} />}
-                  <WorktreeChooser cwd={choice.cwd} host={hostId} value={choice.worktree || null} onChange={wt => setChoice(c => c && { ...c, worktree: wt })} onRepo={setRepo} />
-                  {choice.worktree?.mode !== 'existing' && <BranchButton cwd={choice.cwd} host={hostId} />}
+                  {!isKvm && <WorktreeChooser cwd={choice.cwd} host={hostId} value={choice.worktree || null} onChange={wt => setChoice(c => c && { ...c, worktree: wt })} onRepo={setRepo} />}
+                  {!isKvm && choice.worktree?.mode !== 'existing' && <BranchButton cwd={choice.cwd} host={hostId} />}
                   <FolderButton value={choice.cwd} host={hostId} onChange={cwd => { folderRevision.current++; setChoice(c => c && { ...c, cwd, worktree: c.worktree?.mode === 'existing' ? null : c.worktree }) }} className="btn sm" />
                 </div>
               </div>
@@ -409,8 +437,8 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
                 </div>
               )}
               {draft && <DraftFiles files={draftFiles} source={draft.ref} onRemove={id => setDraftFiles(f => f.filter(x => x.id !== id))} />}
-              <Composer ref={serverComposer} big autoFocus draftKey={draft ? `link-${draft.id}` : 'new'} onSend={send} onStartVoice={() => setVoiceOpen(true)} onCommand={startFirst} skills={choice?.provider ? { provider: choice.provider, cwd: choice.cwd, account_id: choice.account_id, host_id: hostId, host_home: hostId ? choice.host_home : undefined } : undefined}
-                placeholder={`Ask ${shortProviderName(choice.provider)} anything${hostId ? ` on ${hosts.find(h => h.id === hostId)?.name}` : ''}${choice.cwd && !wtSpec ? ` in ${shortPath(choice.cwd)}` : ''}${wtWhere}… paste a screenshot, type / for recipes`}
+              <Composer ref={serverComposer} big autoFocus draftKey={draft ? `link-${draft.id}` : 'new'} onSend={send} onStartVoice={() => setVoiceOpen(true)} onCommand={startFirst} skills={choice?.provider && !isKvm ? { provider: choice.provider, cwd: choice.cwd, account_id: choice.account_id, host_id: hostId, host_home: hostId ? choice.host_home : undefined } : undefined}
+                placeholder={isKvm ? `Ask VDI Claude anything on ${selectedHost?.name}…` : `Ask ${shortProviderName(choice.provider)} anything${hostId ? ` on ${selectedHost?.name}` : ''}${choice.cwd && !wtSpec ? ` in ${shortPath(choice.cwd)}` : ''}${wtWhere}… paste a screenshot, type / for recipes`}
                 footer={<AgentPicker compact switchProvider host={hostId} value={choice} onChange={patch => setChoice(c => c && { ...c, ...patch })} remote={remoteSwitch} />} />
               {providers.length > 0 && !providers.some(p => p.available) && (
                 <div className="callout danger mt-s"><Icon name="alert" size={15} /><span>Neither Claude Code nor Codex is available on the server. {providers.map(p => p.error).filter(Boolean).join(' ')}</span></div>

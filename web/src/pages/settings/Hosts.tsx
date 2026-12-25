@@ -10,14 +10,15 @@ import { useEffect, useState } from 'react'
 import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { planName } from '../../lib/format'
-import { type Host, type HostLogin, LOGIN_PROVIDERS, type ProviderId, isAcp } from '../../lib/types'
+import { type Host, type HostLogin, type KVMStatus, LOGIN_PROVIDERS, type ProviderId, isAcp, isKvmHost, kvmHostRoot } from '../../lib/types'
 import { Icon } from '../../components/icons'
 import { ProviderToggle } from '../../components/AgentPicker'
-import { Confirm, CopyField, errMsg, Field, MenuButton, Modal, Spinner, useAsync, useToast, type MenuItem } from '../../components/ui'
+import { Confirm, CopyField, errMsg, Field, MenuButton, Modal, Segmented, Spinner, useAsync, useToast, type MenuItem } from '../../components/ui'
 import { SignInDialog, type SignInTarget } from './Accounts'
 import { ago } from './common'
 import { LoginList, MachineCard, osIcon, provName, tilde, type CliChip, useCLIUpdate, useLatestCLIs } from './MachineParts'
 import { MachineLink } from './MachineLink'
+import { kvmHealth } from './Machines'
 
 
 /** Settings → Machines after "This server": a card per machine (status,
@@ -48,7 +49,7 @@ export function HostsSection({ logins, only, onAdded, onRemoved }: { logins: Hos
   // the machine (reachable, CLI versions) and its logins, both asked afresh
   const check = async (h: Host) => {
     setChecking(h.id)
-    logins.refresh(h.id)
+    if (!isKvmHost(h)) logins.refresh(h.id)
     try {
       const n = await api.post<Host>(`${V1}/hosts/${h.id}/check`)
       if (!n.info.ok) toast(`${n.name}: ${n.info.error || 'not ready'}`, 'err')
@@ -64,6 +65,9 @@ export function HostsSection({ logins, only, onAdded, onRemoved }: { logins: Hos
           'sep',
           { label: 'Remove…', icon: 'trash', danger: true, onSelect: () => setDel(h) },
         ]
+        if (isKvmHost(h)) {
+          return <KvmHostCard key={h.id} host={h} checking={checking === h.id} isAdmin={isAdmin} more={more} onCheck={() => check(h)} />
+        }
         const missing = Object.entries(h.info.missing || {})
         const busy = checking === h.id || logins.asking(h.id)
         const clis: CliChip[] = (['claude', 'codex'] as ProviderId[]).flatMap((p): CliChip[] => h.info.versions?.[p] ? [{ provider: p, version: h.info.versions[p], latest: latest[p], updating: upd.busy(h.id, p),
@@ -104,7 +108,7 @@ export function HostsSection({ logins, only, onAdded, onRemoved }: { logins: Hos
           <button type="button" className="btn primary" onClick={() => setEdit('new')}><Icon name="plus" size={14} />Add machine</button>
         </div>
       )}
-      {edit && <HostDialog own={jailed} host={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={h => { const added = edit === 'new'; setEdit(null); reloadHosts().catch(() => {}); logins.refresh(h.id); if (added) onAdded?.(h.id); toast(h.info.ok ? `${h.name} is ready` : `Saved — ${h.info.error || 'not ready yet'}`, h.info.ok ? undefined : 'err') }} />}
+      {edit && <HostDialog own={jailed} host={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={h => { const added = edit === 'new'; setEdit(null); reloadHosts().catch(() => {}); if (!isKvmHost(h)) logins.refresh(h.id); if (added) onAdded?.(h.id); toast(h.info.ok ? `${h.name} is ready` : `Saved — ${h.info.error || 'not ready yet'}`, h.info.ok ? undefined : 'err') }} />}
       {del && <Confirm title={`Remove ${del.name}?`} confirmLabel="Remove"
         message={<>Agents running there are stopped. Its threads stay in your list but cannot continue until the machine is added again. Nothing on the machine itself is touched.</>}
         onCancel={() => setDel(null)} onConfirm={async () => { const d = del; setDel(null); try { await api.del(`${V1}/hosts/${d.id}`); toast('Removed'); onRemoved?.(); reloadHosts().catch(() => {}) } catch (e) { toast(errMsg(e), 'err') } }} />}
@@ -134,7 +138,7 @@ export function useHostLogins(hosts: Host[]) {
       .catch(() => [] as HostLogin[])
       .then(l => { if (live()) { setByHost(m => ({ ...m, [id]: l })); setBusy(b => ({ ...b, [id]: false })) } })
   }
-  const ids = hosts.map(h => h.id).join(',')
+  const ids = hosts.filter(h => !isKvmHost(h)).map(h => h.id).join(',')
   useEffect(() => {
     let on = true
     for (const id of ids ? ids.split(',').map(Number) : []) ask(id, false, () => on)
@@ -218,20 +222,162 @@ function AddLoginDialog({ host, provider: initial, logins, onClose, onAdded }: {
   )
 }
 
+function KvmHostCard({ host: h, checking, isAdmin, more, onCheck }: { host: Host; checking: boolean; isAdmin: boolean; more: MenuItem[]; onCheck: () => void }) {
+  const { toast } = useToast()
+  const [live, setLive] = useState<KVMStatus | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const [screen, setScreen] = useState<string | null>(null)
+
+  useEffect(() => {
+    let on = true
+    api.get<KVMStatus>(`${V1}/hosts/${h.id}/kvm/status`).then(st => { if (on) setLive(st) }).catch(() => {})
+    return () => { on = false }
+  }, [h.id, h.info.checked_at])
+
+  const st = live
+    ? {
+        health: !live.ok ? ('error' as const) : live.ready ? ('ok' as const) : ('warn' as const),
+        label: live.status || (live.ready ? 'Ready' : 'Needs a look'),
+      }
+    : kvmHealth(h)
+
+  const kvm = live || h.info.kvm
+  const capDev = kvm?.capture_device || '/dev/video0'
+  const capBusy = !!kvm?.capture_busy
+  const capOwner = kvm?.capture_owner || ''
+  const hidReady = !!kvm?.hid_ready
+  const termRunning = !!kvm?.terminal_running
+  const profiles = kvm?.profiles?.length || 0
+  const vdiRoot = kvmHostRoot(h) || kvm?.vdi_root || '~/vdi'
+  const noteErr = live?.error || h.info.error || h.info.kvm?.error
+
+  const syncFolders = async () => {
+    setSyncing(true)
+    try {
+      const r = await api.post<{ ok: boolean; message: string }>(`${V1}/hosts/${h.id}/kvm/sync-folders`)
+      toast(r.message || 'VDI folders synced', 'ok')
+    } catch (e) {
+      toast(errMsg(e), 'err')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const togglePreview = async () => {
+    if (screen !== null) { setScreen(null); return }
+    setPreviewing(true)
+    try {
+      const r = await api.get<KVMStatus>(`${V1}/hosts/${h.id}/kvm/status?screen=1`)
+      setLive(r)
+      if (r.capture_busy) {
+        toast(`Cannot preview while ${r.capture_owner || 'capture'} is active`, 'err')
+      } else if (!r.terminal_running) {
+        toast(r.error || 'pocket-terminal daemon is not running', 'err')
+      } else {
+        setScreen(r.screen || '(empty terminal screen)')
+      }
+    } catch (e) {
+      toast(errMsg(e), 'err')
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
+  return (
+    <MachineCard
+      icon="monitor"
+      name={h.name}
+      health={st.health}
+      healthLabel={st.label}
+      meta={[
+        'KVM bridge',
+        <code key="ssh">ssh {h.port ? `-p ${h.port} ` : ''}{h.target}</code>,
+        ...(h.info.os ? [h.info.os] : []),
+        ...(h.info.checked_at ? [`checked ${ago(h.info.checked_at)}`] : []),
+      ]}
+      actions={<>
+        <button type="button" className="btn sm ghost icon-only" aria-label={`Check ${h.name} again`} title="Check again" disabled={checking} onClick={onCheck}>
+          <Icon name="refresh" size={15} className={checking ? 'spin' : ''} />
+        </button>
+        {isAdmin && <MenuButton label={`More for ${h.name}`} align="right" items={more}><Icon name="more" size={16} /></MenuButton>}
+      </>}>
+      {noteErr && <p className="mc-note bad" title={noteErr}><Icon name="alert" size={14} /><span>{noteErr}</span></p>}
+      <div className="kvm-grid">
+        <div className="kvm-stat">
+          <span className="kvm-stat-k">HDMI capture</span>
+          <span className={`kvm-stat-v ${capBusy ? 'warn' : termRunning ? 'ok' : ''}`}>
+            <span className="kvm-dot" />
+            {capBusy ? `Busy (${/pocket-kvm/i.test(capOwner) ? 'browser KVM' : capOwner || 'in use'})` : termRunning ? `Free · ${capDev}` : capDev}
+          </span>
+        </div>
+        <div className="kvm-stat">
+          <span className="kvm-stat-k">USB keyboard</span>
+          <span className={`kvm-stat-v ${hidReady ? 'ok' : 'warn'}`}>
+            <span className="kvm-dot" />
+            {hidReady ? 'Ready' : 'Unavailable'}
+          </span>
+        </div>
+        <div className="kvm-stat">
+          <span className="kvm-stat-k">Terminal daemon</span>
+          <span className={`kvm-stat-v ${termRunning ? 'ok' : 'warn'}`}>
+            <span className="kvm-dot" />
+            {termRunning ? `Running${profiles ? ` · ${profiles} ${profiles === 1 ? 'profile' : 'profiles'}` : ''}` : 'Stopped'}
+          </span>
+        </div>
+        <div className="kvm-stat">
+          <span className="kvm-stat-k">VDI folder mirror</span>
+          <span className="kvm-stat-v mono">{tilde(vdiRoot)}</span>
+        </div>
+      </div>
+      <div className="kvm-actions">
+        <button type="button" className="btn sm" disabled={syncing || capBusy} onClick={() => void syncFolders()}>
+          {syncing ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
+          {syncing ? 'Syncing VDI folders…' : 'Sync VDI folders'}
+        </button>
+        <button type="button" className="btn sm" disabled={previewing || capBusy} onClick={() => void togglePreview()}>
+          {previewing ? <Spinner size={12} /> : <Icon name="eye" size={13} />}
+          {screen !== null ? 'Hide screen preview' : 'Preview VDI screen'}
+        </button>
+        {h.kvm_url && (
+          <a className="btn sm ghost" href={h.kvm_url} target="_blank" rel="noreferrer">
+            <Icon name="video" size={13} />Open Browser KVM
+          </a>
+        )}
+      </div>
+      {screen !== null && (
+        <pre className="kvm-screen" aria-label="Live VDI terminal screen preview">{screen}</pre>
+      )}
+    </MachineCard>
+  )
+}
+
 function HostDialog({ own, host, onClose, onSaved }: { own: boolean; host: Host | null; onClose: () => void; onSaved: (h: Host) => void }) {
   const { toast } = useToast()
+  const [kind, setKind] = useState<'' | 'kvm'>(host?.kind === 'kvm' ? 'kvm' : '')
   const [name, setName] = useState(host?.name || '')
   const [target, setTarget] = useState(host?.target || '')
   const [port, setPort] = useState(host?.port ? String(host.port) : '')
   const [claudeBin, setClaudeBin] = useState(host?.claude_bin || '')
   const [codexBin, setCodexBin] = useState(host?.codex_bin || '')
+  const [kvmUrl, setKvmUrl] = useState(host?.kvm_url || '')
+  const [kvmRoot, setKvmRoot] = useState(host?.kvm_root || '')
   const [more, setMore] = useState(!!(host?.claude_bin || host?.codex_bin || host?.port))
   const [busy, setBusy] = useState(false)
   const key = useAsync(() => api.get<{ keys: { file: string; key: string }[]; user: string; own?: boolean }>(`${V1}/hosts/key`), [])
   const save = async () => {
     setBusy(true)
     try {
-      const body = { name: name.trim(), target: target.trim(), port: port ? Number(port) : 0, claude_bin: claudeBin.trim(), codex_bin: codexBin.trim() }
+      const body = {
+        name: name.trim(),
+        target: target.trim(),
+        port: port ? Number(port) : 0,
+        kind,
+        kvm_url: kind === 'kvm' ? kvmUrl.trim() : '',
+        kvm_root: kind === 'kvm' ? kvmRoot.trim() : '',
+        claude_bin: claudeBin.trim(),
+        codex_bin: kind === 'kvm' ? '' : codexBin.trim(),
+      }
       onSaved(host ? await api.patch<Host>(`${V1}/hosts/${host.id}`, body) : await api.post<Host>(`${V1}/hosts`, body))
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
@@ -241,15 +387,36 @@ function HostDialog({ own, host, onClose, onSaved }: { own: boolean; host: Host 
       <button type="button" className="btn primary" disabled={busy || !target.trim()} onClick={save}>{busy ? <><Spinner />Connecting…</> : host ? 'Save and check' : 'Add and check'}</button>
     </>}>
       <div className="stack">
+        <Field label="Machine type" group>
+          <Segmented label="Machine type" value={kind} onChange={setKind} options={[
+            { value: '', label: 'SSH machine' },
+            { value: 'kvm', label: 'KVM bridge' },
+          ]} />
+        </Field>
         <Field label="ssh destination" help={own
           ? <>The account and machine, as you would type them after <code>ssh</code>: <code>me@box.example.com</code> or <code>me@203.0.113.7</code>.</>
           : <>As you would type it after <code>ssh</code> on this server: <code>me@box.tailnet.ts.net</code>, or a Host name from its <code>~/.ssh/config</code>.</>}>
           <input value={target} onChange={e => setTarget(e.target.value)} autoFocus={!host} placeholder="me@build-box" spellCheck={false} autoCapitalize="off" autoComplete="off" className="mono" />
         </Field>
-        <Field label="Name" help="Shown in the picker, e.g. “Mac mini” or “Build box”.">
-          <input value={name} onChange={e => setName(e.target.value)} maxLength={60} placeholder={target.replace(/^.*@/, '') || 'Build box'} />
+        <Field label="Name" help={kind === 'kvm' ? 'Shown in the picker, e.g. “Pi KVM” or “Work VDI”.' : 'Shown in the picker, e.g. “Mac mini” or “Build box”.'}>
+          <input value={name} onChange={e => setName(e.target.value)} maxLength={60} placeholder={kind === 'kvm' ? 'Pi KVM' : (target.replace(/^.*@/, '') || 'Build box')} />
         </Field>
-        {more ? <>
+        {kind === 'kvm' ? <>
+          <Field label="Browser KVM URL" help="Optional link to open the live HDMI viewer from Settings → Machines.">
+            <input value={kvmUrl} onChange={e => setKvmUrl(e.target.value)} placeholder="https://kvm.bjelke.org" spellCheck={false} autoCapitalize="off" className="mono" />
+          </Field>
+          <Field label="VDI mirror folder" help="Folder on the Pi mirroring VDI directories; empty = ~/vdi.">
+            <input value={kvmRoot} onChange={e => setKvmRoot(e.target.value)} placeholder="/home/user/vdi" spellCheck={false} autoCapitalize="off" className="mono" />
+          </Field>
+          <Field label="Bridge command" help="Path to vdiclaude on the Pi; empty = ~/vdi-agent/claude.">
+            <input value={claudeBin} onChange={e => setClaudeBin(e.target.value)} placeholder="/home/user/vdi-agent/claude" spellCheck={false} autoCapitalize="off" className="mono" />
+          </Field>
+          {more ? (
+            <Field label="Port" help="Empty = 22 or what ~/.ssh/config says.">
+              <input value={port} onChange={e => setPort(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="22" style={{ maxWidth: 120 }} />
+            </Field>
+          ) : <button type="button" className="link-btn small" style={{ alignSelf: 'flex-start' }} onClick={() => setMore(true)}>Custom SSH port…</button>}
+        </> : more ? <>
           <Field label="Port" help="Empty = 22 or what ~/.ssh/config says.">
             <input value={port} onChange={e => setPort(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="22" style={{ maxWidth: 120 }} />
           </Field>
