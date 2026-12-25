@@ -306,7 +306,8 @@ export function AgentPicker({ value, onChange, allowDefault = false, compact = f
     onChange(patch)
   }
   const accts = allowDefault || noAccount || host ? [] : accountOptions(accounts, pid, value.account_id || 0)
-  const machineLogins = isKvm ? [] : machineLoginOptions(useHostLogins(allowDefault || noAccount ? 0 : host, accounts), pid, value.host_home || '')
+  const rawHostLogins = useHostLogins(allowDefault || noAccount || isKvm ? 0 : host, accounts)
+  const machineLogins = isKvm ? [] : machineLoginOptions(rawHostLogins, pid, value.host_home || '')
   const both = switchProvider && !ask && !allowDefault && !isKvm
   const effectiveModel = value.model || def?.model || ''
   const models = isKvm ? KVM_MODELS : ask ? (pid === 'claude' ? ASK_MODELS : modelOptions(p, false)) : both ? allModelOptions(providers, host, pid, hostHas) : modelOptions(p, allowDefault, def ? defNote(modelName(p, def.model)) : undefined)

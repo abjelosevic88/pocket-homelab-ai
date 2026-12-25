@@ -204,6 +204,11 @@ export default function HomePage({ onMenu }: { onMenu?: () => void }) {
           cwd: fallback,
         }
       }
+      if (isKvm && !targetKvm) {
+        const dp = providers.find(x => x.id === (settings?.default_provider || c.provider))
+        const d = defaultsFor(dp, settings)
+        return { ...c, ...d, provider: (dp?.id || c.provider) as ProviderId, host_id: id, host_home: '', worktree: null, cwd: fallback }
+      }
       return { ...c, host_id: id, host_home: '', worktree: c.worktree?.mode === 'new' ? { mode: 'new' } : null, cwd: fallback }
     })
     folderHistory(id).then(h => {
