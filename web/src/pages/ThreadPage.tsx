@@ -192,9 +192,10 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   const hostName = useHostName(t?.host_id)
   // a Projects conversation whose workspace isn't the one open in Projects
   const projectsLink = useProjectsLink(useMemo(() => [projectsRef(t || undefined)].filter(Boolean), [t?.id, t?.source, t?.source_ref]))
-  // Paths the agent writes open in the file viewer on the machine it runs on.
-  const showFileCards = !!t && accessOf(t, user) === 'owner' && (t.provider === 'codex' || t.provider === 'antigravity') && t.source !== 'ask' && t.source !== 'panel'
-  const filePlace = useMemo(() => t ? { host: t.host_id || 0, cwd: t.cwd || '', showFileCards } : null, [t?.host_id, t?.cwd, showFileCards])
+  // Paths the agent writes open in the file viewer on the machine it runs on (owner only).
+  const isOwner = !!t && accessOf(t, user) === 'owner'
+  const showFileCards = isOwner && (t.provider === 'codex' || t.provider === 'antigravity') && t.source !== 'ask' && t.source !== 'panel'
+  const filePlace = useMemo(() => t && isOwner ? { host: t.host_id || 0, cwd: t.cwd || '', showFileCards } : null, [t?.host_id, t?.cwd, isOwner, showFileCards])
   const paused = projectsPaused(t || undefined)
 
   const load = useCallback(async () => {
@@ -307,16 +308,16 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
     return close
   }, [id, embedded, load, navigate, upsertThread, dropThread, refreshPRs])
 
-  // mark read while looking at it
+  // mark read while looking at it (unread state belongs to the owner)
   useEffect(() => {
-    if (!t?.unread || document.hidden) return
+    if (!isOwner || !t?.unread || document.hidden) return
     api.post(`${V1}/threads/${id}/read`).catch(() => {})
-  }, [t?.unread, id])
+  }, [isOwner, t?.unread, id])
   useEffect(() => {
-    const h = () => { if (!document.hidden && t?.unread) api.post(`${V1}/threads/${id}/read`).catch(() => {}) }
+    const h = () => { if (isOwner && !document.hidden && t?.unread) api.post(`${V1}/threads/${id}/read`).catch(() => {}) }
     document.addEventListener('visibilitychange', h)
     return () => document.removeEventListener('visibilitychange', h)
-  }, [t?.unread, id])
+  }, [isOwner, t?.unread, id])
 
   // stick to the bottom unless the person scrolled up: any move up lets go at
   // once (a near-the-bottom margin pulled them back with every streamed word),
@@ -434,10 +435,11 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
   }, [id, toast])
   const keys = useShortcuts()
   useEffect(() => {
+    if (!isOwner || !canRun) return
     const h = (e: KeyboardEvent) => { if (actionFor(e, keys) === 'stop') { e.preventDefault(); interrupt() } }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [interrupt, keys])
+  }, [isOwner, canRun, interrupt, keys])
 
   // what the server has: a send that errors may still have arrived (the
   // connection dropped, Pocket AI restarted, it failed after saving)
@@ -666,17 +668,17 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
               ))
             })()}
             <ParentChip t={t} />
-            <PanelParentChip t={t} />
-            <PhaseChip t={t} />
+            {owner && <PanelParentChip t={t} />}
+            {owner && <PhaseChip t={t} />}
             {t.source === 'quick-chat' && <span className="quick-chat-chip" title="Started from Quick Chat in Pocket Launcher"><Icon name="sparkles" size={12} />Quick Chat</span>}
-            {!!t.worktree_id && <WorktreeChip id={t.worktree_id} threadId={t.id} onAsk={owner && canRun ? text => { void send(text, []) } : undefined} />}
-            {t.remote_control && <RemoteChip rc={t.remote_control} />}
+            {owner && !!t.worktree_id && <WorktreeChip id={t.worktree_id} threadId={t.id} onAsk={canRun ? text => { void send(text, []) } : undefined} />}
+            {owner && t.remote_control && <RemoteChip rc={t.remote_control} />}
             {hostName && <span className="host-chip" title={`Runs on ${hostName} over ssh`}><Icon name="server" size={12} />{hostName}</span>}
             {t.source === 'ask' ? <span className="ask-chip" title="Works on your Pocket apps; each change waits for your approval"><Icon name="sparkles" size={12} />Ask my apps
               {askSource(t.source_ref) && <a className="ask-source" href={t.source_ref} target="_blank" rel="noopener noreferrer" title="Open the item this chat started from">Source ↗</a>}</span>
-              : t.notebook ? <button type="button" className="host-chip nb-chip" title="Open in the notebook: sources and this chat side by side" onClick={() => navigate(`/notebooks/${t.notebook}?chat=${t.id}`)}><Icon name="book" size={12} />Notebook</button>
+              : owner && t.notebook ? <button type="button" className="host-chip nb-chip" title="Open in the notebook: sources and this chat side by side" onClick={() => navigate(`/notebooks/${t.notebook}?chat=${t.id}`)}><Icon name="book" size={12} />Notebook</button>
               : <span className="ellipsis mono" title={t.cwd}>{shortPath(t.cwd)}</span>}
-            {canRun && t.source !== 'ask' && t.cwd && !t.worktree_id && !t.notebook && <BranchButton cwd={t.cwd} host={t.host_id} className="btn ghost" refreshKey={`${id}:${t.status}`}
+            {owner && canRun && t.source !== 'ask' && t.cwd && !t.worktree_id && !t.notebook && <BranchButton cwd={t.cwd} host={t.host_id} className="btn ghost" refreshKey={`${id}:${t.status}`}
               lockedReason={running || t.status === 'waiting' || t.external || t.subagents?.length || t.background?.length ? 'The agent is working in this folder — switch once it is done.' : undefined} />}
             {t.usage?.cost_usd > 0 && <span className="tnum" title="Cost so far">{fmtCost(t.usage.cost_usd)}</span>}
             <ContextMeter used={t.usage?.context_tokens || 0} window={t.usage?.context_window || 0} />
@@ -684,7 +686,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
         </div>
         <div className="thread-head-actions">
           {canVoice && <button type="button" className="btn ghost icon-only" aria-label="Voice conversation" title="Voice conversation" onClick={() => setVoiceOpen(true)}><Icon name="waveform" size={17} /></button>}
-          {!!t.notebook && !embedded && <button type="button" className={`btn ghost sm nb-toggle ${nbPane ? 'on' : ''}`} aria-pressed={nbPane} title={nbPane ? 'Hide the sources' : 'Show the notebook’s sources next to the chat'} onClick={() => showNbPane(!nbPane)}><Icon name="book" size={15} /><span className="nb-toggle-label">Sources</span></button>}
+          {owner && !!t.notebook && !embedded && <button type="button" className={`btn ghost sm nb-toggle ${nbPane ? 'on' : ''}`} aria-pressed={nbPane} title={nbPane ? 'Hide the sources' : 'Show the notebook’s sources next to the chat'} onClick={() => showNbPane(!nbPane)}><Icon name="book" size={15} /><span className="nb-toggle-label">Sources</span></button>}
           {!embedded && <AskButton />}
           <MenuButton items={menu} label="Thread menu" align="right"><Icon name="more" size={17} /></MenuButton>
         </div>
@@ -722,7 +724,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
                 onRewind={owner && canRun ? (item, keepText = true) => setRewindTarget({ item, keepText }) : undefined} rewindDisabled={rewindDisabled}
                 owner={sharedOwner} onMoveFolder={owner && canRun ? () => setMoving(true) : undefined} />
               </FileLinkContext.Provider>
-              <ThreadEvidence id={id} revision={visible.filter(i => i.kind === 'turn').length} />
+              {owner && <ThreadEvidence id={id} revision={visible.filter(i => i.kind === 'turn').length} />}
               {t.status === 'error' && t.error && !(lastItem?.kind === 'notice' && lastItem.text === t.error) && !(lastItem?.kind === 'turn' && lastItem.turn?.error === t.error) && <div className="notice error"><Icon name="alert" size={14} /><span>{t.error}</span></div>}
             </>
           )}
@@ -733,11 +735,11 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       <div className="thread-bottom">
         {newBelow && !atBottom && <button type="button" className="new-below" onClick={() => { toBottom(true); setNewBelow(false) }}><Icon name="arrow-down" size={13} />New messages</button>}
         <div className="thread-bottom-inner">
-          {(running || t.status === 'waiting' || !!t.subagents?.length || !!t.background?.length) && items ? <RunBar t={t} items={items} reconnecting={streamDown} />
+          {(running || t.status === 'waiting' || !!t.subagents?.length || !!t.background?.length) && items ? <RunBar t={t} items={items} reconnecting={streamDown} owner={owner} canFork={owner && canRun && t.source !== 'ask'} />
             : <div className="sub-dock">{t.provider === 'claude' && t.provider_session_id && <SubagentsChip t={t} />}<AgentsChip t={t} />{owner && <PanelsChip t={t} />}<HeartbeatsChip t={t} rev={hbRev} owner={owner} /></div>}
           <SideQuestions list={side.list} onDismiss={side.dismiss} onRetry={q => { void side.ask(q.question, q.label) }}
             terms={side.terms} onAsk={(q, label) => { void side.ask(q, label) }} onCloseTerms={side.closeTerms} />
-          <QueueStrip threadId={id} queued={queuedItems} agent={shortProviderName(t.provider)} provider={t.provider} onClearAll={canSend ? clearQueue : undefined} onEdit={canSend ? async it => {
+          <QueueStrip threadId={id} queued={queuedItems} agent={shortProviderName(t.provider)} provider={t.provider} canManage={canSend} onClearAll={canSend ? clearQueue : undefined} onEdit={canSend ? async it => {
             const draft = await api.post<{ text: string; uploads: Upload[] }>(`${V1}/threads/${id}/queue/${encodeURIComponent(it.key)}/edit`)
             composer.current?.restoreDraft(draft.text, draft.uploads)
             setItems(list => list?.filter(x => x.key !== it.key) ?? null)
@@ -785,7 +787,7 @@ export default function ThreadPage({ onMenu, threadId, embedded, reading }: { on
       {confirmDelete && <Confirm title="Delete this thread?" message="The conversation disappears from Pocket AI. The CLI’s own session file on the server stays." onCancel={() => setConfirmDelete(false)} onConfirm={remove} />}
     </div>
   )
-  if (!t.notebook || embedded) return page
+  if (!owner || !t.notebook || embedded) return page
   return (
     <div className={`nb-split ${nbPane ? 'open' : ''}`}>
       {page}

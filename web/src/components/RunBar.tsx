@@ -42,7 +42,7 @@ const WHERE: Record<string, string> = { paseo: 'in Paseo', terminal: 'in a termi
 // One row whose height never changes: what is working, the sub-agents (a chip
 // whose list floats above the bar, so opening it or agents coming and going
 // does not move the conversation), fork, run time.
-export function RunBar({ t, items, reconnecting }: { t: Thread; items: Item[]; reconnecting?: boolean }) {
+export function RunBar({ t, items, reconnecting, owner = true, canFork = true }: { t: Thread; items: Item[]; reconnecting?: boolean; owner?: boolean; canFork?: boolean }) {
   const { running } = useApp()
   const fork = useForkNewTab(t.id)
   const now = useNow(1000)
@@ -51,7 +51,7 @@ export function RunBar({ t, items, reconnecting }: { t: Thread; items: Item[]; r
   const turnOver = t.status !== 'running' && !waiting
   const since = turnOver ? backgroundSince(t) || t.activity_at : t.prompt_at || t.activity_at
   const origin = running.find(r => r.session_id === t.provider_session_id)?.origin || ''
-  const what = waiting ? 'Waiting for you' : reconnecting || t.reconnecting ? 'Working · reconnecting…' : t.reattached ? 'Working · reconnected after the restart' : t.external ? `Working ${WHERE[origin] || 'elsewhere'}` : 'Working…'
+  const what = waiting ? (owner ? 'Waiting for you' : `Waiting for ${t.owner_name || 'the owner'}`) : reconnecting || t.reconnecting ? 'Working · reconnecting…' : t.reattached ? 'Working · reconnected after the restart' : t.external ? `Working ${WHERE[origin] || 'elsewhere'}` : 'Working…'
   const tasks = t.background?.length || 0
 
   return (
@@ -68,7 +68,7 @@ export function RunBar({ t, items, reconnecting }: { t: Thread; items: Item[]; r
         <AgentsChip t={t} />
         <HeartbeatsChip t={t} owner={false} />
         <span className="grow" />
-        {t.provider_session_id && <button type="button" className="btn ghost icon-only xs" onClick={() => fork()} title="Fork into a new tab" aria-label="Fork into a new tab"><Icon name="fork" size={15} /></button>}
+        {canFork && t.provider_session_id && <button type="button" className="btn ghost icon-only xs" onClick={() => fork()} title="Fork into a new tab" aria-label="Fork into a new tab"><Icon name="fork" size={15} /></button>}
         <span className="run-time tnum" title={since ? `Since ${new Date(since).toLocaleTimeString()}` : ''}>{elapsed(since, now)}</span>
       </div>
     </div>

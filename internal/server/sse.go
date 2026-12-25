@@ -46,7 +46,7 @@ func (s *Server) handleThreadEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_ = writeEvent(w, sseEvent{Name: "thread", Data: s.rt.decorate(t)})
+	_ = writeEvent(w, sseEvent{Name: "thread", Data: t})
 	for _, it := range s.rt.liveItems(t.ID) {
 		if st, err := s.store.GetItem(r.Context(), t.ID, it.Key); err == nil {
 			data, _ := json.Marshal(it)

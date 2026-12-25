@@ -240,7 +240,7 @@ func (rt *engine) subscribeThread(threadID string, uid int64) chan sseEvent {
 	rt.watchers[threadID][ch] = uid
 	r := rt.runs[threadID]
 	rt.mu.Unlock()
-	if r != nil {
+	if r != nil && uid == r.userID {
 		rt.wake(r, "the thread was opened") // a parked agent: ready before the first message
 	}
 	return ch
@@ -310,18 +310,28 @@ func (rt *engine) toUser(uid int64, ev sseEvent) {
 }
 
 // publishThread sends the thread's current state to its viewers and to the
-// lists of its owner and of everyone it is shared with.
+// lists of its owner and of everyone it is shared with. Shared viewers receive
+// a sanitized copy without owner-only session controls (e.g. Remote Control).
 func (rt *engine) publishThread(t *store.Thread) {
 	rt.decorate(t)
-	ev := sseEvent{Name: "thread", Data: t}
-	rt.toThread(t.ID, ev)
+	ownerEv := sseEvent{Name: "thread", Data: t}
+	viewerEv := sseEvent{Name: "thread", Data: viewerThread(t)}
+	rt.mu.Lock()
+	for ch, uid := range rt.watchers[t.ID] {
+		if uid == t.UserID {
+			deliver(ch, ownerEv)
+		} else {
+			deliver(ch, viewerEv)
+		}
+	}
+	rt.mu.Unlock()
 	if t.Source == "panel" {
 		return // a panel's participant: in no list, its panel tells the person (panels.go)
 	}
-	rt.toUser(t.UserID, ev)
+	rt.toUser(t.UserID, ownerEv)
 	rt.s.notifyMobileBadge(t.UserID)
 	for _, uid := range rt.sharers(t.ID) {
-		rt.toUser(uid, ev)
+		rt.toUser(uid, viewerEv)
 	}
 }
 

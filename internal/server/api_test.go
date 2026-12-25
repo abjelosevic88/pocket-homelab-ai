@@ -427,16 +427,102 @@ func TestSharedThreads(t *testing.T) {
 	}
 
 	// shared = read only, also for someone who may run agents (bob): nobody
-	// but the owner sends, stops, renames, forks, shares or deletes
+	// but the owner sends, stops, renames, forks, rewinds, shares or deletes
 	for _, c := range []*client{bob, carol} {
 		c.want("POST", path+"/messages", map[string]string{"text": "hi"}, 403, nil)
 		c.want("POST", path+"/interrupt", nil, 403, nil)
+		c.want("POST", path+"/stop-idle", nil, 403, nil)
+		c.want("POST", path+"/restart", nil, 403, nil)
+		c.want("POST", path+"/requests/r1", map[string]string{"decision": "allow"}, 403, nil)
+		c.want("DELETE", path+"/queue", nil, 403, nil)
+		c.want("DELETE", path+"/queue/k1", nil, 403, nil)
+		c.want("POST", path+"/queue/k1/now", nil, 403, nil)
+		c.want("POST", path+"/queue/k1/edit", nil, 403, nil)
 		c.want("PATCH", path, map[string]string{"title": "mine now"}, 403, nil)
 		c.want("DELETE", path, nil, 403, nil)
 		c.want("GET", path+"/shares", nil, 403, nil)
 		c.want("PUT", path+"/shares", map[string]any{"shares": []any{}}, 403, nil)
 		c.want("POST", path+"/fork", nil, 403, nil)
+		c.want("POST", path+"/rewind", map[string]string{"key": "u1"}, 403, nil)
+		c.want("POST", path+"/side-question", map[string]string{"question": "what"}, 403, nil)
+		c.want("POST", path+"/retitle", nil, 403, nil)
+		c.want("POST", path+"/folder", map[string]string{"cwd": root}, 403, nil)
+		c.want("GET", path+"/mcp", nil, 403, nil)
+		c.want("POST", path+"/mcp", map[string]string{"action": "reconnect"}, 403, nil)
+		c.want("POST", path+"/remote-control", map[string]bool{"on": true}, 403, nil)
+		c.want("DELETE", path+"/heartbeats/1", nil, 403, nil)
+		c.want("POST", path+"/pin", map[string]bool{"pinned": false}, 403, nil)
+		c.want("POST", path+"/attach", map[string]string{"ref": "PRJ-1"}, 403, nil)
+		c.want("DELETE", path+"/attach", nil, 403, nil)
+		c.want("GET", path+"/review", nil, 403, nil)
+		c.want("GET", path+"/panels", nil, 403, nil)
+		c.want("GET", path+"/phase", nil, 403, nil)
+		c.want("GET", path+"/after", nil, 403, nil)
+		c.want("POST", path+"/after", map[string]string{"text": "later"}, 403, nil)
+		c.want("DELETE", path+"/after/j1", nil, 403, nil)
+		c.want("POST", path+"/after/j1/now", nil, 403, nil)
 	}
+
+	// Owner-only Remote Control URLs are stripped from shared viewer responses
+	// and live SSE thread updates.
+	s.rt.rcMu.Lock()
+	s.rt.rc[th.ID] = &rcState{RemoteControl: store.RemoteControl{State: "connected", URL: "https://claude.ai/code/session_secret"}}
+	s.rt.rcMu.Unlock()
+	var ownerGot, viewerGot struct {
+		Thread store.Thread `json:"thread"`
+	}
+	alice.want("GET", path, nil, 200, &ownerGot)
+	if ownerGot.Thread.RemoteControl == nil || ownerGot.Thread.RemoteControl.URL != "https://claude.ai/code/session_secret" {
+		t.Fatalf("owner missing remote control: %+v", ownerGot.Thread.RemoteControl)
+	}
+	bob.want("GET", path, nil, 200, &viewerGot)
+	if viewerGot.Thread.RemoteControl != nil {
+		t.Fatalf("shared viewer received remote control: %+v", viewerGot.Thread.RemoteControl)
+	}
+	bob.want("GET", "/api/v1/threads", nil, 200, &list)
+	if len(list) != 1 || list[0].RemoteControl != nil {
+		t.Fatalf("shared list leaked remote control: %+v", list)
+	}
+	ownerCh := s.rt.subscribeThread(th.ID, au.ID)
+	defer s.rt.unsubscribeThread(th.ID, ownerCh)
+	viewerCh := s.rt.subscribeThread(th.ID, bu.ID)
+	defer s.rt.unsubscribeThread(th.ID, viewerCh)
+	s.rt.publishThread(th)
+	if ev := <-ownerCh; ev.Data.(*store.Thread).RemoteControl == nil {
+		t.Fatal("owner SSE missing remote control")
+	}
+	if ev := <-viewerCh; ev.Data.(*store.Thread).RemoteControl != nil {
+		t.Fatalf("viewer SSE leaked remote control: %+v", ev.Data.(*store.Thread).RemoteControl)
+	}
+	s.rt.rcMu.Lock()
+	delete(s.rt.rc, th.ID)
+	s.rt.rcMu.Unlock()
+
+	// Viewer cannot delete an upload attached to a shared thread (404, not 409).
+	up := &store.Upload{ID: "up-shared", UserID: au.ID, ThreadID: &th.ID, Name: "pic.png", Mime: "image/png", Size: 4, Path: filepath.Join(root, "pic.png")}
+	if err := s.store.CreateUpload(t.Context(), up); err != nil {
+		t.Fatal(err)
+	}
+	bob.want("DELETE", "/api/v1/uploads/"+up.ID, nil, 404, nil)
+
+	// Viewer can only download already-cached sent-file snapshots, never trigger
+	// an on-demand shell/SSH read on the owner's machine.
+	secretFile := filepath.Join(root, "uncached.txt")
+	if err := os.WriteFile(secretFile, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sentIt := agent.Item{Key: "toolu_uncached", Kind: "tool", Tool: &agent.Tool{
+		Name: "SendUserFile", Kind: "file", Status: "done",
+		Files: []agent.SentFile{{Path: secretFile, Name: "uncached.txt"}},
+	}}
+	sentData, _ := json.Marshal(sentIt)
+	if _, err := s.store.UpsertItem(t.Context(), th.ID, sentIt.Key, sentIt.Kind, sentData, ""); err != nil {
+		t.Fatal(err)
+	}
+	bob.want("GET", path+"/sent-file?key=toolu_uncached&n=0", nil, 404, nil)
+	alice.want("GET", path+"/sent-file?key=toolu_uncached&n=0", nil, 200, nil)
+	// Once cached by the owner, the shared viewer can read the snapshot.
+	bob.want("GET", path+"/sent-file?key=toolu_uncached&n=0", nil, 200, nil)
 
 	// a share saved as "chat" before 0.158.0 reads only too
 	if err := s.store.SetShares(t.Context(), th.ID, []store.ThreadShare{{UserID: bu.ID, Role: "chat"}, {UserID: cu.ID, Role: "view"}}); err != nil {

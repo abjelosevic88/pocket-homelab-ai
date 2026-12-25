@@ -272,10 +272,21 @@ func (s *Server) handleSentFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := it.Tool.Files[n]
-	p, err := s.sentCopy(r.Context(), t, key, n, f)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, "Pocket AI has no copy of "+f.Name+": "+err.Error())
-		return
+	var p string
+	if t.UserID != me(r) {
+		// Shared viewers only read snapshots already saved for the thread;
+		// never trigger an on-demand shell or SSH read on the owner's machine.
+		p = s.sentPath(t.ID, key, n)
+		if _, err = os.Stat(p); err != nil {
+			writeErr(w, http.StatusNotFound, "Pocket AI has no copy of "+f.Name)
+			return
+		}
+	} else {
+		p, err = s.sentCopy(r.Context(), t, key, n, f)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "Pocket AI has no copy of "+f.Name+": "+err.Error())
+			return
+		}
 	}
 	fh, err := os.Open(p)
 	if err != nil {

@@ -99,25 +99,25 @@ function viewOf(f: SentFile): View {
   return ''
 }
 
-function SentFiles({ tool, itemKey, threadId }: { tool: ToolInfo; itemKey: string; threadId?: string }) {
+function SentFiles({ tool, itemKey, threadId, allowPanel }: { tool: ToolInfo; itemKey: string; threadId?: string; allowPanel?: boolean }) {
   const caption = typeof (tool.input as { caption?: unknown } | null)?.caption === 'string' ? tool.title : ''
   if (tool.status === 'error' || tool.status === 'denied' || !threadId) {
     return <ToolRow tool={tool} />
   }
-  return <FileCards files={tool.files || []} itemKey={itemKey} threadId={threadId} caption={caption} attach={tool.display === 'attach'} busy={tool.status === 'running'} />
+  return <FileCards files={tool.files || []} itemKey={itemKey} threadId={threadId} caption={caption} attach={tool.display === 'attach'} busy={tool.status === 'running'} allowPanel={allowPanel} />
 }
 
 // Earlier chats have links only. Resolve those under the viewer's own Files
 // permissions on click. Never prefetch paths from assistant prose.
-const LinkedFiles = memo(function LinkedFiles({ text, threadId, itemKey, sent }: { text: string; threadId: string; itemKey: string; sent?: string[] }) {
+const LinkedFiles = memo(function LinkedFiles({ text, threadId, itemKey, sent, allowPanel }: { text: string; threadId: string; itemKey: string; sent?: string[]; allowPanel?: boolean }) {
   const place = useContext(FileLinkContext)
   const paths = useMemo(() => place?.showFileCards ? linkedFiles(text, place.cwd) : [], [text, place])
   const files = paths.filter(p => !sent?.includes(p)).map(path => ({ name: baseOf(path), path }))
   if (!files.length || !place) return null
-  return <FileCards files={files} itemKey={itemKey} threadId={threadId} linkedHost={place.host} />
+  return <FileCards files={files} itemKey={itemKey} threadId={threadId} linkedHost={place.host} allowPanel={allowPanel} />
 })
 
-function FileCards({ files, itemKey, threadId, caption, attach, busy, linkedHost }: { files: SentFile[]; itemKey: string; threadId: string; caption?: string; attach?: boolean; busy?: boolean; linkedHost?: number }) {
+function FileCards({ files, itemKey, threadId, caption, attach, busy, linkedHost, allowPanel }: { files: SentFile[]; itemKey: string; threadId: string; caption?: string; attach?: boolean; busy?: boolean; linkedHost?: number; allowPanel?: boolean }) {
   const [open, setOpen] = useState<number | null>(null)
   const url = (n: number, download = false) => linkedHost === undefined ? sentURL(threadId, itemKey, n, download)
     : rawURL(linkedHost, files[n].path, download) + (download ? '' : '&preview=1')
@@ -130,7 +130,7 @@ function FileCards({ files, itemKey, threadId, caption, attach, busy, linkedHost
       {!busy && pics.length > 0 && <Images images={pics.map(({ f, n }) => ({ id: `${itemKey}-${n}`, name: f.name, url: url(n) }) as ItemImage)} />}
       {!busy && files.map((f, n) => {
         // Text files open right here, to read and copy, and still download.
-        if (viewOf(f) === 'text') return <SentText key={n} f={f} url={url(n)} download={url(n, true)} threadId={threadId} />
+        if (viewOf(f) === 'text') return <SentText key={n} f={f} url={url(n)} download={url(n, true)} threadId={allowPanel ? threadId : undefined} />
         const view = attach || (linkedHost === undefined && isImage(f)) ? '' : viewOf(f)
         const body = <>
           <span className="sent-ext">{fileExt(f.name)}</span>
@@ -286,7 +286,7 @@ function FoldedNote({ f }: { f: Folded }) {
   )
 }
 
-export const ItemView = memo(function ItemView({ item, showThinking, threadId, ownerId, ownerName, onMoveFolder }: { item: Item; showThinking: boolean; threadId?: string; ownerId?: number; ownerName?: string; onMoveFolder?: () => void }) {
+export const ItemView = memo(function ItemView({ item, showThinking, threadId, ownerId, ownerName, onMoveFolder, allowPanel }: { item: Item; showThinking: boolean; threadId?: string; ownerId?: number; ownerName?: string; onMoveFolder?: () => void; allowPanel?: boolean }) {
   switch (item.kind) {
     case 'user': {
       const pics = [...(item.images || []), ...logImages(threadId, item.key, item.log_images || 0)]
@@ -312,7 +312,7 @@ export const ItemView = memo(function ItemView({ item, showThinking, threadId, o
       return <Thinking text={item.text || ''} defaultOpen={showThinking} />
     case 'tool':
       if (!item.tool) return null
-      if (item.tool.kind === 'file') return <SentFiles tool={item.tool} itemKey={item.key} threadId={threadId} />
+      if (item.tool.kind === 'file') return <SentFiles tool={item.tool} itemKey={item.key} threadId={threadId} allowPanel={allowPanel} />
       return (
         <>
           <ToolRow tool={item.tool} />
@@ -409,8 +409,8 @@ export function Timeline({ items, showThinking, streamingKey, onFork, onLookup, 
         <div key={entry.key} className={`tl-item ${initial.current!.has(it.key) ? '' : 'appear'} ${it.key === streamingKey ? 'streaming' : ''}`}>
           {entry.type === 'tools' ? <ToolActivity items={entry.items} /> : it.kind === 'turn' && it.turn ? <TurnFoot t={it.turn} text={said.get(it.key)} onLookup={onLookup && said.get(it.key) ? () => onLookup(said.get(it.key)!) : undefined} onFork={onFork ? () => onFork(it.key) : undefined} panel={panelFrom && said.get(it.key) ? { name: panelFrom.name, threadId: panelFrom.threadId, material: () => panelFrom.material(it.key) } : undefined}
               onRewindHere={onRewind && nextUser.has(it.key) ? () => onRewind(nextUser.get(it.key)!, false) : undefined} rewindDisabled={rewindDisabled} />
-            : <ItemView item={it} showThinking={showThinking} threadId={claudeLog || it.tool?.kind === 'file' ? threadId : undefined} ownerId={owner?.id} ownerName={owner?.name} onMoveFolder={onMoveFolder} />}
-          {threadId && it.kind === 'assistant' && it.key !== streamingKey && it.text && <LinkedFiles text={it.text} threadId={threadId} itemKey={it.key} sent={sentByReply.get(it.key)} />}
+            : <ItemView item={it} showThinking={showThinking} threadId={claudeLog || it.tool?.kind === 'file' ? threadId : undefined} ownerId={owner?.id} ownerName={owner?.name} onMoveFolder={onMoveFolder} allowPanel={!!panelFrom} />}
+          {threadId && it.kind === 'assistant' && it.key !== streamingKey && it.text && <LinkedFiles text={it.text} threadId={threadId} itemKey={it.key} sent={sentByReply.get(it.key)} allowPanel={!!panelFrom} />}
           {it.kind === 'user' && !it.queued && !it.unsent && (onEdit || onRewind) && <div className="message-actions">
             {onEdit && <button type="button" className="btn ghost icon-only xs" disabled={rewindDisabled} onClick={() => onEdit(it)} title={rewindDisabled ? 'Stop the agent and clear its queue before editing' : 'Edit message'} aria-label="Edit message"><Icon name="edit" size={14} /></button>}
             {onRewind && <button type="button" className="btn ghost icon-only xs" disabled={rewindDisabled} onClick={() => onRewind(it)} title={rewindDisabled ? 'Stop the agent and clear its queue before rewinding' : 'Rewind here (removes this message and everything after it)'} aria-label="Rewind here"><Icon name="undo" size={14} /></button>}

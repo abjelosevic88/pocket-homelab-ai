@@ -50,6 +50,18 @@ func (s *Server) threadAccess(ctx context.Context, u *store.User, id string) (*s
 	return t, accessView // shared = read only, whatever role was saved
 }
 
+// viewerThread returns a copy of a decorated thread safe to send to a shared
+// viewer: owner-only session controls such as Claude Remote Control URLs are
+// stripped so a viewer never receives a link into the owner's session.
+func viewerThread(t *store.Thread) *store.Thread {
+	if t == nil || t.RemoteControl == nil {
+		return t
+	}
+	cp := *t
+	cp.RemoteControl = nil
+	return &cp
+}
+
 // threadAs loads the thread for a request that needs at least the given
 // access: no access at all is a 404, too little a 403.
 func (s *Server) threadAs(w http.ResponseWriter, r *http.Request, need int) *store.Thread {
@@ -65,7 +77,11 @@ func (s *Server) threadAs(w http.ResponseWriter, r *http.Request, need int) *sto
 		writeErr(w, http.StatusForbidden, "this chat is shared with you to read only")
 		return nil
 	}
-	return s.rt.decorate(t)
+	t = s.rt.decorate(t)
+	if level < accessOwner {
+		return viewerThread(t)
+	}
+	return t
 }
 
 // ---------- the engine's copy of every share ----------
@@ -239,7 +255,7 @@ func (s *Server) sharedThreads(ctx context.Context, uid int64) []*store.Thread {
 	out := []*store.Thread{}
 	for _, id := range s.rt.sharedWith(uid) {
 		if t, err := s.store.GetThreadAny(ctx, id); err == nil && !t.Archived {
-			out = append(out, s.rt.decorate(t))
+			out = append(out, viewerThread(s.rt.decorate(t)))
 		}
 	}
 	return out
