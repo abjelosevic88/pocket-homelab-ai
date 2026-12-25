@@ -121,6 +121,12 @@ func TestACPTurnPlain(t *testing.T) {
 	if a := r.items[r.order[4]]; a.Text != "Two files." {
 		t.Fatalf("answer %q", a.Text)
 	}
+	// every chunk streams as a delta, the first one too: an item that opens
+	// with text is kept as finished, and the copy a reload mid-turn shows
+	// then starts at the second chunk
+	if r.deltas != "Let me look.Two files." {
+		t.Fatalf("streamed %q", r.deltas)
+	}
 	if len(r.ctx) == 0 || r.ctx[len(r.ctx)-1].Tokens != 1200 {
 		t.Fatalf("context %+v", r.ctx)
 	}

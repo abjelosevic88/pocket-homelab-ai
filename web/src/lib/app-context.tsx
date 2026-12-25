@@ -280,7 +280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const hub = (window as unknown as { pocketHub?: { setStatus: (text: string | null) => void; setItems?: (items: HubItem[], onOpen: (id: string) => void) => void } }).pocketHub
     if (!hub) return
     const mine = (threads || []).filter(t => !t.owner_id || t.owner_id === user?.id)
-    const n = mine.filter(t => t.status === 'running').length
+    const n = mine.filter(t => t.status === 'running' && !t.quiet).length
     hub.setStatus(n ? `${n} working` : null)
     const state = (t: Thread) => t.status === 'waiting' ? 'needs-you' : t.status === 'error' ? 'failed' : t.status === 'running' ? 'working' : t.unread ? 'unread' : ''
     const rank: Record<string, number> = { 'needs-you': 0, failed: 1, working: 2, unread: 3 }

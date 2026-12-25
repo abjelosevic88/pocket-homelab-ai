@@ -345,6 +345,8 @@ export interface Thread {
   subagents?: Subagent[]
   /** shell commands and monitors still running in the background */
   background?: BackgroundTask[]
+  /** Its turn is open, but the agent has answered and only waits for commands it started (in `background`): shown calm, not as working. */
+  quiet?: boolean
   last_prompt?: string
   prompt_at?: string
   /** Whose thread it is, and who else may open it (shared threads). */

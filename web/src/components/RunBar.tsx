@@ -1,10 +1,11 @@
 // The bar under a working thread: who is working, for how long, sub-agents
 // on the go, and a fork button that opens the fork in
-// a new tab. Once the turn is over and only background work is left, it
-// switches to the calmer background look.
+// a new tab. Once the turn is over and only background work is left (or the
+// turn is quiet: answered, waiting for its own commands), it switches to the
+// calmer background look.
 import { useNavigate } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
-import { BgMark, backgroundLabel, backgroundSince, backgroundTitle } from './Background'
+import { BgMark, backgroundLabel, backgroundSince, backgroundTitle, backgroundWord, isQuiet } from './Background'
 import { useApp } from '../lib/app-context'
 import { installedApp, openInParent, parentTabs } from '../lib/embed'
 import type { Item, Thread } from '../lib/types'
@@ -48,7 +49,8 @@ export function RunBar({ t, items, reconnecting, owner = true, canFork = true }:
   const now = useNow(1000)
   const tools = items.filter(it => it.kind === 'tool' && it.tool?.status === 'running' && it.tool.kind !== 'task')
   const waiting = t.status === 'waiting' || t.pending > 0
-  const turnOver = t.status !== 'running' && !waiting
+  // calm: the turn is over, or it is open but the agent only waits for its own commands
+  const turnOver = (t.status !== 'running' && !waiting) || isQuiet(t)
   const since = turnOver ? backgroundSince(t) || t.activity_at : t.prompt_at || t.activity_at
   const origin = running.find(r => r.session_id === t.provider_session_id)?.origin || ''
   const what = waiting ? (owner ? 'Waiting for you' : `Waiting for ${t.owner_name || 'the owner'}`) : reconnecting || t.reconnecting ? 'Working · reconnecting…' : t.reattached ? 'Working · reconnected after the restart' : t.external ? `Working ${WHERE[origin] || 'elsewhere'}` : 'Working…'
@@ -59,7 +61,7 @@ export function RunBar({ t, items, reconnecting, owner = true, canFork = true }:
       <div className="run-bar-row">
         {turnOver ? <>
           <BgMark size={14} />
-          <span className="run-bar-what ellipsis" title={backgroundTitle(t)}><span className="bg-word">In the background</span>{tasks < 2 && <> · {backgroundLabel(t)}</>}</span>
+          <span className="run-bar-what ellipsis" title={backgroundTitle(t)}><span className="bg-word">{backgroundWord(t)}</span>{tasks < 2 && <> · {backgroundLabel(t)}</>}</span>
         </> : <>
           <RunDots waiting={waiting} size={14} />
           <span className="run-bar-what ellipsis" title={!waiting ? tools[0]?.tool?.title : undefined}>{what}</span>

@@ -1072,7 +1072,12 @@ func (s *acpSession) notify(method string, params json.RawMessage) {
 			s.text[key] = b
 			s.textKey, s.textKind = key, kind
 			b.WriteString(block.Text)
-			out = append(out, Item{Key: key, Kind: kind, Text: block.Text})
+			// opened empty and filled by deltas, as the other agents' text is:
+			// an item that arrives with text counts as finished, so the copy
+			// kept while it streams (what a reload mid-turn shows) began at
+			// the second chunk, and thinking was kept as an answer
+			out = append(out, Item{Key: key, Kind: kind})
+			delta = [2]string{key, block.Text}
 			return
 		}
 		b.WriteString(block.Text)

@@ -13,7 +13,7 @@ import { ProviderBadge } from './bits'
 import { Icon } from './icons'
 import { errMsg, useToast } from './ui'
 import { PrivacyChip } from './ShareDialog'
-import { BgMark, backgroundLabel, backgroundSince, backgroundTitle, hasBackground } from './Background'
+import { BgMark, backgroundLabel, backgroundSince, backgroundTitle, backgroundWord, hasBackground, isQuiet } from './Background'
 
 /** Four dots taking turns — the "working" mark used everywhere. */
 export function RunDots({ waiting = false, size = 14 }: { waiting?: boolean; size?: number }) {
@@ -59,6 +59,8 @@ export function useOpenRunning() {
 
 export interface RunningEntry extends RunningItem {
   projRef: string
+  /** its turn is open, but it has answered and only waits for its own commands */
+  quiet?: boolean
 }
 
 export interface BackgroundEntry {
@@ -70,14 +72,16 @@ export interface BackgroundEntry {
 export function useRunningEntries(includeBackground = true) {
   const { running: raw, threads } = useApp()
   const proj = useProjectsLink()
+  // a quiet turn (answered, waiting for its own commands) is listed with the
+  // background work where that is shown, and calm among the prompts where not
   const running = useMemo<RunningEntry[]>(() => raw.map(r => {
     const t = r.thread_id ? threads?.find(x => x.id === r.thread_id) : undefined
     const projRef = r.projects_ref || projectsRef(t)
-    return { ...(t?.title ? { ...r, title: t.title } : r), projRef }
-  }), [raw, threads, proj?.threads])
+    return { ...(t?.title ? { ...r, title: t.title } : r), projRef, quiet: isQuiet(t) }
+  }).filter(r => !(includeBackground && r.quiet)), [includeBackground, raw, threads, proj?.threads])
   const bg = useMemo<BackgroundEntry[]>(() => includeBackground ? (threads || [])
-    .filter(t => !t.archived && t.status !== 'running' && t.status !== 'waiting' && !t.pending && hasBackground(t)
-      && !raw.some(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id)))
+    .filter(t => !t.archived && hasBackground(t) && (isQuiet(t) || (t.status !== 'running' && t.status !== 'waiting' && !t.pending
+      && !raw.some(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id)))))
     .map(thread => ({ thread, projRef: projectsRef(thread) })) : [], [includeBackground, threads, raw, proj?.threads])
   return { running, bg }
 }
@@ -132,7 +136,7 @@ export function RunningList({ compact = false, onOpened }: { compact?: boolean; 
               <span className="th-meta">
                 {projRef && <ProjectsBadge refKeyStr={projRef} compact />}
                 <PrivacyChip sharedWith={t.shares?.map(s => s.name)} iconOnly />
-                <span className="ellipsis"><span className="bg-word">In the background</span> · {backgroundLabel(t)}</span>
+                <span className="ellipsis"><span className="bg-word">{backgroundWord(t)}</span> · {backgroundLabel(t)}</span>
               </span>
             </span>
             <span className="run-time tnum">{elapsed(backgroundSince(t) || t.activity_at, now)}</span>
@@ -148,7 +152,7 @@ export function RunningList({ compact = false, onOpened }: { compact?: boolean; 
         {running.map((r, i) => (
           <button key={r.provider + r.session_id + r.thread_id} type="button" className={`run-card ${r.status} ${r.projRef ? 'is-projects' : ''}`} style={{ animationDelay: `${Math.min(i, 8) * 45}ms` }} onClick={() => open(r)}>
             <span className="run-card-top">
-              <RunDots waiting={r.status === 'waiting'} />
+              {r.quiet ? <BgMark size={14} /> : <RunDots waiting={r.status === 'waiting'} />}
               <ProviderBadge provider={r.provider} size="xs" />
               {r.projRef ? <ProjectsBadge refKeyStr={r.projRef} /> : <span className={`origin-chip o-${r.origin}`}>{ORIGIN[r.origin] || r.origin}</span>}
               <PrivacyChip sharedWith={r.shared_with} />
@@ -157,7 +161,7 @@ export function RunningList({ compact = false, onOpened }: { compact?: boolean; 
             </span>
             <span className="run-title">{r.title || 'Session'}</span>
             {r.prompt && r.prompt !== r.title && <span className="run-prompt">“{r.prompt}”</span>}
-            <span className="run-foot muted xsmall"><Icon name="folder" size={11} />{baseName(r.cwd) || '~'}{r.status === 'waiting' && <b className="warn-text"> · needs you</b>}{!!r.subagents && <span> · {r.subagents} sub-agent{r.subagents === 1 ? '' : 's'} working</span>}{!r.thread_id && <span> · tap to follow live</span>}</span>
+            <span className="run-foot muted xsmall"><Icon name="folder" size={11} />{baseName(r.cwd) || '~'}{r.status === 'waiting' && <b className="warn-text"> · needs you</b>}{r.quiet && <span className="bg-word"> · waiting for its commands</span>}{!!r.subagents && <span> · {r.subagents} sub-agent{r.subagents === 1 ? '' : 's'} working</span>}{!r.thread_id && <span> · tap to follow live</span>}</span>
           </button>
         ))}
       </div>

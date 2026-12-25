@@ -121,6 +121,9 @@ type Thread struct {
 	// Background work other than sub-agents (shell commands, monitors) a live
 	// session is running, even after its turn is over.
 	Background any `json:"background,omitempty"`
+	// Quiet: its turn is still open, but the agent has said its piece and only
+	// waits for commands it started (Background lists them): not at work.
+	Quiet bool `json:"quiet,omitempty"`
 	// RemoteControl: Claude Remote Control is on (nil = off).
 	RemoteControl *RemoteControl `json:"remote_control,omitempty"`
 	// Sharing: who else may open it, and whose it is.

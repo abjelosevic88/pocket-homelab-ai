@@ -9,7 +9,7 @@ import { providerIcon, threadTitle } from '../lib/format'
 import { accessOf } from '../lib/share'
 import type { ProviderId, Thread } from '../lib/types'
 import { Icon } from './icons'
-import { BgMark, backgroundTitle, hasBackground } from './Background'
+import { BgMark, backgroundTitle, hasBackground, isQuiet } from './Background'
 import { copyText, download, errMsg, type MenuItem, MenuButton, useContextMenu, useToast } from './ui'
 import { useThreadMenu } from './ThreadMenu'
 import { keyCaps, useShortcuts } from '../lib/shortcuts'
@@ -496,7 +496,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
           const id = r.id
           const t = byId.get(id)
           const on = id === active
-          const busy = working(t)
+          const busy = working(t) && !isQuiet(t)
           const tg = termGroup(id)
           const tts = tg ? idsOf(tg.root).map(x => term.byId.get(x)).filter(x => !!x) : []
           const tLead = tg ? term.byId.get(tg.focus) || tts[0] : undefined
@@ -532,7 +532,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
                 {tBusy ? <span className="tab-term-busy" role="img" aria-label="Running a command"><RunDots size={11} /></span> : <Icon name="terminal" size={13} />}
               </span> : <span className={`tab-ico ${t?.provider || ''}`}>
                 {busy ? <span className={`tab-busy ${t?.status === 'waiting' || (t?.pending || 0) > 0 ? 'waiting' : ''}`} role="img" aria-label="Working" />
-                  : t && hasBackground(t) ? <span className="tab-bg" role="img" aria-label="Still running in the background" title={backgroundTitle(t)}><BgMark size={11} /></span>
+                  : t && hasBackground(t) ? <span className="tab-bg" role="img" aria-label={isQuiet(t) ? 'Waiting for its commands' : 'Still running in the background'} title={backgroundTitle(t)}><BgMark size={11} /></span>
                   : t?.unread && !on ? <span className="tab-done" role="img" aria-label="Done, new reply" title="Done — new reply" />
                   : <Icon name={providerIcon(t?.provider)} size={13} />}
               </span>}
@@ -562,7 +562,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
               const ticketId = refKey(ref)
               const issue = issues[ref]
               const on = id === active
-              const busy = working(t) || !!runItem
+              const busy = (working(t) || !!runItem) && !isQuiet(t)
               const waiting = t?.status === 'waiting' || (t?.pending || 0) > 0 || runItem?.status === 'waiting'
               const provider = t?.provider || runItem?.provider
               const tip = [ticketId, issue?.title, issue?.team_name || refHost(ref)].filter(Boolean).join(' · ')
@@ -578,7 +578,7 @@ export function TabBar({ tabs, active, close, move, moveGroup, closed, archivedC
                   onMouseDown={e => { if (e.button === 1) e.preventDefault() }}>
                   <span className={`tab-ico ${provider || ''}`}>
                     {busy ? <span className={`tab-busy ${waiting ? 'waiting' : ''}`} role="img" aria-label={waiting ? 'Waiting for you' : 'Working'} />
-                      : t && hasBackground(t) ? <span className="tab-bg" role="img" aria-label="Still running in the background" title={backgroundTitle(t)}><BgMark size={11} /></span>
+                      : t && hasBackground(t) ? <span className="tab-bg" role="img" aria-label={isQuiet(t) ? 'Waiting for its commands' : 'Still running in the background'} title={backgroundTitle(t)}><BgMark size={11} /></span>
                       : t?.unread && !on ? <span className="tab-done" role="img" aria-label="Done, new reply" title="Done — new reply" />
                       : <Icon name={providerIcon(provider)} size={13} />}
                   </span>

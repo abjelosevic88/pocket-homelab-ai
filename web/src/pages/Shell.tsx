@@ -28,6 +28,7 @@ import SkillsPage from './SkillsPage'
 import SkillPage from './SkillPage'
 import AwayPage, { AwayBanner } from './AwayPage'
 import WorktreesPage from './WorktreesPage'
+import { isQuiet } from '../components/Background'
 import FilesPage from './FilesPage'
 import FileView from './FileView'
 import { NotebookPage, NotebooksPage } from './NotebooksPage'
@@ -109,8 +110,10 @@ function ShellInner() {
   const tabsOn = settings?.thread_tabs !== false && !mobile && !embedded
   const tabs = useTabs(tabsOn)
   const mine = (threads || []).filter(t => !t.owner_id || t.owner_id === user?.id)
+  // (a quiet turn, answered and waiting for its own commands, is not "busy")
+  const quietIds = new Set(mine.filter(isQuiet).map(t => t.id))
   useBusyFavicon(
-    running.some(r => r.status === 'running') || mine.some(t => t.status === 'running'),
+    running.some(r => r.status === 'running' && !quietIds.has(r.thread_id)) || mine.some(t => t.status === 'running' && !isQuiet(t)),
     running.some(r => r.status === 'waiting') || mine.some(t => t.status === 'waiting' || t.pending > 0))
   useEffect(() => setDrawerOpen(false), [drawer, loc.pathname])
   // embedded: the framing app hears the open thread's state as it changes

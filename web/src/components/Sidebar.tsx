@@ -11,7 +11,7 @@ import { sortThreads, useApp } from '../lib/app-context'
 import { baseName, stamp, threadTitle } from '../lib/format'
 import { safeSnippet } from '../lib/markdown'
 import type { SearchHit, Thread } from '../lib/types'
-import { BgMark, backgroundSince, backgroundTitle, hasBackground } from './Background'
+import { BgMark, backgroundSince, backgroundTitle, hasBackground, isQuiet } from './Background'
 import { ProviderBadge, ThreadStatus } from './bits'
 import { Icon } from './icons'
 import { type Option, Select } from './Select'
@@ -47,8 +47,9 @@ export function ThreadRow({ t, active, onOpen, onContextMenu, child }: { t: Thre
   // working in Pocket AI, or in Paseo / a terminal on the same session
   const run = running.find(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id))
   const waiting = t.status === 'waiting' || t.pending > 0 || run?.status === 'waiting'
-  const working = waiting || t.status === 'running' || !!run
-  // the turn is over but commands, monitors or sub-agents still run
+  // (a quiet turn: answered, only waiting for its own commands)
+  const working = (waiting || t.status === 'running' || !!run) && !isQuiet(t)
+  // the turn is over, or quiet, but commands, monitors or sub-agents still run
   const bg = !working && hasBackground(t)
   const paused = projectsPaused(t)
   return (
@@ -69,7 +70,7 @@ export function ThreadRow({ t, active, onOpen, onContextMenu, child }: { t: Thre
         {working ? <RowTimer since={run?.prompt_at || t.prompt_at || t.activity_at} />
           : bg ? <RowTimer since={backgroundSince(t) || t.activity_at} />
           : <span className="th-time">{stamp(t.activity_at)}</span>}
-        {bg ? <span className="tstat bg" title={backgroundTitle(t)} aria-label="Still running in the background"><BgMark size={12} /></span>
+        {bg ? <span className="tstat bg" title={backgroundTitle(t)} aria-label={isQuiet(t) ? 'Waiting for its commands' : 'Still running in the background'}><BgMark size={12} /></span>
           : <ThreadStatus t={working ? { ...t, status: waiting ? 'waiting' : 'running' } : t} />}
       </span>
     </button>

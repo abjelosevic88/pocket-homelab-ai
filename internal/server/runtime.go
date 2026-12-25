@@ -109,6 +109,12 @@ type run struct {
 	parkedAt, wokeAt time.Time
 	// linkAgent is its place on its machine's link (machine_link_agents.go)
 	linkAgent *linkAgent
+	// said / saidKind: when the agent last produced something of its own in
+	// this turn (text, thinking, a new tool call) and what; quiet: the turn
+	// is shown as waiting for its commands (quiet.go)
+	said     time.Time
+	saidKind string
+	quiet    bool
 }
 
 // taskHold caps how long background tasks keep an otherwise quiet agent
@@ -190,6 +196,12 @@ func (rt *engine) decorate(t *store.Thread) *store.Thread {
 		}
 		if len(r.tasks) > 0 {
 			t.Background = append([]agent.Task(nil), r.tasks...)
+		}
+		if r.quiet && r.running {
+			t.Quiet = true
+			if len(r.tasks) == 0 {
+				t.Background = r.waitingOn()
+			}
 		}
 		t.Reconnecting = r.linkDown
 		r.mu.Unlock()
@@ -406,6 +418,7 @@ func (rt *engine) flusher(ctx context.Context) {
 		rt.mu.Unlock()
 		for _, r := range runs {
 			rt.flush(r)
+			rt.checkQuiet(r)
 		}
 	}
 }
@@ -1320,6 +1333,14 @@ func (k *runSink) Item(it agent.Item) {
 	r := k.r
 	r.mu.Lock()
 	r.lastUsed = time.Now()
+	// a tool call already on screen that changes is its command, not the agent
+	// (nor is the closing copy of a text that streamed in already)
+	prev := r.live[it.Key]
+	own := it.Kind == "tool" && prev == nil ||
+		(it.Kind == "assistant" || it.Kind == "thinking") && (prev == nil || it.Text != "" && it.Text != prev.Text)
+	if own && r.spoke(it.Kind) {
+		defer k.rt.republish(r.threadID)
+	}
 	streaming := (it.Kind == "assistant" || it.Kind == "thinking") && it.Text == "" ||
 		it.Kind == "tool" && it.Tool != nil && it.Tool.Status == "running"
 	if streaming {
@@ -1373,6 +1394,9 @@ func (k *runSink) Delta(key, field, text string) {
 	}
 	r.dirty[key] = true
 	r.lastUsed = time.Now()
+	if field != "output" && r.spoke(it.Kind) { // a command's output is not the agent
+		defer k.rt.republish(r.threadID)
+	}
 	if r.replaying {
 		r.replayed[key] = true
 		r.mu.Unlock()
@@ -2182,6 +2206,7 @@ func (k *runSink) TurnStarted() {
 	r := k.r
 	r.mu.Lock()
 	r.running = true
+	r.said, r.saidKind, r.quiet = time.Now(), "", false
 	r.mu.Unlock()
 	k.rt.setStatus(r.threadID, "running", "")
 }
@@ -2199,6 +2224,7 @@ func (k *runSink) TurnDone(ti agent.TurnInfo) {
 	rt.flush(r)
 	r.mu.Lock()
 	r.running = false
+	r.quiet = false
 	r.turnCount++
 	expired := make([]string, 0, len(r.pending))
 	for id := range r.pending {

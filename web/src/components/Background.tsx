@@ -14,6 +14,13 @@ const KIND: Record<BackgroundTask['kind'], string> = {
   monitor: 'Watching',
 }
 
+/** The turn is open, but the agent has answered and only waits for commands
+ * it started (Antigravity keeps a turn open for those): calm, not a spinner. */
+export const isQuiet = (t?: Thread) => !!t?.quiet && t.status === 'running' && !t.pending
+
+/** "In the background" · "Waiting for its commands" (a quiet turn) */
+export const backgroundWord = (t: Thread) => isQuiet(t) ? 'Waiting for its commands' : 'In the background'
+
 /** Sub-agents or background tasks still going. */
 export const hasBackground = (t: Thread) => !!t.background?.length || !!t.subagents?.length
 
@@ -34,6 +41,6 @@ export function backgroundLabel(t: Thread) {
 /** Everything a thread runs in the background, for a tooltip. */
 export function backgroundTitle(t: Thread) {
   const subs = t.subagents?.length || 0
-  return ['Still running in the background:', ...(t.background || []).map(b => `• ${b.description || KIND[b.kind]}`),
+  return [isQuiet(t) ? 'Answered, and waiting for commands it started:' : 'Still running in the background:', ...(t.background || []).map(b => `• ${b.description || KIND[b.kind]}`),
     ...(subs ? [`• ${subs === 1 ? '1 sub-agent' : `${subs} sub-agents`}`] : [])].join('\n')
 }
