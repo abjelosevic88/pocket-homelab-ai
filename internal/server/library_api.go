@@ -109,7 +109,7 @@ func (s *Server) handleDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	var out *dirListing
 	if h != nil {
-		out, err = s.listRemoteDirs(r.Context(), h, r.URL.Query().Get("path"), queryBool(r, "hidden"))
+		out, err = s.listRemoteDirsOpts(r.Context(), h, r.URL.Query().Get("path"), queryBool(r, "hidden"), queryBool(r, "refresh"))
 	} else {
 		out, err = s.listDirsNear(r.Context(), r.URL.Query().Get("path"), queryBool(r, "hidden"))
 	}
@@ -136,6 +136,10 @@ type dirListing struct {
 	Places []string `json:"places,omitempty"`
 	// Missing: the folder asked for does not exist; Path is the nearest one that does.
 	Missing string `json:"missing,omitempty"`
+	// Live: KVM host listing was fetched live from the VDI on this request.
+	Live bool `json:"live,omitempty"`
+	// Note: non-fatal hint (e.g. live VDI listing skipped because capture is busy).
+	Note string `json:"note,omitempty"`
 }
 
 // listDirs lists the sub-folders of p (home when empty) inside the roots.

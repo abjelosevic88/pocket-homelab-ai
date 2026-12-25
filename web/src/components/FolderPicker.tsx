@@ -1,6 +1,6 @@
 // Pick the folder an agent starts in: workspaces first, or browse the server
 // (or, with host, another machine over ssh).
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { api, qs, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { baseName, shortPath } from '../lib/format'
@@ -19,7 +19,9 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
   const kvmRoot = (kvmHostRoot(hostObj) || '').replace(/\/$/, '')
   const showPath = (p?: string) => isKvm ? formatKvmPath(p, hostObj) : shortPath(p)
   const [path, setPath] = useState(value || (isKvm ? kvmRoot : ''))
-  const [n, setN] = useState(0) // "Try again"
+  const [n, setN] = useState(0) // "Try again" / live refresh
+  const refreshNext = useRef(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [hidden, setHidden] = useState(false)
   const [list, setList] = useState<DirListing | null>(null)
   const [err, setErr] = useState('')
@@ -30,7 +32,6 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
   const [make, setMake] = useState<'' | 'folder' | 'clone'>('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
-  const [syncing, setSyncing] = useState(false)
   const [history, setHistory] = useState<FolderHistory | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -56,12 +57,27 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
 
   useEffect(() => {
     let live = true
+    const forceRefresh = refreshNext.current
+    refreshNext.current = false
     setErr('')
     setLoading(true)
-    api.get<DirListing>(`${V1}/fs/dirs${qs({ path, host: host || undefined, hidden: hidden ? 1 : undefined })}`)
-      .then(d => { if (live) { setList(d); setTyped(d.path); if (host && d.home) setPlaces([d.home, ...(d.places || [])]) } })
-      .catch(e => { if (live) { setErr(errMsg(e)); if (!list) setList({ path, parent: '', dirs: [], roots: [] }) } })
-      .finally(() => { if (live) setLoading(false) })
+    if (forceRefresh) setRefreshing(true)
+    api.get<DirListing>(`${V1}/fs/dirs${qs({ path, host: host || undefined, hidden: hidden ? 1 : undefined, refresh: forceRefresh ? 1 : undefined })}`)
+      .then(d => {
+        if (!live) return
+        setList(d)
+        setTyped(d.path)
+        if (host && d.home) setPlaces([d.home, ...(d.places || [])])
+        if (forceRefresh) {
+          toast(`Loaded ${d.dirs.length} ${d.dirs.length === 1 ? 'folder' : 'folders'} from VDI`, 'ok')
+        }
+      })
+      .catch(e => {
+        if (!live) return
+        setErr(errMsg(e))
+        if (!list) setList({ path, parent: '', dirs: [], roots: [] })
+      })
+      .finally(() => { if (live) { setLoading(false); setRefreshing(false) } })
     return () => { live = false }
   }, [path, host, n, hidden]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -89,13 +105,10 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy('') }
   }
 
-  const syncKvm = async () => {
-    setSyncing(true)
-    try {
-      const r = await api.post<{ ok: boolean; message: string; vdi_root?: string }>(`${V1}/hosts/${host}/kvm/sync-folders`)
-      toast(r.message || 'VDI folders synced', 'ok')
-      setN(x => x + 1)
-    } catch (e) { toast(errMsg(e), 'err') } finally { setSyncing(false) }
+  const refreshKvmHere = () => {
+    if (loading) return
+    refreshNext.current = true
+    setN(x => x + 1)
   }
 
   const effectiveKvmRoot = (kvmRoot || list?.home || '').replace(/\/$/, '')
@@ -168,9 +181,9 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
           </div>
           <div className="folder-actions">
             {isKvm && (
-              <button type="button" className="btn ghost sm" disabled={syncing} onClick={() => void syncKvm()} title="Fetch folders from the VDI over HDMI/USB">
-                {syncing ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
-                {syncing ? 'Syncing…' : 'Sync VDI folders'}
+              <button type="button" className="btn ghost sm" disabled={loading} onClick={refreshKvmHere} title="Run live ls on the VDI for this folder">
+                {refreshing ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
+                {refreshing ? 'Loading from VDI…' : 'Refresh from VDI'}
               </button>
             )}
             <button type="button" className={`btn ghost sm ${make === 'folder' ? 'active' : ''}`} disabled={!list?.path || !!err} onClick={() => { setMake(make === 'folder' ? '' : 'folder'); setName('') }}><Icon name="plus" size={13} />New folder</button>
@@ -192,10 +205,17 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
         {list?.missing && !err && <div className="callout info"><Icon name="info" size={15} />
           <span className="grow"><code>{showPath(list.missing)}</code> does not exist {where ? `on ${where}` : 'here'} — showing the nearest folder that does.</span>
           <button type="button" className="btn sm" disabled={!!busy} onClick={() => create()}>{busy === 'missing' && <Spinner size={12} />}Create it</button></div>}
-        {!list ? <Loading /> : (
+        {isKvm && loading && list && (
+          <div className="callout info"><Spinner size={13} /><span>Checking live VDI folders…</span></div>
+        )}
+        {list?.note && !err && !loading && (
+          <div className="callout info"><Icon name="info" size={15} /><span className="grow">{list.note}</span>
+            <button type="button" className="btn sm" onClick={refreshKvmHere}>Retry live</button></div>
+        )}
+        {!list ? <Loading label={isKvm ? 'Loading VDI folders…' : undefined} /> : (
           <div className="dir-list">
             {list.parent && (!isKvm || list.path !== effectiveKvmRoot) && <button type="button" className="dir-row" onClick={() => setPath(list.parent)}><Icon name="arrow-left" size={15} /><span className="grow">..</span></button>}
-            {dirs.length === 0 && !err && <div className="muted small" style={{ padding: 12 }}>{rest ? `No folder here matches “${rest}”.` : isKvm ? 'No folders mirrored here yet — click Sync VDI folders above.' : 'No folders inside.'}</div>}
+            {dirs.length === 0 && !err && !loading && <div className="muted small" style={{ padding: 12 }}>{rest ? `No folder here matches “${rest}”.` : isKvm ? 'No subfolders in this VDI directory.' : 'No folders inside.'}</div>}
             {dirs.map(d => (
               <button key={d.path} type="button" className="dir-row" onClick={() => setPath(d.path)}>
                 <Icon name="folder" size={15} /><span className="grow ellipsis">{d.name}</span>
@@ -205,7 +225,7 @@ export function FolderPicker({ value, host = 0, onPick, onClose }: { value: stri
             ))}
           </div>
         )}
-        {isKvm ? <p className="muted xsmall" style={{ margin: 0 }}>Mirrored VDI folders under <code>{shortPath(effectiveKvmRoot || '~/vdi')}</code> — click <b>Sync VDI folders</b> to pull new folders from the VDI.</p>
+        {isKvm ? <p className="muted xsmall" style={{ margin: 0 }}>Folders load live from the VDI as you open them and cache under <code>{shortPath(effectiveKvmRoot || '~/vdi')}</code>. Click <b>Refresh from VDI</b> to re-check this folder.</p>
           : host ? <p className="muted xsmall" style={{ margin: 0 }}>Any folder the ssh account can open on {where}.</p>
           : list && list.roots?.length > 0 && <p className="muted xsmall" style={{ margin: 0 }}>Agents may start inside: {list.roots.map(shortPath).join(', ')}</p>}
       </div>

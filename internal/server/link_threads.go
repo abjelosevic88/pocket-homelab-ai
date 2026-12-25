@@ -762,7 +762,7 @@ func (s *Server) handleLinkDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	var out *dirListing
 	if h != nil {
-		out, err = s.listRemoteDirs(r.Context(), h, r.URL.Query().Get("path"), queryBool(r, "hidden"))
+		out, err = s.listRemoteDirsOpts(r.Context(), h, r.URL.Query().Get("path"), queryBool(r, "hidden"), queryBool(r, "refresh"))
 	} else {
 		out, err = s.listDirs(withUser(r.Context(), u), r.URL.Query().Get("path"), queryBool(r, "hidden")) // their roots (people.go)
 	}

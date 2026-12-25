@@ -481,6 +481,10 @@ export interface DirListing {
   places?: string[]
   /** the folder asked for does not exist; path is the nearest one that does */
   missing?: string
+  /** KVM host: fetched live from the VDI on this request */
+  live?: boolean
+  /** non-fatal hint (e.g. live KVM listing skipped while browser KVM is open) */
+  note?: string
 }
 
 export interface AgentChoice { provider: ProviderId | ''; model: string; effort: string; mode: string; speed?: string; cwd: string }

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -322,6 +324,107 @@ fi
 exec "$p" --sync-folders
 `
 
+const kvmListDirScript = `bin=$1
+rel=$2
+hidden=$3
+case "$bin" in "~/"*) bin="$HOME/${bin#\~/}";; "") bin="$HOME/vdi-agent/claude";; esac
+if ! p=$(command -v "$bin" 2>/dev/null); then
+  if [ -x "$HOME/vdi-agent/claude" ]; then p="$HOME/vdi-agent/claude"; else echo "bridge CLI not found: $bin" >&2; exit 2; fi
+fi
+if [ "$hidden" = "1" ]; then
+  exec "$p" --list-dir "$rel" --hidden
+fi
+exec "$p" --list-dir "$rel"
+`
+
+const kvmDirCacheTTL = 10 * time.Minute
+
+type kvmDirCacheEntry struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+var kvmDirCache sync.Map // "hostID|rel|hidden" -> *kvmDirCacheEntry
+
+func kvmDirKey(hostID int64, rel string, hidden bool) string {
+	h := "0"
+	if hidden {
+		h = "1"
+	}
+	return strconv.FormatInt(hostID, 10) + "|" + rel + "|" + h
+}
+
+func kvmDirRecentlyListed(hostID int64, rel string, hidden bool) bool {
+	v, ok := kvmDirCache.Load(kvmDirKey(hostID, rel, hidden))
+	if !ok {
+		return false
+	}
+	e := v.(*kvmDirCacheEntry)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.at.IsZero() && time.Since(e.at) < kvmDirCacheTTL
+}
+
+// kvmRelPath checks whether fullPath sits at or inside the KVM host's mirrored
+// VDI root and returns the relative VDI path ("" for VDI home ~).
+func kvmRelPath(h *store.Host, fullPath, remoteHome string) (rel string, inside bool) {
+	if !h.IsKVM() {
+		return "", false
+	}
+	vdiRoot := kvmRootOf(h)
+	if strings.HasPrefix(vdiRoot, "~/") && remoteHome != "" {
+		vdiRoot = path.Join(remoteHome, strings.TrimPrefix(vdiRoot, "~/"))
+	}
+	vdiRoot = strings.TrimRight(path.Clean(vdiRoot), "/")
+	cleanPath := strings.TrimRight(path.Clean(fullPath), "/")
+	if vdiRoot == "" || vdiRoot == "." {
+		return "", false
+	}
+	if cleanPath == vdiRoot {
+		return "", true
+	}
+	if strings.HasPrefix(cleanPath, vdiRoot+"/") {
+		return cleanPath[len(vdiRoot)+1:], true
+	}
+	return "", false
+}
+
+// listKVMDirLive runs a 1-level live directory listing on the VDI over KVM
+// (via vdiclaude --list-dir) and mirrors the discovered subfolders on the Pi.
+func (s *Server) listKVMDirLive(ctx context.Context, h *store.Host, rel string, hidden bool) ([]dirEntry, error) {
+	v, _ := kvmDirCache.LoadOrStore(kvmDirKey(h.ID, rel, hidden), &kvmDirCacheEntry{})
+	e := v.(*kvmDirCacheEntry)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	hiddenArg := "0"
+	if hidden {
+		hiddenArg = "1"
+	}
+	out, errOut, err := remoteOf(h).Run(ctx, 45*time.Second, kvmListDirScript, hostBin(h, "claude"), rel, hiddenArg)
+	if err != nil {
+		msg := firstNonEmpty(strings.TrimSpace(errOut), strings.TrimSpace(out), remoteErr(errOut, err))
+		return nil, badRequest(oneLine(msg, 300))
+	}
+	var parsed struct {
+		Rel   string     `json:"rel"`
+		Local string     `json:"local"`
+		Dirs  []dirEntry `json:"dirs"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &parsed); err != nil {
+		return nil, badRequest("could not parse live VDI folder listing: " + oneLine(out, 200))
+	}
+	dirs := parsed.Dirs
+	if dirs == nil {
+		dirs = []dirEntry{}
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name)
+	})
+	e.at = time.Now()
+	return dirs, nil
+}
+
 func (s *Server) handleKVMSyncFolders(w http.ResponseWriter, r *http.Request) {
 	if !s.requireRun(w, r) {
 		return
@@ -338,6 +441,31 @@ func (s *Server) handleKVMSyncFolders(w http.ResponseWriter, r *http.Request) {
 	if !h.IsKVM() {
 		writeErr(w, http.StatusBadRequest, h.Name+" is not configured as a KVM machine")
 		return
+	}
+	var in struct {
+		Path   string `json:"path"`
+		Hidden bool   `json:"hidden"`
+	}
+	_ = decode(r, &in)
+	if strings.TrimSpace(in.Path) != "" {
+		if rel, inside := kvmRelPath(h, in.Path, h.Info.Home); inside {
+			dirs, lerr := s.listKVMDirLive(r.Context(), h, rel, in.Hidden)
+			if lerr != nil {
+				s.fail(w, lerr, "kvm sync")
+				return
+			}
+			label := "~"
+			if rel != "" {
+				label = "~/" + rel
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":       true,
+				"count":    len(dirs),
+				"message":  "Loaded " + strconv.Itoa(len(dirs)) + " folders in " + label,
+				"vdi_root": kvmRootOf(h),
+			})
+			return
+		}
 	}
 	out, errOut, rerr := remoteOf(h).Run(r.Context(), 45*time.Second, kvmSyncFoldersScript, hostBin(h, "claude"))
 	if rerr != nil {

@@ -107,3 +107,19 @@ func TestKVMHelpersAndStoreMigration(t *testing.T) {
 		t.Fatalf("round-trip kvm info mismatch: %+v", got.Info.KVM)
 	}
 }
+
+func TestKVMRelPath(t *testing.T) {
+	h := &store.Host{Kind: "kvm", KVMRoot: "/home/pi/vdi", Info: store.HostInfo{Home: "/home/pi"}}
+	if rel, ok := kvmRelPath(h, "/home/pi/vdi", "/home/pi"); !ok || rel != "" {
+		t.Fatalf("root mismatch: rel=%q ok=%v", rel, ok)
+	}
+	if rel, ok := kvmRelPath(h, "/home/pi/vdi/Projects/driving/sim", "/home/pi"); !ok || rel != "Projects/driving/sim" {
+		t.Fatalf("subdir mismatch: rel=%q ok=%v", rel, ok)
+	}
+	if _, ok := kvmRelPath(h, "/home/pi/other", "/home/pi"); ok {
+		t.Fatalf("outside path should not match")
+	}
+	if _, ok := kvmRelPath(&store.Host{Kind: ""}, "/home/pi/vdi", "/home/pi"); ok {
+		t.Fatalf("non-kvm host should not match")
+	}
+}

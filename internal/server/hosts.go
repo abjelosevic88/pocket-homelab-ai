@@ -555,6 +555,10 @@ done
 // listRemoteDirs is listDirs for a host. Agents may start in any folder the
 // ssh account can open there: that account's permissions are the boundary.
 func (s *Server) listRemoteDirs(ctx context.Context, h *store.Host, p string, hidden bool) (*dirListing, error) {
+	return s.listRemoteDirsOpts(ctx, h, p, hidden, false)
+}
+
+func (s *Server) listRemoteDirsOpts(ctx context.Context, h *store.Host, p string, hidden, refresh bool) (*dirListing, error) {
 	if h.IsKVM() && strings.TrimSpace(p) == "" {
 		p = kvmRootOf(h)
 	}
@@ -567,6 +571,7 @@ func (s *Server) listRemoteDirs(ctx context.Context, h *store.Host, p string, hi
 		return nil, badRequest(h.Name + ": " + sshError(errOut, err))
 	}
 	l := &dirListing{Dirs: []dirEntry{}}
+	remoteHome := ""
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -579,6 +584,7 @@ func (s *Server) listRemoteDirs(ctx context.Context, h *store.Host, p string, hi
 			l.Path = v
 		case "home":
 			l.Home = v
+			remoteHome = v
 		case "missing":
 			l.Missing = v
 		case "p":
@@ -594,12 +600,29 @@ func (s *Server) listRemoteDirs(ctx context.Context, h *store.Host, p string, hi
 	l.Roots = []string{"/"}
 	if h.IsKVM() {
 		vdiRoot := kvmRootOf(h)
-		if strings.HasPrefix(vdiRoot, "~/") && l.Home != "" {
-			vdiRoot = path.Join(l.Home, strings.TrimPrefix(vdiRoot, "~/"))
+		if strings.HasPrefix(vdiRoot, "~/") && remoteHome != "" {
+			vdiRoot = path.Join(remoteHome, strings.TrimPrefix(vdiRoot, "~/"))
 		}
 		if vdiRoot != "" {
 			l.Home = vdiRoot
 			l.Places = nil
+		}
+		// Lazy on-demand live listing over KVM: when browsing an unexpanded
+		// mirrored folder (0 cached subdirs) or when the user asks to refresh,
+		// run a fast 1-level ls on the live VDI and mirror its children.
+		if rel, inside := kvmRelPath(h, l.Path, remoteHome); inside && l.Missing == "" {
+			wantLive := refresh || (len(l.Dirs) == 0 && !kvmDirRecentlyListed(h.ID, rel, hidden))
+			if wantLive {
+				liveDirs, lerr := s.listKVMDirLive(ctx, h, rel, hidden)
+				if lerr == nil {
+					l.Dirs = liveDirs
+					l.Live = true
+				} else if refresh {
+					return nil, lerr
+				} else {
+					l.Note = "Could not load live folders from VDI: " + lerr.Error()
+				}
+			}
 		}
 	}
 	if parent := path.Dir(l.Path); parent != l.Path {
