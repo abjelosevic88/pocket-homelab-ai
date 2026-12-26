@@ -2,7 +2,7 @@
 // out next, with "Send now" (hand it to the running turn, like typing in the terminal) and ✕.
 import { useState } from 'react'
 import { api, V1 } from '../lib/api'
-import { isAcp, type Item } from '../lib/types'
+import { isAcp, stopsToSend, type Item } from '../lib/types'
 import { Icon } from './icons'
 import { errMsg, useToast } from './ui'
 
@@ -10,9 +10,12 @@ export function QueueStrip({ threadId, queued, agent, provider, canManage = true
   const { toast } = useToast()
   const [busy, setBusy] = useState('')
   if (!queued.length) return null
-  // ACP agents (Antigravity, Gemini CLI …) cannot read a message mid-turn:
-  // Send now stops the turn and sends this right after
-  const stops = isAcp(provider)
+  // most ACP agents (Gemini CLI, OpenCode …) cannot read a message mid-turn:
+  // Send now stops the turn and sends this right after. Antigravity can, and
+  // gets what waits by itself once it has answered and only waits for its
+  // commands (its turn stays open for those, sometimes for hours)
+  const stops = stopsToSend(provider)
+  const hands = isAcp(provider) && !stops
   const act = async (it: Item, now: boolean) => {
     setBusy(it.key)
     try {
@@ -26,7 +29,7 @@ export function QueueStrip({ threadId, queued, agent, provider, canManage = true
   }
   return (
     <div className="queue-strip" aria-label="Queued messages">
-      <div className="queue-h"><Icon name="clock" size={12} /><span className="grow">{queued.length === 1 ? '1 message waits' : `${queued.length} messages wait`} — {queued.length === 1 ? 'it goes' : 'they go'} out when {agent} is done</span>
+      <div className="queue-h"><Icon name="clock" size={12} /><span className="grow">{queued.length === 1 ? '1 message waits' : `${queued.length} messages wait`} — {queued.length === 1 ? 'it goes' : 'they go'} out when {agent} is done{hands ? ' or only waiting for its commands' : ''}</span>
         {queued.length > 1 && onClearAll && <button type="button" className="link-btn small" onClick={onClearAll}>Clear all</button>}</div>
       {queued.map((it, i) => (
         <div key={it.key} className="queue-row">

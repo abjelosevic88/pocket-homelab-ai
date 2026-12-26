@@ -30,7 +30,8 @@ var acpMarks = marks{`"method":"session/prompt"`, `"stopReason"`, nil}
 // acpForceLoad: tests take the session/load way with agents that resume.
 var acpForceLoad = false
 
-// ErrACPBusy: an ACP agent takes no message while a turn runs (there is no
+// ErrACPBusy: an ACP agent that does not steer (ACPAgent.Steers) takes no
+// message while a turn runs (there is no
 // steering in the protocol); the message waits for the turn to end.
 var ErrACPBusy = errors.New("this agent takes the next message when its turn has ended")
 
@@ -337,6 +338,12 @@ type acpSession struct {
 	tools             map[string]*Tool
 	// usage: the session's cost so far (usage_update), and where the turn began
 	cost, costFrom float64
+	// A message handed to a running turn (Send while running, for an agent
+	// that steers) is a new session/prompt: the one before it answers at
+	// once and this one carries the turn on. open counts the prompts not
+	// answered yet, carried is the tokens of those that were handed on.
+	open    map[int]bool
+	carried struct{ in, out, cached int64 }
 	// the system prompt goes in front of the first message of a new session
 	preamble string
 	closed   bool
@@ -592,7 +599,7 @@ func (s *acpSession) setCurrentMode(acp string) {
 
 func (s *acpSession) Send(in Input) error {
 	s.mu.Lock()
-	if s.running {
+	if s.running && !s.a.ag.Steers {
 		s.mu.Unlock()
 		return ErrACPBusy
 	}
@@ -623,12 +630,31 @@ func (s *acpSession) Send(in Input) error {
 		prompt = append(prompt, map[string]any{"type": "image", "mimeType": im.Mime, "data": base64.StdEncoding.EncodeToString(data)})
 	}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return ErrClosed
+	}
+	if s.open == nil {
+		s.open = map[int]bool{}
+	}
+	if s.running {
+		// handed to the turn that runs: the same turn for the sink, a new
+		// prompt for the agent (its answer ends the turn, endTurn)
+		s.turnN++
+		turn := s.turnN
+		s.open[turn] = true
+		s.mu.Unlock()
+		go s.prompt(turn, prompt)
+		return nil
+	}
 	s.running = true
 	s.turnFrom = time.Now()
 	s.turnN++
 	s.costFrom = s.cost
 	s.textKey, s.textKind = "", ""
+	s.carried.in, s.carried.out, s.carried.cached = 0, 0, 0
 	turn := s.turnN
+	s.open[turn] = true
 	s.mu.Unlock()
 	s.sink.TurnStarted()
 	go s.prompt(turn, prompt)
@@ -646,9 +672,41 @@ func (s *acpSession) prompt(turn int, prompt []map[string]any) {
 }
 
 func (s *acpSession) endTurn(turn int, res json.RawMessage, err error) {
+	var r struct {
+		StopReason string `json:"stopReason"`
+		Usage      *struct {
+			InputTokens      int64 `json:"inputTokens"`
+			OutputTokens     int64 `json:"outputTokens"`
+			CachedReadTokens int64 `json:"cachedReadTokens"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(res, &r)
 	s.mu.Lock()
-	if !s.running || s.turnN != turn {
+	delete(s.open, turn)
+	if !s.running {
 		s.mu.Unlock()
+		return
+	}
+	if s.turnN != turn {
+		// a prompt a later message took over: the turn goes on under that
+		// one, this one's tokens count for it
+		if r.Usage != nil {
+			s.carried.in += r.Usage.InputTokens + r.Usage.CachedReadTokens
+			s.carried.out += r.Usage.OutputTokens
+			s.carried.cached += r.Usage.CachedReadTokens
+		}
+		s.mu.Unlock()
+		return
+	}
+	if err != nil && len(s.open) > 0 {
+		// the agent refused a message handed to its running turn, and the
+		// prompt before it is still open: the turn goes on under that one
+		s.turnN = 0
+		for n := range s.open {
+			s.turnN = max(s.turnN, n)
+		}
+		s.mu.Unlock()
+		s.notice("warn", s.a.ag.Name+" did not take the last message while it works ("+err.Error()+"). Send it again once it is done.")
 		return
 	}
 	s.running = false
@@ -664,7 +722,7 @@ func (s *acpSession) endTurn(turn int, res json.RawMessage, err error) {
 	for _, it := range items {
 		s.sink.Item(it)
 	}
-	t := TurnInfo{DurationMS: dur, CostUSD: cost}
+	t := TurnInfo{DurationMS: dur, CostUSD: cost, InputTokens: s.carried.in, OutputTokens: s.carried.out, CachedTokens: s.carried.cached}
 	if err != nil {
 		t.Error = err.Error()
 		if isAuthError(err) {
@@ -673,17 +731,10 @@ func (s *acpSession) endTurn(turn int, res json.RawMessage, err error) {
 		s.sink.TurnDone(t)
 		return
 	}
-	var r struct {
-		StopReason string `json:"stopReason"`
-		Usage      *struct {
-			InputTokens      int64 `json:"inputTokens"`
-			OutputTokens     int64 `json:"outputTokens"`
-			CachedReadTokens int64 `json:"cachedReadTokens"`
-		} `json:"usage"`
-	}
-	_ = json.Unmarshal(res, &r)
 	if r.Usage != nil {
-		t.InputTokens, t.OutputTokens, t.CachedTokens = r.Usage.InputTokens+r.Usage.CachedReadTokens, r.Usage.OutputTokens, r.Usage.CachedReadTokens
+		t.InputTokens += r.Usage.InputTokens + r.Usage.CachedReadTokens
+		t.OutputTokens += r.Usage.OutputTokens
+		t.CachedTokens += r.Usage.CachedReadTokens
 	}
 	switch r.StopReason {
 	case "end_turn", "":

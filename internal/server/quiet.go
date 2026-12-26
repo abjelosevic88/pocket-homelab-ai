@@ -24,6 +24,10 @@ import (
 // quietAfter is how long the agent has to say nothing after its message.
 var quietAfter = 30 * time.Second
 
+// handAfter is how long it has to say nothing before a message that waits is
+// handed to it (handQueued). Shorter: such a message stops nothing.
+var handAfter = 10 * time.Second
+
 // spoke notes that the agent produced something of its own now, and reports
 // whether that ended a quiet stretch (the thread is then published again).
 // Callers hold r.mu.
@@ -35,9 +39,13 @@ func (r *run) spoke(kind string) bool {
 }
 
 // quietNow: the turn is open and only waits for its commands. Callers hold r.mu.
-func (r *run) quietNow(now time.Time) bool {
+func (r *run) quietNow(now time.Time) bool { return r.answered(now, quietAfter) }
+
+// answered: the turn is open, the agent's last word was a message at least
+// `after` ago, and a tool call still runs. Callers hold r.mu.
+func (r *run) answered(now time.Time, after time.Duration) bool {
 	if !r.running || r.replaying || len(r.pending) > 0 || !agent.IsACP(r.provider) ||
-		r.saidKind != "assistant" || now.Sub(r.said) < quietAfter {
+		r.saidKind != "assistant" || now.Sub(r.said) < after {
 		return false
 	}
 	for _, it := range r.live {
@@ -80,6 +88,31 @@ func (rt *engine) checkQuiet(r *run) {
 		}
 		rt.republish(r.threadID)
 	}
+}
+
+// handQueued gives the first message that waits to a turn that has answered
+// and only waits for its commands, when its agent takes messages mid-turn
+// (agent.ACPAgent.Steers: Antigravity). Its turn can stay open for hours on a
+// watcher, and "when the agent is done" would never come; handing it over
+// stops nothing, the commands go on. One at a time: the next goes when the
+// agent has answered this one and is waiting again (or the turn ended).
+func (rt *engine) handQueued(r *run) {
+	r.mu.Lock()
+	key := ""
+	if len(r.queue) > 0 && !r.linkDown && !r.retired && r.answered(time.Now(), handAfter) {
+		if ag, ok := agent.ACPAgentByID(r.provider); ok && ag.Steers {
+			key = r.queue[0].key
+		}
+	}
+	r.mu.Unlock()
+	if key == "" {
+		return
+	}
+	if err := rt.steer(r, key); err != nil {
+		rt.s.log.Warn("hand a waiting message to a quiet turn", "thread", r.threadID, "err", err)
+		return
+	}
+	rt.s.log.Info("handed a waiting message to a quiet turn", "thread", r.threadID)
 }
 
 // republish sends a thread's current state to its viewers and lists again.

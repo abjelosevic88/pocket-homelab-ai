@@ -7,7 +7,7 @@ import { useApp } from '../lib/app-context'
 import { isTouch } from '../lib/format'
 import { actionFor, keyCaps, useShortcuts } from '../lib/shortcuts'
 import { parentContext, parentContextItem, parentTabs, type ParentContextItem } from '../lib/embed'
-import { isAcp, type ProviderId, type Skill, type Upload } from '../lib/types'
+import { stopsToSend, type ProviderId, type Skill, type Upload } from '../lib/types'
 import { Icon } from './icons'
 import { errMsg, Spinner, useDismiss, useToast, noGrammarly } from './ui'
 
@@ -785,7 +785,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
             <Icon name="waveform" size={18} strokeWidth={2} />
           </button>
         ) : (
-          <button type="button" className="btn primary icon-only send-btn" aria-label={running ? defaultNow ? 'Send now' : 'Queue message' : 'Send'} title={running ? defaultNow ? isAcp(skillScope?.provider) ? 'Stop & send — this agent cannot read messages while it works' : 'Send now — the agent reads it after its current step' : 'Queue — sent when the agent is done' : 'Send'} disabled={!canSend} onClick={() => { void send() }}>
+          <button type="button" className="btn primary icon-only send-btn" aria-label={running ? defaultNow ? 'Send now' : 'Queue message' : 'Send'} title={running ? defaultNow ? stopsToSend(skillScope?.provider) ? 'Stop & send — this agent cannot read messages while it works' : 'Send now — the agent reads it after its current step' : 'Queue — sent when the agent is done' : 'Send'} disabled={!canSend} onClick={() => { void send() }}>
             {sending ? <Spinner size={14} /> : <Icon name="arrow-up" size={17} strokeWidth={2.2} />}
           </button>
         )}

@@ -13,9 +13,13 @@ import (
 // ACPAgent is a coding agent CLI Pocket AI drives over the Agent Client
 // Protocol (acp.go).
 type ACPAgent struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Bin     string   `json:"bin"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Bin  string `json:"bin"`
+	// Steers: it takes a message while its turn runs (a second session/prompt
+	// hands the turn on without stopping it). Without it a message waits for
+	// the turn to end, or the turn is stopped for it (ErrACPBusy).
+	Steers  bool     `json:"steers,omitempty"`
 	Args    []string `json:"-"`       // what starts it in ACP mode
 	Package string   `json:"package"` // npm package (install / update)
 	Site    string   `json:"site"`
@@ -85,6 +89,11 @@ var ACPAgents = []ACPAgent{
 		// --process-per-session: only then does it take the HTTP MCP servers a
 		// client hands it (the Pocket tools)
 		ID: "antigravity", Name: "Antigravity CLI", Bin: "agy", Args: []string{"acp", "--process-per-session"},
+		// measured on agy 1.6.4 (2026-12-26): a session/prompt sent while a
+		// turn is open ends that prompt with end_turn at once, the commands it
+		// runs go on, and the agent answers the new message and then carries
+		// on; two in a row are answered in order
+		Steers:        true,
 		InstallScript: "https://antigravity.google/cli/install.sh", Site: "https://antigravity.google/docs/cli/acp",
 		GoogleLogin: true, LoginArgs: []string{"acp", "--login"},
 		Logins: true, LoginFlag: "--gemini-dir", TokenFile: "antigravity-cli/antigravity-oauth-token",

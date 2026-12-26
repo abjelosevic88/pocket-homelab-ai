@@ -286,3 +286,67 @@ func TestParseAntigravityUsage(t *testing.T) {
 		t.Fatal("no limits is an error")
 	}
 }
+
+// fakeSteer plays Antigravity taking a message mid-turn (as measured on agy
+// 1.6.4): it starts a watcher and answers, and when a second prompt comes it
+// ends the first one at once, answers the message, lets the watcher finish
+// and ends the turn on the second prompt.
+const fakeSteer = `#!/bin/sh
+read init
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[]}}'
+read new
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-1"}}'
+read prompt
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","toolCallId":"w1","title":"paseo wait","kind":"execute","status":"in_progress"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"step-3","content":{"type":"text","text":"STARTED"}}}}'
+read steer
+printf '%s\n' "$steer" > "$STEER_FILE"
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":10,"cachedReadTokens":50}}}'
+sleep 0.3
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"step-5","content":{"type":"text","text":"PONG"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"w1","status":"completed"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"step-7","content":{"type":"text","text":"FINISHED"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn","usage":{"inputTokens":200,"outputTokens":20,"cachedReadTokens":0}}}'
+read more
+`
+
+// A message sent while the turn runs goes to an agent that steers as a second
+// prompt: no stop, one turn for the sink, and the tokens of both prompts.
+func TestACPSteer(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-acp")
+	if err := os.WriteFile(bin, []byte(fakeSteer), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steerFile := filepath.Join(dir, "steer")
+	r := newRec()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := StartACP(ctx, ACPAgent{ID: "fake", Name: "Fake", Bin: bin, Steers: true}, Options{Cwd: dir, Env: []string{"STEER_FILE=" + steerFile}}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(Input{Text: "start a watcher"}); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, func() bool { return strings.Contains(r.deltas, "STARTED") })
+	if err := s.Send(Input{Text: "a follow-up"}); err != nil {
+		t.Fatalf("a message to the running turn: %v", err)
+	}
+	r.wait(t, func() bool { return len(r.turns) == 1 })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b, _ := os.ReadFile(steerFile); !strings.Contains(string(b), `"session/prompt"`) || !strings.Contains(string(b), "a follow-up") || strings.Contains(string(b), "session/cancel") {
+		t.Fatalf("what the agent got mid-turn: %s", b)
+	}
+	if r.deltas != "STARTEDPONGFINISHED" {
+		t.Fatalf("streamed %q", r.deltas)
+	}
+	tn := r.turns[0]
+	if !tn.OK || tn.Interrupted || tn.InputTokens != 350 || tn.OutputTokens != 30 || tn.CachedTokens != 50 {
+		t.Fatalf("turn %+v", tn)
+	}
+	if w := r.items["tc-w1"].Tool; w == nil || w.Status != "done" {
+		t.Fatalf("the watcher: %+v", w)
+	}
+}

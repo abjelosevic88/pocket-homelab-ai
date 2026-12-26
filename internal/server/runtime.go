@@ -419,6 +419,7 @@ func (rt *engine) flusher(ctx context.Context) {
 		for _, r := range runs {
 			rt.flush(r)
 			rt.checkQuiet(r)
+			rt.handQueued(r)
 		}
 	}
 }
@@ -1046,10 +1047,11 @@ func (rt *engine) sendNow(threadID, key string) error {
 // into the terminal does: Claude Code takes it in at the next step (after the
 // tool call in progress), Codex through turn/steer. The turn is never
 // interrupted, so the agent reads it as more instructions, not as a stop.
-// ACP agents (Antigravity, Gemini CLI, OpenCode, Qwen …) take nothing while
-// a turn runs: their turn is stopped and the message goes out first once it
-// has. An error (the message stays queued for after the turn) if it cannot
-// go in.
+// Antigravity takes it as a new prompt that carries the turn on (its commands
+// go on). The other ACP agents (Gemini CLI, OpenCode, Qwen …) take nothing
+// while a turn runs: their turn is stopped and the message goes out first
+// once it has. An error (the message stays queued for after the turn) if it
+// cannot go in.
 func (rt *engine) steer(r *run, key string) error {
 	r.mu.Lock()
 	i := -1
@@ -1088,10 +1090,20 @@ func (rt *engine) steer(r *run, key string) error {
 		rt.next(r)
 		return badRequest("the agent did not take it now (" + oneLine(err.Error(), 160) + "); it goes out first when the agent is done")
 	}
+	// the agent goes to work on it: not quiet, and the next one waits its turn
+	r.mu.Lock()
+	r.spoke("")
+	r.mu.Unlock()
 	if st, err := rt.s.store.GetItem(rt.ctx, r.threadID, q.key); err == nil {
 		var it agent.Item
 		if json.Unmarshal(st.Data, &it) == nil && it.Queued {
 			it.Queued = false
+			if agent.IsACP(r.provider) {
+				// it may have waited long: it goes where it was handed over,
+				// not where it was typed (as a message sent after the turn does)
+				_ = rt.s.store.DeleteItem(rt.ctx, r.threadID, q.key)
+				rt.toThread(r.threadID, sseEvent{Name: "item_removed", Data: map[string]string{"key": q.key}})
+			}
 			rt.saveItem(r.threadID, it)
 		}
 	}

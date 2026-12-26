@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,5 +147,63 @@ func TestStreamingTextKeptWholeMidTurn(t *testing.T) {
 		if st.Kind != want[0] || it.Text != want[1] {
 			t.Fatalf("%s kept as %s %q", key, st.Kind, it.Text)
 		}
+	}
+}
+
+// A message that waits is handed to an Antigravity turn that has answered and
+// only waits for its commands: its turn can stay open for hours, so "when the
+// agent is done" would not come. One at a time, nothing is stopped, and never
+// for an agent that cannot take a message mid-turn.
+func TestWaitingMessageHandedToQuietTurn(t *testing.T) {
+	old := handAfter
+	handAfter = 0
+	t.Cleanup(func() { handAfter = old })
+	s, c, th, r, sess := queueFixture(t)
+	r.provider = "antigravity"
+	sink := &runSink{rt: s.rt, r: r}
+	sink.TurnStarted()
+	sink.Item(agent.Item{Key: "tc-1", Kind: "tool", Tool: &agent.Tool{Name: "Shell", Title: "paseo wait 6ef31626", Kind: "bash", Status: "running"}})
+	endpoint := "/api/v1/threads/" + th.ID + "/messages"
+	for _, text := range []string{"first report", "second report"} {
+		c.want("POST", endpoint, map[string]any{"text": text}, 200, nil)
+	}
+	// at work (its last word was a tool call): the messages wait
+	s.rt.handQueued(r)
+	if len(sess.sent) != 0 || len(queuedTexts(r)) != 2 {
+		t.Fatalf("handed over while the agent works: sent %d", len(sess.sent))
+	}
+	// it has answered and waits for its watcher: the first one goes in
+	sink.Delta("a-1", "text", "Bottom line: waiting for the reviewers.")
+	s.rt.handQueued(r)
+	if sess.interrupted != 0 || len(sess.sent) != 1 || !strings.HasPrefix(sess.sent[0].Text, "first report") || strings.Join(queuedTexts(r), ",") != "second report" {
+		t.Fatalf("after the answer: sent %+v interrupted %d queue %v", sess.sent, sess.interrupted, queuedTexts(r))
+	}
+	// shown where it was handed over (after the answer), no longer as waiting
+	rows, _ := s.store.ListItems(context.Background(), th.ID)
+	last := rows[len(rows)-1]
+	var it agent.Item
+	_ = json.Unmarshal(last.Data, &it)
+	if it.Kind != "user" || it.Text != "first report" || it.Queued {
+		t.Fatalf("last item %s %q queued=%v", last.Kind, it.Text, it.Queued)
+	}
+	// the agent works on it now: the second one waits until it has answered again
+	s.rt.handQueued(r)
+	if len(sess.sent) != 1 {
+		t.Fatal("the second message did not wait for the answer to the first")
+	}
+	sink.Item(agent.Item{Key: "t-2", Kind: "thinking"})
+	sink.Delta("a-2", "text", "Noted.")
+	s.rt.handQueued(r)
+	if len(sess.sent) != 2 || len(queuedTexts(r)) != 0 {
+		t.Fatalf("after the second answer: sent %d queue %v", len(sess.sent), queuedTexts(r))
+	}
+
+	// Gemini CLI takes nothing mid-turn: its messages wait for the turn's end
+	r.provider = "gemini"
+	c.want("POST", endpoint, map[string]any{"text": "third report"}, 200, nil)
+	sink.Delta("a-3", "text", "Still waiting.")
+	s.rt.handQueued(r)
+	if len(sess.sent) != 2 || sess.interrupted != 0 || len(queuedTexts(r)) != 1 {
+		t.Fatalf("an agent that does not steer: sent %d interrupted %d", len(sess.sent), sess.interrupted)
 	}
 }

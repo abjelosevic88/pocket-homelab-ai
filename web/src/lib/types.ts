@@ -30,6 +30,10 @@ export type CliId = 'claude' | 'codex'
 export type AcpId = 'antigravity' | 'gemini' | 'opencode' | 'qwen'
 export const ACP_IDS: AcpId[] = ['antigravity', 'gemini', 'opencode', 'qwen']
 export const isAcp = (p: string | undefined): p is AcpId => !!p && (ACP_IDS as string[]).includes(p)
+/** An ACP agent that cannot read a message while it works: "Send now" has to
+ *  stop its turn first. Antigravity can (ACPAgent.Steers on the server): it
+ *  takes the message and its commands go on. */
+export const stopsToSend = (p: string | undefined) => isAcp(p) && p !== 'antigravity'
 /** The agents with logins of their own, on this server and on machines (Settings → Machines):
  *  several accounts each, one folder per login. */
 export const LOGIN_PROVIDERS: ProviderId[] = ['claude', 'codex', 'antigravity']
