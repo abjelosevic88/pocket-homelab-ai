@@ -52,44 +52,44 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Title               *string                        `json:"title"`
-		AppEffort           *string                        `json:"app_effort"`
-		AppModel            *string                        `json:"app_model"`
-		PhasesModel         *string                        `json:"phases_model"`
-		PhasesEffort        *string                        `json:"phases_effort"`
-		AppAccount          *int64                         `json:"app_account_id"`
-		AppModels           map[string]string              `json:"app_models"`   // only the apps named change; "" = the default for all apps
-		AppAccounts         map[string]int64               `json:"app_accounts"` // another engine's login for apps; -1 = its chat default
-		DefaultProvider     *string                        `json:"default_provider"`
-		DefaultCwd          *string                        `json:"default_cwd"`
-		Claude              *store.AgentDefaults           `json:"claude"`
-		Codex               *store.AgentDefaults           `json:"codex"`
-		Agents              map[string]store.AgentDefaults `json:"agents"`
-		SystemPrompt        *string                        `json:"system_prompt"`
-		NotifyKind          *string                        `json:"notify_kind"`
-		NotifyURL           *string                        `json:"notify_url"`
-		NotifyToken         *string                        `json:"notify_token"`
-		NotifyFinished      *bool                          `json:"notify_finished"`
-		NotifyInput         *bool                          `json:"notify_input"`
-		NotifyFailed        *bool                          `json:"notify_failed"`
-		NotifyOnlyAway      *bool                          `json:"notify_only_away"`
-		EnterSendNow        *bool                          `json:"enter_send_now"`
-		EnterSends          *bool                          `json:"enter_sends"`
-		ShowThinking        *bool                          `json:"show_thinking"`
+		Title                *string                        `json:"title"`
+		AppEffort            *string                        `json:"app_effort"`
+		AppModel             *string                        `json:"app_model"`
+		PhasesModel          *string                        `json:"phases_model"`
+		PhasesEffort         *string                        `json:"phases_effort"`
+		AppAccount           *int64                         `json:"app_account_id"`
+		AppModels            map[string]string              `json:"app_models"`   // only the apps named change; "" = the default for all apps
+		AppAccounts          map[string]int64               `json:"app_accounts"` // another engine's login for apps; -1 = its chat default
+		DefaultProvider      *string                        `json:"default_provider"`
+		DefaultCwd           *string                        `json:"default_cwd"`
+		Claude               *store.AgentDefaults           `json:"claude"`
+		Codex                *store.AgentDefaults           `json:"codex"`
+		Agents               map[string]store.AgentDefaults `json:"agents"`
+		SystemPrompt         *string                        `json:"system_prompt"`
+		NotifyKind           *string                        `json:"notify_kind"`
+		NotifyURL            *string                        `json:"notify_url"`
+		NotifyToken          *string                        `json:"notify_token"`
+		NotifyFinished       *bool                          `json:"notify_finished"`
+		NotifyInput          *bool                          `json:"notify_input"`
+		NotifyFailed         *bool                          `json:"notify_failed"`
+		NotifyOnlyAway       *bool                          `json:"notify_only_away"`
+		EnterSendNow         *bool                          `json:"enter_send_now"`
+		EnterSends           *bool                          `json:"enter_sends"`
+		ShowThinking         *bool                          `json:"show_thinking"`
 		DeleteNoConfirm      *bool                          `json:"delete_no_confirm"`
 		SidebarArchiveButton *bool                          `json:"sidebar_archive_button"`
-		ArchiveDeleteDays   *int                           `json:"archive_delete_days"`
-		InactiveDeleteDays  *int                           `json:"inactive_delete_days"`
-		UsageWidget         *bool                          `json:"usage_widget"`
-		WorktreeAutoCleanup *bool                          `json:"worktree_auto_cleanup"`
-		WorktreeIdleDays    *int                           `json:"worktree_idle_days"`
-		ThreadTabs          *bool                          `json:"thread_tabs"`
-		TabCloseAction      *string                        `json:"tab_close_action"`
-		UsagePinned         *[]string                      `json:"usage_pinned"`
-		Sidebar             *[]string                      `json:"sidebar"`
-		Shortcuts           *map[string]string             `json:"shortcuts"`
-		UsageNames          *map[string]string             `json:"usage_names"`
-		UsageLinks          *map[string]string             `json:"usage_links"`
+		ArchiveDeleteDays    *int                           `json:"archive_delete_days"`
+		InactiveDeleteDays   *int                           `json:"inactive_delete_days"`
+		UsageWidget          *bool                          `json:"usage_widget"`
+		WorktreeAutoCleanup  *bool                          `json:"worktree_auto_cleanup"`
+		WorktreeIdleDays     *int                           `json:"worktree_idle_days"`
+		ThreadTabs           *bool                          `json:"thread_tabs"`
+		TabCloseAction       *string                        `json:"tab_close_action"`
+		UsagePinned          *[]string                      `json:"usage_pinned"`
+		Sidebar              *[]string                      `json:"sidebar"`
+		Shortcuts            *map[string]string             `json:"shortcuts"`
+		UsageNames           *map[string]string             `json:"usage_names"`
+		UsageLinks           *map[string]string             `json:"usage_links"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
