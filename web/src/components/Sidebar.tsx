@@ -18,6 +18,7 @@ import { type Option, Select } from './Select'
 import { Avatar, Kbd, Spinner, useContextMenu } from './ui'
 import { useThreadMenu } from './ThreadMenu'
 import { PrivacyChip } from './ShareDialog'
+import { accessOf } from '../lib/share'
 import { SHOW_ARCHIVE, SHOW_FAVORITES, sidebarLayout, sidebarSetting } from '../lib/sidebar'
 import { projectsPaused, projectsRef, useProjectsLink } from '../lib/projects'
 
@@ -41,8 +42,9 @@ function RowTimer({ since }: { since?: string }) {
   return <span className="th-time run-time tnum">{elapsed(since, now)}</span>
 }
 
-export function ThreadRow({ t, active, onOpen, onContextMenu, child }: { t: Thread; active: boolean; onOpen: () => void; onContextMenu?: (e: React.MouseEvent) => void; child?: boolean }) {
+export function ThreadRow({ t, active, onOpen, onContextMenu, onArchive, child }: { t: Thread; active: boolean; onOpen: () => void; onContextMenu?: (e: React.MouseEvent) => void; onArchive?: () => void | Promise<void>; child?: boolean }) {
   const { running, user, hosts } = useApp()
+  const [archiving, setArchiving] = useState(false)
   const host = t.host_id ? hosts.find(h => h.id === t.host_id)?.name || 'Removed server' : ''
   // working in Pocket AI, or in Paseo / a terminal on the same session
   const run = running.find(r => r.thread_id === t.id || (!!t.provider_session_id && r.session_id === t.provider_session_id))
@@ -52,8 +54,15 @@ export function ThreadRow({ t, active, onOpen, onContextMenu, child }: { t: Thre
   // the turn is over, or quiet, but commands, monitors or sub-agents still run
   const bg = !working && hasBackground(t)
   const paused = projectsPaused(t)
+  const statusEl = bg ? <span className="tstat bg" title={backgroundTitle(t)} aria-label={isQuiet(t) ? 'Waiting for its commands' : 'Still running in the background'}><BgMark size={12} /></span>
+    : <ThreadStatus t={working ? { ...t, status: waiting ? 'waiting' : 'running' } : t} />
+  const archiveLabel = t.archived ? 'Move out of archive' : 'Archive'
   return (
-    <button type="button" className={`th-row ${child ? 'th-child' : ''} ${active ? 'active' : ''} ${t.unread ? 'unread' : ''} ${working ? 'is-working' : ''} ${bg ? 'is-background' : ''} ${paused ? 'is-paused' : ''}`} onClick={onOpen} onContextMenu={onContextMenu} title={paused || (host ? `${host}: ${t.cwd}` : t.cwd)}>
+    <div role="button" tabIndex={0} className={`th-row ${child ? 'th-child' : ''} ${active ? 'active' : ''} ${t.unread ? 'unread' : ''} ${working ? 'is-working' : ''} ${bg ? 'is-background' : ''} ${paused ? 'is-paused' : ''}`}
+      onClick={onOpen}
+      onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen() } }}
+      onContextMenu={onContextMenu}
+      title={paused || (host ? `${host}: ${t.cwd}` : t.cwd)}>
       <span className="th-main">
         <span className="th-title ellipsis">{t.pinned && <Icon name="star" size={10} fill className="fav-star" />}{threadTitle(t)}</span>
         <span className="th-meta">
@@ -70,10 +79,22 @@ export function ThreadRow({ t, active, onOpen, onContextMenu, child }: { t: Thre
         {working ? <RowTimer since={run?.prompt_at || t.prompt_at || t.activity_at} />
           : bg ? <RowTimer since={backgroundSince(t) || t.activity_at} />
           : <span className="th-time">{stamp(t.activity_at)}</span>}
-        {bg ? <span className="tstat bg" title={backgroundTitle(t)} aria-label={isQuiet(t) ? 'Waiting for its commands' : 'Still running in the background'}><BgMark size={12} /></span>
-          : <ThreadStatus t={working ? { ...t, status: waiting ? 'waiting' : 'running' } : t} />}
+        {onArchive ? (
+          <span className="th-side-bottom">
+            {statusEl}
+            <button type="button" className="th-archive" disabled={archiving} title={archiveLabel} aria-label={`${archiveLabel} ${threadTitle(t)}`}
+              onClick={e => {
+                e.stopPropagation()
+                if (archiving) return
+                setArchiving(true)
+                Promise.resolve(onArchive()).finally(() => setArchiving(false))
+              }}>
+              <Icon name="archive" size={13} />
+            </button>
+          </span>
+        ) : statusEl}
       </span>
-    </button>
+    </div>
   )
 }
 
@@ -159,10 +180,12 @@ export function Sidebar({ onNavigate, onPalette, onHide, hideKeys }: { onNavigat
     for (const l of m.values()) l.sort((a, b) => a.created_at.localeCompare(b.created_at))
     return m
   }, [shown, shownIds])
+  const showArchiveBtn = !!settings?.sidebar_archive_button
+  const canArchive = (t: Thread) => showArchiveBtn && accessOf(t, user) === 'owner'
   const hasActive = (t: Thread, depth = 0): boolean => t.id === activeId || (depth < 4 && (kids.get(t.id) || []).some(k => hasActive(k, depth + 1)))
   const rowsOf = (t: Thread, depth = 0): React.ReactNode => (
     <Fragment key={t.id}>
-      <ThreadRow t={t} child={depth > 0} active={t.id === activeId} onOpen={() => openThread(t)} onContextMenu={e => ctx.open(e, () => tm.items(t))} />
+      <ThreadRow t={t} child={depth > 0} active={t.id === activeId} onOpen={() => openThread(t)} onContextMenu={e => ctx.open(e, () => tm.items(t))} onArchive={canArchive(t) ? () => tm.archive(t) : undefined} />
       {depth < 4 && (kids.get(t.id) || []).map(k => rowsOf(k, depth + 1))}
     </Fragment>
   )

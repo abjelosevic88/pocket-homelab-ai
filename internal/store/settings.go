@@ -64,6 +64,8 @@ type Settings struct {
 	ShowThinking bool `json:"show_thinking"`
 	// Delete a conversation from its menu at once, without "Delete this thread?".
 	DeleteNoConfirm bool `json:"delete_no_confirm"`
+	// Show a quick Archive button on each conversation in the sidebar (off by default).
+	SidebarArchiveButton bool `json:"sidebar_archive_button"`
 	// Archived conversations are deleted this many days after they went to
 	// the archive (favorites kept); 0 = never, the default.
 	ArchiveDeleteDays int `json:"archive_delete_days"`
@@ -230,6 +232,8 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			st.ShowThinking = v == "1"
 		case "delete_no_confirm":
 			st.DeleteNoConfirm = v == "1"
+		case "sidebar_archive_button":
+			st.SidebarArchiveButton = v == "1"
 		case "archive_delete_days":
 			st.ArchiveDeleteDays, _ = strconv.Atoi(v)
 		case "inactive_delete_days":
@@ -303,7 +307,7 @@ func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) err
 		"notify_kind":   st.NotifyKind, "notify_url": st.NotifyURL, "notify_finished": b2s(st.NotifyFinished),
 		"notify_input": b2s(st.NotifyInput), "notify_failed": b2s(st.NotifyFailed), "notify_only_away": b2s(st.NotifyOnlyAway),
 		"enter_send_now": b2s(st.EnterSendNow), "enter_sends": b2s(st.EnterSends), "show_thinking": b2s(st.ShowThinking),
-		"delete_no_confirm": b2s(st.DeleteNoConfirm), "archive_delete_days": strconv.Itoa(st.ArchiveDeleteDays),
+		"delete_no_confirm": b2s(st.DeleteNoConfirm), "sidebar_archive_button": b2s(st.SidebarArchiveButton), "archive_delete_days": strconv.Itoa(st.ArchiveDeleteDays),
 		"inactive_delete_days": strconv.Itoa(st.InactiveDeleteDays), "tab_close_action": st.TabCloseAction,
 		"usage_widget": b2s(st.UsageWidget), "thread_tabs": b2s(st.ThreadTabs), "usage_pinned": strings.Join(st.UsagePinned, ","),
 		"worktree_auto_cleanup": b2s(st.WorktreeAutoCleanup),

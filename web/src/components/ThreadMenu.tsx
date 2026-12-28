@@ -48,6 +48,10 @@ export function useThreadMenu() {
       return th
     } catch (e) { toast(errMsg(e), 'err') }
   }
+  const archive = async (t: Thread) => {
+    const th = await patch(t, { archived: !t.archived })
+    if (th) toast(th.archived ? 'Archived' : 'Moved out of archive')
+  }
   const remove = async (t: Thread) => {
     setDeleting(null)
     try {
@@ -74,7 +78,7 @@ export function useThreadMenu() {
       exp,
       ...(t.cwd && t.source !== 'ask' && (user?.role === 'admin' || user?.can_run) ? [{ label: 'Open a terminal here', icon: 'terminal', onSelect: () => navigate(`/term?host=${t.host_id || 0}&cwd=${encodeURIComponent(t.cwd)}`) }] : []),
       'sep',
-      { label: t.archived ? 'Move out of archive' : 'Archive', icon: 'archive', onSelect: async () => { const th = await patch(t, { archived: !t.archived }); if (th) toast(th.archived ? 'Archived' : 'Moved out of archive') } },
+      { label: t.archived ? 'Move out of archive' : 'Archive', icon: 'archive', onSelect: () => { void archive(t) } },
       settings?.delete_no_confirm
         ? { label: 'Delete', icon: 'trash', danger: true, onSelect: () => remove(t) }
         : { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => setDeleting(t) },
@@ -87,7 +91,7 @@ export function useThreadMenu() {
     {deleting && <Confirm title="Delete this thread?" message={<>“{threadTitle(deleting)}” disappears from Pocket AI. The CLI’s own session file on the server stays.</>}
       onConfirm={() => remove(deleting)} onCancel={() => setDeleting(null)} />}
   </>
-  return { items, dialogs, rename: (t: Thread) => setRenaming(t) }
+  return { items, dialogs, archive, rename: (t: Thread) => setRenaming(t) }
 }
 
 export function RenameDialog({ thread, onClose, onSave }: { thread: Thread; onClose: () => void; onSave: (title: string) => void }) {

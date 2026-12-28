@@ -227,3 +227,33 @@ func TestTabCloseActionAndStopIdle(t *testing.T) {
 		t.Fatalf("stop-idle interrupted busy thread: stopped=%v closed=%v", resp.Stopped, busySess.closed)
 	}
 }
+
+func TestSidebarArchiveButtonSetting(t *testing.T) {
+	s, h, _ := testServer(t)
+	alice, _ := person(t, s, h, "alice@example.com", "admin", false)
+	bob, _ := person(t, s, h, "bob@example.com", "member", false)
+
+	var st store.Settings
+	alice.want("GET", "/api/v1/settings", nil, 200, &st)
+	if st.SidebarArchiveButton {
+		t.Fatal("default sidebar_archive_button = true, want false")
+	}
+	alice.want("PUT", "/api/v1/settings", map[string]any{"sidebar_archive_button": true}, 200, &st)
+	if !st.SidebarArchiveButton {
+		t.Fatal("PUT sidebar_archive_button = false, want true")
+	}
+	alice.want("GET", "/api/v1/settings", nil, 200, &st)
+	if !st.SidebarArchiveButton {
+		t.Fatal("GET sidebar_archive_button = false after save, want true")
+	}
+	// Setting is per-user: bob keeps the default (false).
+	var bobSt store.Settings
+	bob.want("GET", "/api/v1/settings", nil, 200, &bobSt)
+	if bobSt.SidebarArchiveButton {
+		t.Fatal("bob sidebar_archive_button = true, want false")
+	}
+	alice.want("PUT", "/api/v1/settings", map[string]any{"sidebar_archive_button": false}, 200, &st)
+	if st.SidebarArchiveButton {
+		t.Fatal("PUT sidebar_archive_button=false stayed true")
+	}
+}

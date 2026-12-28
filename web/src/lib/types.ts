@@ -226,6 +226,8 @@ export interface Settings {
   show_thinking: boolean
   /** Delete a conversation from its menu without asking first. */
   delete_no_confirm?: boolean
+  /** Show a quick Archive button on each conversation in the sidebar (off by default). */
+  sidebar_archive_button?: boolean
   archive_delete_days?: number
   inactive_delete_days?: number
   usage_widget: boolean
