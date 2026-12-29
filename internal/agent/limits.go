@@ -16,9 +16,10 @@ import (
 
 // ClaudeLimits asks Claude Code for the account's plan limits — the same
 // numbers its /usage screen shows, per-model weekly limits (Fable, …)
-// included — through the get_usage control request. No prompt is sent and
-// no session is written. An answer without any window (the CLI had not
-// fetched them yet) is asked again a few times, then is an error: an empty
+// included — through the get_usage control request (with skip_behaviors so
+// the CLI does not scan projects/*.jsonl, and without MCP servers). No prompt
+// is sent and no session is written. An answer without any window (the CLI had
+// not fetched them yet) is asked again a few times, then is an error: an empty
 // read must not pass for "no limits". r is another machine's login (nil =
 // here; cwd is only used here).
 func ClaudeLimits(ctx context.Context, r *Remote, bin, cwd string, env []string) ([]Window, string, error) {
@@ -28,13 +29,17 @@ func ClaudeLimits(ctx context.Context, r *Remote, bin, cwd string, env []string)
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--permission-prompt-tool", "stdio", "--no-session-persistence"}
+		"--permission-prompt-tool", "stdio", "--no-session-persistence",
+		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`}
+	runEnv := make([]string, len(env), len(env)+1)
+	copy(runEnv, env)
+	runEnv = append(runEnv, "ENABLE_CLAUDEAI_MCP_SERVERS=false")
 	var cmd *exec.Cmd
 	var err error
 	if r != nil {
-		cmd, err = Command(r, "", env, bin, args...)
+		cmd, err = Command(r, "", runEnv, bin, args...)
 	} else {
-		cmd, err = LocalCmd(ctx, cwd, env, bin, args...)
+		cmd, err = LocalCmd(ctx, cwd, runEnv, bin, args...)
 	}
 	if err != nil {
 		return nil, "", err
@@ -54,7 +59,7 @@ func ClaudeLimits(ctx context.Context, r *Remote, bin, cwd string, env []string)
 		_ = cmd.Wait()
 	}()
 	ask := func(n int) {
-		_, _ = fmt.Fprintf(stdin, `{"type":"control_request","request_id":"usage-%d","request":{"subtype":"get_usage"}}`+"\n", n)
+		_, _ = fmt.Fprintf(stdin, `{"type":"control_request","request_id":"usage-%d","request":{"subtype":"get_usage","skip_behaviors":true}}`+"\n", n)
 	}
 	_, _ = stdin.Write([]byte(`{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}` + "\n"))
 	const tries = 4
