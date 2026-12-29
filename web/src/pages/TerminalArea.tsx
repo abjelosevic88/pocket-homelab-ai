@@ -316,6 +316,7 @@ function TermView({ term, shade, visible, focused, onEnded, onAgain, onClose }: 
     let dead = false, tries = 0, timer = 0
     const connect = () => {
       if (dead) return
+      if (navigator.onLine === false) { setState('lost'); return }
       setState(s => s === 'ended' ? s : 'connecting')
       const w = new WebSocket(wsURL(term.id))
       w.binaryType = 'arraybuffer'
@@ -339,7 +340,8 @@ function TermView({ term, shade, visible, focused, onEnded, onAgain, onClose }: 
         if (ws.current === w) ws.current = null
         if (dead) return
         setState('lost')
-        const again = () => { timer = window.setTimeout(connect, Math.min(1000 * 2 ** tries++, 10000)) }
+        if (navigator.onLine === false) return
+        const again = () => { if (!dead && navigator.onLine !== false) timer = window.setTimeout(connect, Math.min(1000 * 2 ** tries++, 10000)) }
         if (opened) return again()
         // refused: is it still there at all? (a restart of Pocket AI ends every terminal)
         api.get<Term[]>(`${V1}/terminals`).then(l => {
@@ -349,10 +351,14 @@ function TermView({ term, shade, visible, focused, onEnded, onAgain, onClose }: 
         }).catch(again)
       }
     }
+    const onOffline = () => { clearTimeout(timer); ws.current?.close() }
+    const onOnline = () => { if (dead || ws.current) return; clearTimeout(timer); tries = 0; timer = window.setTimeout(connect, 500) }
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('online', onOnline)
     connect()
     const ro = new ResizeObserver(() => resize())
     ro.observe(box.current!)
-    return () => { dead = true; clearTimeout(timer); ro.disconnect(); document.removeEventListener('mouseup', up); ws.current?.close(); t.dispose(); xt.current = null }
+    return () => { dead = true; clearTimeout(timer); window.removeEventListener('offline', onOffline); window.removeEventListener('online', onOnline); ro.disconnect(); document.removeEventListener('mouseup', up); ws.current?.close(); t.dispose(); xt.current = null }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [term.id])
 
